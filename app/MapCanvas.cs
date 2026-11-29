@@ -635,6 +635,8 @@ namespace SoD2MapViewer;
         if (siteIndex < 0 || siteIndex >= Sites.Count) return 0;
         int count = SelectSiteObjects(siteIndex);
         if (count > 0) _selectedSite = siteIndex;
+        SelectionChanged?.Invoke(_selected);
+        Invalidate();
         return count;
     }
 
