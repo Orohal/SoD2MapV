@@ -109,6 +109,28 @@ public sealed class OpenTkSceneRenderer : IDisposable
         }
         """;
 
+    private const string PickVertex = """
+        #version 330 core
+        layout(location = 0) in vec3 aPosition;
+        layout(location = 5) in mat4 aModel;
+        layout(location = 11) in float aPickId;
+        uniform mat4 uViewProjection;
+        flat out vec4 vPickColor;
+        void main()
+        {
+            gl_Position = (vec4(aPosition, 1.0) * aModel) * uViewProjection;
+            uint id = uint(aPickId + 0.5);
+            vPickColor = vec4(id & 255u, (id >> 8u) & 255u, (id >> 16u) & 255u, 255u) / 255.0;
+        }
+        """;
+
+    private const string PickFragment = """
+        #version 330 core
+        flat in vec4 vPickColor;
+        layout(location = 0) out vec4 fragColor;
+        void main() { fragColor = vPickColor; }
+        """;
+
     private sealed class GpuMeshAsset : IDisposable
     {
         public int Vao;
@@ -118,6 +140,8 @@ public sealed class OpenTkSceneRenderer : IDisposable
         public int[] Textures = Array.Empty<int>();
         public RenderMeshLod Lod = null!;
         public RenderMaterial[] Materials = Array.Empty<RenderMaterial>();
+        public Vector3 BoundsMin;
+        public Vector3 BoundsMax;
         public long ApproxGpuBytes;
 
         public void Dispose()
@@ -134,6 +158,12 @@ public sealed class OpenTkSceneRenderer : IDisposable
     private int _cubeProgram;
     private int _lineProgram;
     private int _meshProgram;
+    private int _pickProgram;
+    private int _pickFbo;
+    private int _pickTexture;
+    private int _pickDepth;
+    private int _pickWidth;
+    private int _pickHeight;
     private int _cubeVao;
     private int _cubeVbo;
     private int _instanceVbo;
@@ -142,6 +172,7 @@ public sealed class OpenTkSceneRenderer : IDisposable
     private int _cubeVpLocation = -1;
     private int _lineVpLocation = -1;
     private int _meshVpLocation = -1;
+    private int _pickVpLocation = -1;
     private int _meshBaseColorLocation = -1;
     private int _meshHasTextureLocation = -1;
     private readonly float[] _staticLines = BuildStaticLines();
@@ -152,6 +183,8 @@ public sealed class OpenTkSceneRenderer : IDisposable
     private const long MaxGpuBytes = 768L * 1024L * 1024L;
 
     public event Action<string>? AssetEvicted;
+    public int VisibleInstanceCount { get; private set; }
+    public int CulledInstanceCount { get; private set; }
 
     public void Initialize()
     {
@@ -159,9 +192,11 @@ public sealed class OpenTkSceneRenderer : IDisposable
         _cubeProgram = CreateProgram(CubeVertex, CubeFragment);
         _lineProgram = CreateProgram(LineVertex, LineFragment);
         _meshProgram = CreateProgram(MeshVertex, MeshFragment);
+        _pickProgram = CreateProgram(PickVertex, PickFragment);
         _cubeVpLocation = GL.GetUniformLocation(_cubeProgram, "uViewProjection");
         _lineVpLocation = GL.GetUniformLocation(_lineProgram, "uViewProjection");
         _meshVpLocation = GL.GetUniformLocation(_meshProgram, "uViewProjection");
+        _pickVpLocation = GL.GetUniformLocation(_pickProgram, "uViewProjection");
         _meshBaseColorLocation = GL.GetUniformLocation(_meshProgram, "uBaseColor");
         _meshHasTextureLocation = GL.GetUniformLocation(_meshProgram, "uHasTexture");
 
@@ -199,6 +234,18 @@ public sealed class OpenTkSceneRenderer : IDisposable
 
         GL.BindVertexArray(0);
         GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
+
+        _pickFbo = GL.GenFramebuffer();
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, _pickFbo);
+        _pickTexture = GL.GenTexture();
+        GL.BindTexture(TextureTarget.Texture2D, _pickTexture);
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Nearest);
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Nearest);
+        _pickDepth = GL.GenRenderbuffer();
+        GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer, _pickDepth);
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        GL.BindTexture(TextureTarget.Texture2D, 0);
+        GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer, 0);
         _initialized = true;
     }
 
@@ -219,6 +266,8 @@ public sealed class OpenTkSceneRenderer : IDisposable
         {
             Lod = lod,
             Materials = asset.Materials,
+            BoundsMin = new Vector3(asset.BoundsMin.X, asset.BoundsMin.Y, asset.BoundsMin.Z),
+            BoundsMax = new Vector3(asset.BoundsMax.X, asset.BoundsMax.Y, asset.BoundsMax.Z),
             Textures = asset.Materials.Select(m => UploadTexture(m.BaseTexture)).ToArray(),
             ApproxGpuBytes = asset.ApproxBytes,
         };
@@ -247,7 +296,7 @@ public sealed class OpenTkSceneRenderer : IDisposable
 
         gpu.InstanceVbo = GL.GenBuffer();
         GL.BindBuffer(BufferTarget.ArrayBuffer, gpu.InstanceVbo);
-        const int instanceStride = 20 * sizeof(float);
+        const int instanceStride = 21 * sizeof(float);
         for (var location = 5; location <= 8; location++)
         {
             GL.EnableVertexAttribArray(location);
@@ -260,6 +309,9 @@ public sealed class OpenTkSceneRenderer : IDisposable
         GL.EnableVertexAttribArray(10);
         GL.VertexAttribPointer(10, 1, VertexAttribPointerType.Float, false, instanceStride, 19 * sizeof(float));
         GL.VertexAttribDivisor(10, 1);
+        GL.EnableVertexAttribArray(11);
+        GL.VertexAttribPointer(11, 1, VertexAttribPointerType.Float, false, instanceStride, 20 * sizeof(float));
+        GL.VertexAttribDivisor(11, 1);
 
         GL.BindVertexArray(0);
         GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
@@ -305,6 +357,8 @@ public sealed class OpenTkSceneRenderer : IDisposable
         width = Math.Max(1, width);
         height = Math.Max(1, height);
         var vp = camera.ViewProjection(width / (float)height);
+        VisibleInstanceCount = 0;
+        CulledInstanceCount = 0;
 
         GL.Viewport(0, 0, width, height);
         GL.ClearColor(0.06f, 0.06f, 0.10f, 1f);
@@ -328,7 +382,11 @@ public sealed class OpenTkSceneRenderer : IDisposable
         foreach (var group in instances.GroupBy(i => i.AssetKey, StringComparer.OrdinalIgnoreCase))
         {
             if (!_assets.TryGetValue(group.Key, out var asset)) continue;
-            var data = BuildInstanceData(group);
+            var visible = group.Where(i => IsVisible(i, asset, vp)).ToList();
+            CulledInstanceCount += group.Count() - visible.Count;
+            VisibleInstanceCount += visible.Count;
+            if (visible.Count == 0) continue;
+            var data = BuildInstanceData(visible);
             GL.UseProgram(_meshProgram);
             GL.UniformMatrix4(_meshVpLocation, true, ref vp);
             GL.BindVertexArray(asset.Vao);
@@ -349,7 +407,7 @@ public sealed class OpenTkSceneRenderer : IDisposable
                 if (texture != 0) GL.BindTexture(TextureTarget.Texture2D, texture);
                 GL.Uniform1(_meshHasTextureLocation, texture != 0 ? 1 : 0);
                 GL.DrawElementsInstanced(PrimitiveType.Triangles, section.IndexCount,
-                    DrawElementsType.UnsignedInt, new IntPtr(section.FirstIndex * sizeof(uint)), group.Count());
+                    DrawElementsType.UnsignedInt, new IntPtr(section.FirstIndex * sizeof(uint)), visible.Count);
             }
         }
 
@@ -382,6 +440,79 @@ public sealed class OpenTkSceneRenderer : IDisposable
         GL.BindTexture(TextureTarget.Texture2D, 0);
     }
 
+    public int Pick(SceneCamera camera, IReadOnlyList<MeshRenderInstance> instances,
+                    int x, int y, int width, int height)
+    {
+        if (!_initialized) return 0;
+        width = Math.Max(1, width);
+        height = Math.Max(1, height);
+        EnsurePickTarget(width, height);
+        var vp = camera.ViewProjection(width / (float)height);
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, _pickFbo);
+        GL.DrawBuffer(DrawBufferMode.ColorAttachment0);
+        GL.ReadBuffer(ReadBufferMode.ColorAttachment0);
+        GL.Viewport(0, 0, width, height);
+        GL.ClearColor(0f, 0f, 0f, 1f);
+        GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
+        GL.Enable(EnableCap.DepthTest);
+        GL.Disable(EnableCap.CullFace);
+        GL.Disable(EnableCap.Blend);
+        GL.UseProgram(_pickProgram);
+        GL.UniformMatrix4(_pickVpLocation, true, ref vp);
+
+        foreach (var group in instances.GroupBy(i => i.AssetKey, StringComparer.OrdinalIgnoreCase))
+        {
+            if (!_assets.TryGetValue(group.Key, out var asset)) continue;
+            var visible = group.Where(i => IsVisible(i, asset, vp)).ToList();
+            if (visible.Count == 0) continue;
+            var data = BuildInstanceData(visible);
+            GL.BindVertexArray(asset.Vao);
+            GL.BindBuffer(BufferTarget.ArrayBuffer, asset.InstanceVbo);
+            GL.BufferData(BufferTarget.ArrayBuffer, data.Length * sizeof(float), data, BufferUsageHint.DynamicDraw);
+            foreach (var section in asset.Lod.Sections)
+            {
+                if (section.IndexCount <= 0 || section.FirstIndex < 0) continue;
+                GL.DrawElementsInstanced(PrimitiveType.Triangles, section.IndexCount,
+                    DrawElementsType.UnsignedInt, new IntPtr(section.FirstIndex * sizeof(uint)), visible.Count);
+            }
+        }
+
+        var pixel = new byte[4];
+        GL.ReadPixels(Math.Clamp(x, 0, width - 1), height - 1 - Math.Clamp(y, 0, height - 1),
+            1, 1, PixelFormat.Rgba, PixelType.UnsignedByte, pixel);
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        var encoded = pixel[0] | (pixel[1] << 8) | (pixel[2] << 16);
+        return encoded > 0 ? encoded - 1 : 0;
+    }
+
+    private void EnsurePickTarget(int width, int height)
+    {
+        if (_pickWidth == width && _pickHeight == height && _pickTexture != 0 && _pickDepth != 0) return;
+        if (_pickTexture != 0) GL.DeleteTexture(_pickTexture);
+        if (_pickDepth != 0) GL.DeleteRenderbuffer(_pickDepth);
+        _pickWidth = width;
+        _pickHeight = height;
+
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, _pickFbo);
+        _pickTexture = GL.GenTexture();
+        GL.BindTexture(TextureTarget.Texture2D, _pickTexture);
+        GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.Rgba8,
+            width, height, 0, PixelFormat.Rgba, PixelType.UnsignedByte, IntPtr.Zero);
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Nearest);
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Nearest);
+        GL.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0,
+            TextureTarget.Texture2D, _pickTexture, 0);
+
+        _pickDepth = GL.GenRenderbuffer();
+        GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer, _pickDepth);
+        GL.RenderbufferStorage(RenderbufferTarget.Renderbuffer, RenderbufferStorage.DepthComponent24, width, height);
+        GL.FramebufferRenderbuffer(FramebufferTarget.Framebuffer, FramebufferAttachment.DepthAttachment,
+            RenderbufferTarget.Renderbuffer, _pickDepth);
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        GL.BindTexture(TextureTarget.Texture2D, 0);
+        GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer, 0);
+    }
+
     public void Dispose()
     {
         if (!_initialized) return;
@@ -394,8 +525,42 @@ public sealed class OpenTkSceneRenderer : IDisposable
         GL.DeleteProgram(_cubeProgram);
         GL.DeleteProgram(_lineProgram);
         GL.DeleteProgram(_meshProgram);
+        GL.DeleteProgram(_pickProgram);
+        if (_pickTexture != 0) GL.DeleteTexture(_pickTexture);
+        if (_pickDepth != 0) GL.DeleteRenderbuffer(_pickDepth);
+        if (_pickFbo != 0) GL.DeleteFramebuffer(_pickFbo);
         _initialized = false;
     }
+
+    private static bool IsVisible(MeshRenderInstance instance, GpuMeshAsset asset, Matrix4 vp)
+    {
+        var localCenter = (asset.BoundsMin + asset.BoundsMax) * 0.5f;
+        var radius = (asset.BoundsMax - asset.BoundsMin).Length * 0.5f;
+        var m = instance.Model;
+        var scale = MathHelper.Max(MathF.Abs(m.M11), MathHelper.Max(MathF.Abs(m.M12), MathHelper.Max(MathF.Abs(m.M13),
+            MathHelper.Max(MathF.Abs(m.M21), MathHelper.Max(MathF.Abs(m.M22), MathHelper.Max(MathF.Abs(m.M23),
+            MathHelper.Max(MathF.Abs(m.M31), MathHelper.Max(MathF.Abs(m.M32), MathF.Abs(m.M33)))))))));
+        radius *= scale;
+        var world = TransformPoint(localCenter, instance.Model);
+        var clip = TransformClip(world, vp);
+        if (clip.W <= 0.0001f) return false;
+        var nx = clip.X / clip.W;
+        var ny = clip.Y / clip.W;
+        var nz = clip.Z / clip.W;
+        var margin = 1.15f + radius / MathF.Max(0.001f, clip.W);
+        return nx >= -margin && nx <= margin && ny >= -margin && ny <= margin && nz >= -margin && nz <= margin;
+    }
+
+    private static Vector3 TransformPoint(Vector3 p, Matrix4 m) => new(
+        p.X * m.M11 + p.Y * m.M21 + p.Z * m.M31 + m.M41,
+        p.X * m.M12 + p.Y * m.M22 + p.Z * m.M32 + m.M42,
+        p.X * m.M13 + p.Y * m.M23 + p.Z * m.M33 + m.M43);
+
+    private static Vector4 TransformClip(Vector3 p, Matrix4 m) => new(
+        p.X * m.M11 + p.Y * m.M21 + p.Z * m.M31 + m.M41,
+        p.X * m.M12 + p.Y * m.M22 + p.Z * m.M32 + m.M42,
+        p.X * m.M13 + p.Y * m.M23 + p.Z * m.M33 + m.M43,
+        p.X * m.M14 + p.Y * m.M24 + p.Z * m.M34 + m.M44);
 
     private static float[] BuildVertexData(RenderVertex[] vertices)
     {
@@ -416,7 +581,7 @@ public sealed class OpenTkSceneRenderer : IDisposable
     private static float[] BuildInstanceData(IEnumerable<MeshRenderInstance> instances)
     {
         var list = instances.ToList();
-        var data = new float[list.Count * 20];
+        var data = new float[list.Count * 21];
         for (var i = 0; i < list.Count; i++)
         {
             var instance = list[i];
@@ -429,6 +594,7 @@ public sealed class OpenTkSceneRenderer : IDisposable
             data[o + 12] = m.M14; data[o + 13] = m.M24; data[o + 14] = m.M34; data[o + 15] = m.M44;
             data[o + 16] = 1f; data[o + 17] = 1f; data[o + 18] = 1f;
             data[o + 19] = instance.Selected ? 1f : 0f;
+            data[o + 20] = instance.PickId;
         }
         return data;
     }

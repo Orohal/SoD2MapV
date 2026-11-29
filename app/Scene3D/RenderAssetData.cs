@@ -47,7 +47,7 @@ public sealed class RenderTextureAsset
 }
 
 /// <summary>One actor instance of an extracted mesh in the current scene.</summary>
-public readonly record struct MeshRenderInstance(string AssetKey, OpenTK.Mathematics.Matrix4 Model, bool Selected);
+public readonly record struct MeshRenderInstance(string AssetKey, OpenTK.Mathematics.Matrix4 Model, bool Selected, int PickId);
 
 /// <summary>Component/instance nodes belonging to one editable MapObject.</summary>
 public sealed class RenderSceneAsset

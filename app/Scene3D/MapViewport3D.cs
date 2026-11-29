@@ -29,6 +29,8 @@ public sealed class MapViewport3D : GLControl
     private readonly List<RenderMarker> _selectedMarkers = new();
     private readonly List<MeshRenderInstance> _instances = new();
     private readonly List<(MapObject Object, Vector3 Position)> _pickPoints = new();
+    private readonly Dictionary<int, MapObject> _pickIdOwners = new();
+    private int _nextPickId;
     private readonly HashSet<string> _requestedAssets = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<MapObject> _sceneRequested = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<MapObject, RenderSceneAsset> _sceneAssets = new(ReferenceEqualityComparer.Instance);
@@ -37,6 +39,7 @@ public sealed class MapViewport3D : GLControl
     public event Action<string>? StatusChanged;
 
     private bool _glReady;
+    private bool _glFailureReported;
     private bool _leftDown;
     private bool _rightDown;
     private bool _middleDown;
@@ -119,8 +122,10 @@ public sealed class MapViewport3D : GLControl
 
     public void FitSelection()
     {
-        var selected = new HashSet<MapObject>(_controller.Selection, ReferenceEqualityComparer.Instance);
-        var points = _pickPoints.Where(p => selected.Contains(p.Object)).Select(p => p.Position).ToList();
+        var points = _controller.Selection
+            .Where(o => o.HasTransform && o.HasFiniteTransform && !o.Deleted)
+            .Select(ToRender)
+            .ToList();
         if (points.Count == 0) points = _pickPoints.Select(p => p.Position).ToList();
         var aspect = Math.Max(1, Width) / (float)Math.Max(1, Height);
         _camera.Fit(points, aspect);
@@ -175,6 +180,7 @@ public sealed class MapViewport3D : GLControl
     {
         base.OnResize(e);
         BringNativeWindowToFront();
+        if (!_glReady) TryRecover();
         Invalidate();
     }
 
@@ -196,9 +202,9 @@ public sealed class MapViewport3D : GLControl
                 GetGizmoOrigin(), GetGizmoMode(), ClientSize.Width, ClientSize.Height);
             SwapBuffers();
         }
-        catch
+        catch (Exception ex)
         {
-            _glReady = false;
+            ReportGlFailure(ex);
         }
     }
 
@@ -206,6 +212,7 @@ public sealed class MapViewport3D : GLControl
     {
         base.OnMouseDown(e);
         Focus();
+        if (!_glReady) TryRecover();
         _last = e.Location;
         _moved = false;
         if (e.Button == MouseButtons.Middle || (e.Button == MouseButtons.Left && (ModifierKeys & Keys.Shift) != 0))
@@ -296,6 +303,41 @@ public sealed class MapViewport3D : GLControl
     {
         base.OnDoubleClick(e);
         FitAll();
+    }
+
+    public void TryRecover()
+    {
+        if (IsDisposed || !HasValidContext) return;
+        try
+        {
+            MakeCurrent();
+            _renderer.Dispose();
+            _renderer.Initialize();
+            _glReady = true;
+            _glFailureReported = false;
+            foreach (var key in _requestedAssets)
+                if (_assetService.TryGetCached(key, out var asset))
+                    _renderer.UploadAsset(asset);
+            foreach (var owner in _sceneRequested)
+            {
+                if (!_assetService.TryGetCachedScene(owner, out var scene)) continue;
+                if (scene.GeneratedMesh is not null) _renderer.UploadAsset(scene.GeneratedMesh);
+            }
+            RebuildScene();
+            StatusChanged?.Invoke("3D context recovered.");
+        }
+        catch (Exception ex)
+        {
+            ReportGlFailure(ex);
+        }
+    }
+
+    private void ReportGlFailure(Exception ex)
+    {
+        _glReady = false;
+        if (_glFailureReported) return;
+        _glFailureReported = true;
+        StatusChanged?.Invoke($"3D rendering paused: {ex.Message}. Resize or click the viewport to retry.");
     }
 
     private GizmoMode GetGizmoMode() => !_controller.EditingEnabled ? GizmoMode.None : _controller.Mode switch
@@ -509,6 +551,16 @@ public sealed class MapViewport3D : GLControl
 
     private MapObject? Pick(Point screen)
     {
+        if (_glReady && _instances.Count > 0)
+        {
+            try
+            {
+                MakeCurrent();
+                var id = _renderer.Pick(_camera, _instances, screen.X, screen.Y, ClientSize.Width, ClientSize.Height);
+                if (id > 0 && _pickIdOwners.TryGetValue(id, out var owner)) return owner;
+            }
+            catch { }
+        }
         if (_pickPoints.Count == 0) return null;
         var aspect = Math.Max(1, ClientSize.Width) / (float)Math.Max(1, ClientSize.Height);
         var vp = _camera.ViewProjection(aspect);
@@ -538,6 +590,7 @@ public sealed class MapViewport3D : GLControl
         _selectedMarkers.Clear();
         _instances.Clear();
         _pickPoints.Clear();
+        _pickIdOwners.Clear();
         var selected = new HashSet<MapObject>(_controller.Selection, ReferenceEqualityComparer.Instance);
         foreach (var o in _controller.Visible)
         {
@@ -558,7 +611,7 @@ public sealed class MapViewport3D : GLControl
                     {
                         if (_renderer.HasAsset(node.MeshPath))
                         {
-                            _instances.Add(new MeshRenderInstance(node.MeshPath, actorModel * node.LocalModel, selected.Contains(o)));
+                            AddInstance(node.MeshPath, actorModel * node.LocalModel, selected.Contains(o), o);
                             rendered = true;
                         }
                         else if (!node.MeshPath.StartsWith("landscape:", StringComparison.Ordinal))
@@ -580,7 +633,7 @@ public sealed class MapViewport3D : GLControl
             {
                 if (_renderer.HasAsset(o.MeshPath))
                 {
-                    _instances.Add(new MeshRenderInstance(o.MeshPath, BuildModel(o, position), selected.Contains(o)));
+                    AddInstance(o.MeshPath, BuildModel(o, position), selected.Contains(o), o);
                     continue;
                 }
                 RequestAsset(o.MeshPath);
@@ -588,6 +641,13 @@ public sealed class MapViewport3D : GLControl
             _fallbackMarkers.Add(marker);
         }
         Invalidate();
+    }
+
+    private void AddInstance(string assetKey, Matrix4 model, bool selected, MapObject owner)
+    {
+        var id = ++_nextPickId;
+        _instances.Add(new MeshRenderInstance(assetKey, model, selected, id));
+        _pickIdOwners[id] = owner;
     }
 
     private static bool NeedsSceneExpansion(MapObject o) =>
