@@ -39,6 +39,13 @@ public sealed class MapViewport3D : GLControl
     private bool _rightDown;
     private bool _moved;
     private Point _last;
+    private MapEditController.TransformSession? _transformSession;
+    private GizmoAxis _gizmoAxis;
+    private Point _transformStart;
+    private readonly List<MapObject> _transformObjects = new();
+    private readonly Dictionary<MapObject, (float X, float Y, float Z)> _transformStartPositions = new(ReferenceEqualityComparer.Instance);
+    private float _transformStartYaw;
+    private (float X, float Y, float Z) _transformStartScale;
 
     public MapViewport3D(MapEditController controller)
         : base(new GlSettings
@@ -110,12 +117,20 @@ public sealed class MapViewport3D : GLControl
         Invalidate();
     }
 
+    public void CancelTransform()
+    {
+        _transformSession?.Cancel();
+        ResetTransformGesture();
+        Invalidate();
+    }
+
     /// <summary>Diagnostics/read-only capture of the current GL back buffer.</summary>
     public void SaveFramebuffer(string path)
     {
         if (!_glReady) return;
         MakeCurrent();
-        _renderer.Render(_camera, _fallbackMarkers, _selectedMarkers, _instances, ClientSize.Width, ClientSize.Height);
+        _renderer.Render(_camera, _fallbackMarkers, _selectedMarkers, _instances,
+            GetGizmoOrigin(), GetGizmoMode(), ClientSize.Width, ClientSize.Height);
         var width = Math.Max(1, ClientSize.Width);
         var height = Math.Max(1, ClientSize.Height);
         var pixels = new byte[width * height * 4];
@@ -159,7 +174,8 @@ public sealed class MapViewport3D : GLControl
         try
         {
             MakeCurrent();
-            _renderer.Render(_camera, _fallbackMarkers, _selectedMarkers, _instances, ClientSize.Width, ClientSize.Height);
+            _renderer.Render(_camera, _fallbackMarkers, _selectedMarkers, _instances,
+            GetGizmoOrigin(), GetGizmoMode(), ClientSize.Width, ClientSize.Height);
         }
         catch
         {
@@ -173,6 +189,11 @@ public sealed class MapViewport3D : GLControl
         Focus();
         _last = e.Location;
         _moved = false;
+        if (e.Button == MouseButtons.Left && TryBeginTransform(e.Location))
+        {
+            Capture = true;
+            return;
+        }
         if (e.Button == MouseButtons.Left) _leftDown = true;
         else if (e.Button == MouseButtons.Right) _rightDown = true;
         Capture = true;
@@ -184,6 +205,15 @@ public sealed class MapViewport3D : GLControl
         var dx = e.X - _last.X;
         var dy = e.Y - _last.Y;
         _last = e.Location;
+        if (_transformSession is not null)
+        {
+            var totalX = e.X - _transformStart.X;
+            var totalY = e.Y - _transformStart.Y;
+            if (MathF.Abs(totalX) > 2f || MathF.Abs(totalY) > 2f) _moved = true;
+            if (_moved) ApplyTransformPreview(totalX, totalY);
+            Invalidate();
+            return;
+        }
         if (_leftDown || _rightDown)
         {
             if (MathF.Abs(dx) > 1f || MathF.Abs(dy) > 1f) _moved = true;
@@ -197,6 +227,18 @@ public sealed class MapViewport3D : GLControl
     {
         base.OnMouseUp(e);
         Capture = false;
+        if (_transformSession is not null && e.Button == MouseButtons.Left)
+        {
+            var session = _transformSession;
+            if (_moved)
+            {
+                var result = session.Commit(TransformKind(), TransformDetail());
+                if (result is not null) StatusChanged?.Invoke($"{result.Kind}: {result.Detail}");
+            }
+            else session.Cancel();
+            ResetTransformGesture();
+            return;
+        }
         if (e.Button == MouseButtons.Left && _leftDown && !_moved)
         {
             var hit = Pick(e.Location);
@@ -218,6 +260,136 @@ public sealed class MapViewport3D : GLControl
     {
         base.OnDoubleClick(e);
         FitAll();
+    }
+
+    private GizmoMode GetGizmoMode() => !_controller.EditingEnabled ? GizmoMode.None : _controller.Mode switch
+    {
+        MapEditMode.Move => GizmoMode.Move,
+        MapEditMode.Rotate => GizmoMode.Rotate,
+        MapEditMode.Scale => GizmoMode.Scale,
+        _ => GizmoMode.None,
+    };
+
+    private Vector3 GetGizmoOrigin() =>
+        _controller.Selection.FirstOrDefault() is { } o ? ToRender(o) : Vector3.Zero;
+
+    private bool TryBeginTransform(Point screen)
+    {
+        var mode = GetGizmoMode();
+        var primary = _controller.Selection.FirstOrDefault();
+        if (mode == GizmoMode.None || primary is null) return false;
+        var aspect = Math.Max(1, ClientSize.Width) / (float)Math.Max(1, ClientSize.Height);
+        var vp = _camera.ViewProjection(aspect);
+        var axis = TransformGizmo.Pick(screen, ToRender(primary), vp, ClientSize.Width, ClientSize.Height, mode);
+        if (axis == GizmoAxis.None) return false;
+
+        _gizmoAxis = axis;
+        _transformStart = screen;
+        _moved = false;
+        _transformObjects.Clear();
+        _transformObjects.Add(primary);
+        if (mode == GizmoMode.Move)
+        {
+            var ownerNames = new HashSet<string>(_controller.Selection.Select(o => o.Name), StringComparer.Ordinal);
+            foreach (var o in _controller.Visible)
+                if (!o.Deleted && !_transformObjects.Contains(o) && ownerNames.Contains(o.Owner))
+                    _transformObjects.Add(o);
+        }
+        _transformStartPositions.Clear();
+        foreach (var o in _transformObjects)
+            _transformStartPositions[o] = (o.X, o.Y, o.Z);
+        _transformStartYaw = MapTransformService.YawFromQuat(primary.QX, primary.QY, primary.QZ, primary.QW);
+        _transformStartScale = (primary.SX, primary.SY, primary.SZ);
+        _transformSession = _controller.BeginTransform(_transformObjects);
+        return _transformSession is not null;
+    }
+
+    private void ApplyTransformPreview(int totalX, int totalY)
+    {
+        if (_transformSession is null || _transformObjects.Count == 0) return;
+        var primary = _transformObjects[0];
+        var mode = GetGizmoMode();
+        if (mode == GizmoMode.Move && _gizmoAxis is GizmoAxis.X or GizmoAxis.Y or GizmoAxis.Z)
+        {
+            var origin = ToRender(primary);
+            var end = origin + TransformGizmo.AxisVector(_gizmoAxis) * 4f;
+            var aspect = Math.Max(1, ClientSize.Width) / (float)Math.Max(1, ClientSize.Height);
+            var vp = _camera.ViewProjection(aspect);
+            var a = SceneCamera.Project(origin, vp);
+            var b = SceneCamera.Project(end, vp);
+            if (MathF.Abs(a.W) < 1e-6f || MathF.Abs(b.W) < 1e-6f) return;
+            var ax = (a.X / a.W + 1f) * 0.5f * ClientSize.Width;
+            var ay = (1f - a.Y / a.W) * 0.5f * ClientSize.Height;
+            var bx = (b.X / b.W + 1f) * 0.5f * ClientSize.Width;
+            var by = (1f - b.Y / b.W) * 0.5f * ClientSize.Height;
+            var sx = bx - ax;
+            var sy = by - ay;
+            var length = MathF.Sqrt(sx * sx + sy * sy);
+            if (length < 1f) return;
+            var amount = ((totalX * sx + totalY * sy) / length) * _camera.WorldPerPixel(Height) * 100f;
+            var start = _transformStartPositions[primary];
+            float dx = 0f, dy = 0f, dz = 0f;
+            if (_gizmoAxis == GizmoAxis.X)
+                dx = MapTransformService.Snap(start.X + amount, _controller.SnapCm) - start.X;
+            else if (_gizmoAxis == GizmoAxis.Y)
+                dz = MapTransformService.Snap(start.Z + amount, _controller.SnapCm) - start.Z;
+            else
+                dy = MapTransformService.Snap(start.Y - amount, _controller.SnapCm) - start.Y;
+            _transformSession.Preview(o =>
+            {
+                var p = _transformStartPositions[o];
+                o.X = p.X + dx;
+                o.Y = p.Y + dy;
+                o.Z = p.Z + dz;
+            });
+        }
+        else if (mode == GizmoMode.Rotate)
+        {
+            var yaw = _transformStartYaw + (totalX - totalY) * 0.01f;
+            var q = MapTransformService.QuatFromYaw(yaw);
+            _transformSession.Preview(o => { o.QX = q.X; o.QY = q.Y; o.QZ = q.Z; o.QW = q.W; });
+        }
+        else if (mode == GizmoMode.Scale)
+        {
+            var factor = Math.Clamp(1f + (totalX - totalY) * 0.01f, 0.05f, 100f);
+            _transformSession.Preview(o =>
+            {
+                o.SX = _transformStartScale.X * factor;
+                o.SY = _transformStartScale.Y * factor;
+                o.SZ = _transformStartScale.Z * factor;
+            });
+        }
+    }
+
+    private string TransformKind() => GetGizmoMode() switch
+    {
+        GizmoMode.Move => "move",
+        GizmoMode.Rotate => "rotate",
+        GizmoMode.Scale => "scale",
+        _ => "transform",
+    };
+
+    private string TransformDetail()
+    {
+        if (_transformObjects.Count == 0) return "";
+        var o = _transformObjects[0];
+        if (GetGizmoMode() == GizmoMode.Move)
+        {
+            var p = _transformStartPositions[o];
+            return $"{o.Name}  ({p.X / 100:0.##}, {p.Y / 100:0.##}, {p.Z / 100:0.##}) -> ({o.X / 100:0.##}, {o.Y / 100:0.##}, {o.Z / 100:0.##}) m";
+        }
+        if (GetGizmoMode() == GizmoMode.Rotate)
+            return $"{o.Name}  yaw={MapTransformService.YawDegrees(o.QX, o.QY, o.QZ, o.QW):0.#}°";
+        return $"{o.Name}  scale={o.SX:0.##}";
+    }
+
+    private void ResetTransformGesture()
+    {
+        _transformSession = null;
+        _gizmoAxis = GizmoAxis.None;
+        _transformObjects.Clear();
+        _transformStartPositions.Clear();
+        _moved = false;
     }
 
     private void OnControllerState(IReadOnlyList<MapObject> _) => RebuildScene();
@@ -366,6 +538,15 @@ public sealed class MapViewport3D : GLControl
     private void OnAssetFailed(string key, string error)
     {
         Debug.WriteLine($"3D asset failed: {key}: {error}");
-        StatusChanged?.Invoke($"3D asset failed: {Path.GetFileName(key)}: {error}");
+        if (IsDisposed || !IsHandleCreated) return;
+        try
+        {
+            BeginInvoke((Action)(() =>
+            {
+                if (!IsDisposed)
+                    StatusChanged?.Invoke($"3D asset failed: {Path.GetFileName(key)}: {error}");
+            }));
+        }
+        catch (InvalidOperationException) { }
     }
 }

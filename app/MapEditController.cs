@@ -19,7 +19,7 @@ public enum MapEditMode
 /// </summary>
 public sealed class MapEditController
 {
-    private sealed class TransformState
+    internal sealed class TransformState
     {
         public MapObject Object = null!;
         public float X, Y, Z;
@@ -59,6 +59,51 @@ public sealed class MapEditController
         public int Count;
     }
 
+    /// <summary>
+    /// A live transform gesture shared by any view. Preview mutates the same MapObject
+    /// instances; Commit creates exactly one undo entry; Cancel restores the snapshot.
+    /// </summary>
+    public sealed class TransformSession
+    {
+        private readonly MapEditController _owner;
+        private readonly List<TransformState> _before = new();
+        private bool _completed;
+
+        internal TransformSession(MapEditController owner) => _owner = owner;
+
+        internal void Add(TransformState state) => _before.Add(state);
+        internal int Count => _before.Count;
+
+        public void Preview(Action<MapObject> mutate)
+        {
+            if (_completed) return;
+            foreach (var state in _before)
+                mutate(state.Object);
+            _owner.RefreshFlags();
+            _owner.RaiseState();
+        }
+
+        public EditResult? Commit(string kind, string detail)
+        {
+            if (_completed) return null;
+            _completed = true;
+            _owner._activeTransform = null;
+            var items = _before.Select(b => (b, TransformState.From(b.Object))).ToList();
+            return _owner.Commit(kind, detail, items);
+        }
+
+        public void Cancel()
+        {
+            if (_completed) return;
+            _completed = true;
+            _owner._activeTransform = null;
+            foreach (var state in _before)
+                state.Apply();
+            _owner.RefreshFlags();
+            _owner.RaiseState();
+        }
+    }
+
     private readonly Stack<EditCommand> _undo = new();
     private readonly Stack<EditCommand> _redo = new();
     private readonly Dictionary<MapObject, TransformState> _baseline = new(ReferenceEqualityComparer.Instance);
@@ -70,6 +115,7 @@ public sealed class MapEditController
     private MapEditMode _mode;
     private int _snapCm;
     private bool _editingEnabled;
+    private TransformSession? _activeTransform;
 
     public MapModel? Model => _model;
     public IReadOnlyList<MapObject> Visible => _visible;
@@ -109,6 +155,7 @@ public sealed class MapEditController
 
     public void SetModel(MapModel? model)
     {
+        _activeTransform?.Cancel();
         _model = model;
         _baseline.Clear();
         _undo.Clear();
@@ -187,6 +234,24 @@ public sealed class MapEditController
         _editingEnabled = enabled;
         EditingChanged?.Invoke(_editingEnabled);
     }
+
+    public bool HasActiveTransform => _activeTransform is not null;
+
+    public TransformSession? BeginTransform(IEnumerable<MapObject> objects)
+    {
+        _activeTransform?.Cancel();
+        var session = new TransformSession(this);
+        foreach (var o in objects.Distinct())
+        {
+            if (o is null || o.Deleted || !o.HasTransform) continue;
+            session.Add(TransformState.From(o));
+        }
+        if (session.Count == 0) return null;
+        _activeTransform = session;
+        return session;
+    }
+
+    public void CancelActiveTransform() => _activeTransform?.Cancel();
 
     public EditResult CommitMove(IEnumerable<(MapObject Obj, float OldX, float OldY)> moves)
     {

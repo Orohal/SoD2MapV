@@ -124,7 +124,12 @@ public sealed class MainForm : Form
                 else if (e.KeyCode == Keys.P) { ShowCharacterPosition(); e.Handled = true; }
                 else if (e.KeyCode == Keys.V) { OpenMeshViewerDialog(); e.Handled = true; }
                 else if (e.KeyCode == Keys.Delete) { _canvas.DeleteSelection(); e.Handled = true; }
-                else if (e.KeyCode == Keys.Escape) { _controller.ClearSelection(); e.Handled = true; }
+                else if (e.KeyCode == Keys.Escape)
+                {
+                    if (_controller.HasActiveTransform) _viewport.CancelTransform();
+                    else _controller.ClearSelection();
+                    e.Handled = true;
+                }
             }
         };
 

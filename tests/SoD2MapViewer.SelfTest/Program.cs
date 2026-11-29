@@ -179,6 +179,25 @@ internal static class Program
         Check("mesh asset reset increments generation", assetService.Generation == generation + 1);
         assetService.Dispose();
 
+        var gestureObject = new MapObject { Name = "Gesture", HasTransform = true, X = 10f, Y = 20f, Z = 30f, QW = 1f, SX = 1f, SY = 1f, SZ = 1f };
+        var gestureModel = new MapModel { Path = "gesture.umap", Objects = new List<MapObject> { gestureObject } };
+        var gestureController = new MapEditController();
+        gestureController.SetModel(gestureModel);
+        gestureController.SetVisible(gestureModel.Objects);
+        var gesture = gestureController.BeginTransform(new[] { gestureObject });
+        gestureObject.X = 99f;
+        gesture!.Preview(o => o.X = 99f);
+        Check("live preview mutates shared object", gestureController.HasActiveTransform && gestureObject.X == 99f && gestureObject.Edited);
+        gesture.Cancel();
+        Check("cancel restores snapshot without undo", !gestureController.HasActiveTransform && gestureObject.X == 10f && !gestureObject.Edited && gestureController.UndoDepth == 0);
+        gesture = gestureController.BeginTransform(new[] { gestureObject });
+        gestureObject.X = 123f;
+        gesture!.Preview(o => o.X = 123f);
+        gesture.Commit("move", "test gesture");
+        Check("commit creates one undo entry", gestureController.UndoDepth == 1 && gestureObject.X == 123f);
+        gestureController.Undo();
+        Check("undo after gesture commit restores start", gestureObject.X == 10f && !gestureObject.Edited);
+
         Console.WriteLine();
         Console.WriteLine($"Ergebnis: {_passed} bestanden, {_failed} fehlgeschlagen");
         return _failed == 0 ? 0 : 1;

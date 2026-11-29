@@ -298,7 +298,8 @@ public sealed class OpenTkSceneRenderer : IDisposable
 
     public void Render(SceneCamera camera, IReadOnlyList<RenderMarker> fallbackMarkers,
                        IReadOnlyList<RenderMarker> selectedMarkers,
-                       IReadOnlyList<MeshRenderInstance> instances, int width, int height)
+                       IReadOnlyList<MeshRenderInstance> instances,
+                       Vector3 gizmoOrigin, GizmoMode gizmoMode, int width, int height)
     {
         if (!_initialized) return;
         width = Math.Max(1, width);
@@ -313,6 +314,7 @@ public sealed class OpenTkSceneRenderer : IDisposable
 
         var lines = new List<float>(_staticLines);
         AppendSelectionBoxes(lines, selectedMarkers);
+        TransformGizmo.Append(lines, gizmoOrigin, gizmoMode);
         if (lines.Count > 0)
         {
             GL.UseProgram(_lineProgram);

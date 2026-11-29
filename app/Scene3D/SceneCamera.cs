@@ -61,6 +61,9 @@ public sealed class SceneCamera
         Distance = Math.Clamp(Distance * factor, 0.5f, 10000f);
     }
 
+    public float WorldPerPixel(int viewportHeight) =>
+        2f * Distance * MathF.Tan(Fov * 0.5f) / Math.Max(1, viewportHeight);
+
     public void Fit(IReadOnlyList<Vector3> points, float aspect)
     {
         if (points.Count == 0) return;
