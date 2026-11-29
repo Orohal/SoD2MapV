@@ -258,6 +258,14 @@ public sealed class MeshAssetService : IDisposable
                     Add(staticMesh.Component);
         }
 
+        USceneComponent? rootScene = null;
+        try
+        {
+            var rootPointer = actor.GetOrDefault<FPackageIndex?>("RootComponent");
+            if (rootPointer is not null) rootScene = rootPointer.Load() as USceneComponent;
+        }
+        catch { }
+
         var nodes = new List<RenderSceneNode>();
         RenderMeshAsset? generatedMesh = null;
         var seen = new HashSet<int>();
@@ -269,7 +277,7 @@ public sealed class MeshAssetService : IDisposable
                 var component = pointer.Load();
                 if (component is not USceneComponent scene) continue;
                 if (scene.TryGetValue(out bool hidden, "bHiddenInGame", "bIsHidden") && hidden) continue;
-                var local = ToRenderMatrix(scene.GetAbsoluteTransform());
+                var local = ToRenderMatrix(GetActorRelativeTransform(scene, rootScene));
                 if (scene is ULandscapeComponent landscape)
                 {
                     using var dto = new LandscapeMeshDto(landscape, _options);
@@ -300,13 +308,33 @@ public sealed class MeshAssetService : IDisposable
         return new RenderSceneAsset { Owner = owner, Nodes = nodes.ToArray(), GeneratedMesh = generatedMesh };
     }
 
-    private static Matrix4 ToRenderMatrix(FTransform transform)
+    private static FTransform GetActorRelativeTransform(USceneComponent component, USceneComponent? root)
     {
-        var q = new Quaternion(transform.Rotation.X, transform.Rotation.Z, -transform.Rotation.Y, transform.Rotation.W);
+        if (root is not null && ReferenceEquals(component, root)) return FTransform.Identity;
+        var result = component.GetRelativeTransform();
+        var parent = component.GetAttachParent();
+        var guard = 0;
+        while (parent is not null && guard++ < 64 && !ReferenceEquals(parent, root))
+        {
+            result = result * parent.GetRelativeTransform();
+            parent = parent.GetAttachParent();
+        }
+        return result;
+    }
+
+    private static Matrix4 ToRenderMatrix(FTransform transform) =>
+        ToRenderMatrix(transform.Translation.X, transform.Translation.Y, transform.Translation.Z,
+            transform.Rotation.X, transform.Rotation.Y, transform.Rotation.Z, transform.Rotation.W,
+            transform.Scale3D.X, transform.Scale3D.Y, transform.Scale3D.Z);
+
+    private static Matrix4 ToRenderMatrix(float x, float y, float z,
+        float qx, float qy, float qz, float qw, float sx, float sy, float sz)
+    {
+        var q = new Quaternion(qx, qz, -qy, qw);
         if (q.LengthSquared < 1e-8f) q = Quaternion.Identity;
         else q = Quaternion.Normalize(q);
-        var scale = new OpenTK.Mathematics.Vector3(transform.Scale3D.X, transform.Scale3D.Z, transform.Scale3D.Y);
-        var position = new OpenTK.Mathematics.Vector3(transform.Translation.X * 0.01f, transform.Translation.Z * 0.01f, -transform.Translation.Y * 0.01f);
+        var scale = new OpenTK.Mathematics.Vector3(sx, sz, sy);
+        var position = new OpenTK.Mathematics.Vector3(x * 0.01f, z * 0.01f, -y * 0.01f);
         return Matrix4.CreateScale(scale) * Matrix4.CreateFromQuaternion(q) * Matrix4.CreateTranslation(position);
     }
 
@@ -323,8 +351,9 @@ public sealed class MeshAssetService : IDisposable
                 {
                     var parameters = new CMaterialParams2();
                     mi.GetParams(parameters, EMaterialDepth.TopLayerOnly);
-                    if (parameters.TryGetLinearColor(out var color, "BaseColor", "Base Color", "Color", "DiffuseColor"))
-                        material.BaseColor = new Vector4(color.R, color.G, color.B, color.A);
+                    if (parameters.TryGetLinearColor(out var color, "BaseColor", "Base Color", "DiffuseColor")
+                        && color.R + color.G + color.B > 0.001f)
+                        material.BaseColor = new Vector4(color.R, color.G, color.B, 1f);
                     material.TwoSided = mi is UMaterial { TwoSided: true };
                     if (parameters.TryGetTexture2d(out var texture))
                     {

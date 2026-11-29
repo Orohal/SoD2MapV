@@ -87,10 +87,15 @@ public sealed class SceneCamera
                 max = Vector3.ComponentMax(max, points[i]);
             }
         }
+        FitBounds(min, max);
+        _ = aspect;
+    }
+
+    public void FitBounds(Vector3 min, Vector3 max)
+    {
         Target = (min + max) * 0.5f;
         var span = MathHelper.Max(max.X - min.X, MathHelper.Max(max.Y - min.Y, max.Z - min.Z));
         Distance = Math.Clamp(span / (2f * MathF.Tan(Fov * 0.5f)) * 1.35f, 2f, 10000f);
-        _ = aspect;
     }
 
     /// <summary>Row-vector multiplication used by the shaders of the spike.</summary>

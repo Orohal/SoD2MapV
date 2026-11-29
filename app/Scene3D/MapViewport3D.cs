@@ -122,13 +122,49 @@ public sealed class MapViewport3D : GLControl
 
     public void FitSelection()
     {
-        var points = _controller.Selection
-            .Where(o => o.HasTransform && o.HasFiniteTransform && !o.Deleted)
-            .Select(ToRender)
-            .ToList();
-        if (points.Count == 0) points = _pickPoints.Select(p => p.Position).ToList();
-        var aspect = Math.Max(1, Width) / (float)Math.Max(1, Height);
-        _camera.Fit(points, aspect);
+        var points = new List<Vector3>();
+        void AddBounds(Vector3 min, Vector3 max)
+        {
+            for (var i = 0; i < 8; i++)
+                points.Add(new Vector3(
+                    (i & 1) == 0 ? min.X : max.X,
+                    (i & 2) == 0 ? min.Y : max.Y,
+                    (i & 4) == 0 ? min.Z : max.Z));
+        }
+        foreach (var o in _controller.Selection)
+        {
+            if (!o.HasTransform || !o.HasFiniteTransform || o.Deleted) continue;
+            var actorPos = ToRender(o);
+            var actorModel = BuildModel(o, actorPos);
+            var usedObject = false;
+            if (_sceneAssets.TryGetValue(o, out var scene))
+            {
+                foreach (var node in scene.Nodes)
+                {
+                    if (!_renderer.TryGetWorldBounds(node.MeshPath, actorModel * node.LocalModel, out var nodeMin, out var nodeMax))
+                        continue;
+                    var center = (nodeMin + nodeMax) * 0.5f;
+                    var extent = (nodeMax - nodeMin).Length;
+                    if (Vector3.Distance(center, actorPos) > 200f || extent > 500f) continue;
+                    AddBounds(nodeMin, nodeMax);
+                    usedObject = true;
+                }
+            }
+            if (!usedObject && !string.IsNullOrWhiteSpace(o.MeshPath)
+                && _renderer.TryGetWorldBounds(o.MeshPath, actorModel, out var meshMin, out var meshMax))
+            {
+                AddBounds(meshMin, meshMax);
+                usedObject = true;
+            }
+            if (!usedObject)
+            {
+                var p = ToRender(o);
+                AddBounds(p - Vector3.One, p + Vector3.One);
+            }
+        }
+        if (points.Count == 0) points.AddRange(_pickPoints.Select(p => p.Position));
+        if (points.Count == 0) return;
+        _camera.Fit(points, Math.Max(1, Width) / (float)Math.Max(1, Height));
         Invalidate();
     }
 

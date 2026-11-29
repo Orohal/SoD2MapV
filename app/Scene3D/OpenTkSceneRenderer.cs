@@ -103,9 +103,8 @@ public sealed class OpenTkSceneRenderer : IDisposable
             vec4 color = uBaseColor * texel * vColor;
             float light = 0.38 + 0.62 * max(dot(normalize(vNormal), normalize(vec3(-0.4, -1.0, -0.6))), 0.0);
             color.rgb *= light * vTint;
-            if (color.a < 0.35) discard;
             color.rgb = mix(color.rgb, vec3(1.0, 0.78, 0.47), vSelected * 0.38);
-            fragColor = color;
+            fragColor = vec4(color.rgb, 1.0);
         }
         """;
 
@@ -250,6 +249,24 @@ public sealed class OpenTkSceneRenderer : IDisposable
     }
 
     public bool HasAsset(string key) => _assets.ContainsKey(key);
+
+    public bool TryGetWorldBounds(string key, Matrix4 model, out Vector3 min, out Vector3 max)
+    {
+        min = new Vector3(float.MaxValue);
+        max = new Vector3(float.MinValue);
+        if (!_assets.TryGetValue(key, out var asset)) return false;
+        for (var i = 0; i < 8; i++)
+        {
+            var corner = new Vector3(
+                (i & 1) == 0 ? asset.BoundsMin.X : asset.BoundsMax.X,
+                (i & 2) == 0 ? asset.BoundsMin.Y : asset.BoundsMax.Y,
+                (i & 4) == 0 ? asset.BoundsMin.Z : asset.BoundsMax.Z);
+            var world = TransformPoint(corner, model);
+            min = Vector3.ComponentMin(min, world);
+            max = Vector3.ComponentMax(max, world);
+        }
+        return true;
+    }
 
     public void UploadAsset(RenderMeshAsset asset)
     {
