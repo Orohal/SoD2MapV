@@ -386,7 +386,8 @@ public sealed class OpenTkSceneRenderer : IDisposable
         GL.Enable(EnableCap.DepthTest);
         GL.Disable(EnableCap.CullFace);
 
-        var markerScale = Math.Clamp(MathF.Sqrt(camera.Distance) * 0.25f, 0.5f, 12f);
+        // Smaller camera distance => larger marker scale, so zooming in visibly enlarges objects.
+        var markerScale = Math.Clamp(12f - camera.Distance * 0.004f, 1f, 12f);
         var lines = new List<float>(_staticLines);
         AppendSelectionBoxes(lines, selectedMarkers, markerScale);
         TransformGizmo.Append(lines, gizmoOrigin, gizmoMode);
