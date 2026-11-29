@@ -141,6 +141,7 @@ public sealed class MapViewport3D : GLControl
             {
                 foreach (var node in scene.Nodes)
                 {
+                    if (!IsLocalTransformSane(node.LocalModel)) continue;
                     if (!_renderer.TryGetWorldBounds(node.MeshPath, actorModel * node.LocalModel, out var nodeMin, out var nodeMax))
                         continue;
                     var center = (nodeMin + nodeMax) * 0.5f;
@@ -645,6 +646,7 @@ public sealed class MapViewport3D : GLControl
                     var rendered = false;
                     foreach (var node in scene.Nodes)
                     {
+                        if (!IsLocalTransformSane(node.LocalModel)) continue;
                         if (_renderer.HasAsset(node.MeshPath))
                         {
                             AddInstance(node.MeshPath, actorModel * node.LocalModel, selected.Contains(o), o);
@@ -677,6 +679,15 @@ public sealed class MapViewport3D : GLControl
             _fallbackMarkers.Add(marker);
         }
         Invalidate();
+    }
+
+    private static bool IsLocalTransformSane(Matrix4 m)
+    {
+        var scale = MathHelper.Max(MathF.Abs(m.M11), MathHelper.Max(MathF.Abs(m.M12), MathHelper.Max(MathF.Abs(m.M13),
+            MathHelper.Max(MathF.Abs(m.M21), MathHelper.Max(MathF.Abs(m.M22), MathF.Abs(m.M23))))));
+        return float.IsFinite(m.M41) && float.IsFinite(m.M42) && float.IsFinite(m.M43)
+               && MathF.Abs(m.M41) < 200f && MathF.Abs(m.M42) < 200f && MathF.Abs(m.M43) < 200f
+               && scale < 10_000f;
     }
 
     private void AddInstance(string assetKey, Matrix4 model, bool selected, MapObject owner)

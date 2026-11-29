@@ -199,6 +199,9 @@ public sealed class MeshAssetService : IDisposable
         for (var i = 0; i < vertices.Length; i++)
         {
             var v = lod0.Vertices[i];
+            if (!float.IsFinite(v.Position.X) || !float.IsFinite(v.Position.Y) || !float.IsFinite(v.Position.Z)
+                || MathF.Abs(v.Position.X) > 1_000_000f || MathF.Abs(v.Position.Y) > 1_000_000f || MathF.Abs(v.Position.Z) > 1_000_000f)
+                throw new InvalidOperationException("mesh vertex out of range");
             var position = ToRender(v.Position.X, v.Position.Y, v.Position.Z);
             var normal = Vector3.Normalize(ToRenderNormal(v.Normal.X, v.Normal.Y, v.Normal.Z));
             var tangent = new Vector4(ToRenderNormal(v.Tangent.X, v.Tangent.Y, v.Tangent.Z), v.Tangent.W);
@@ -210,6 +213,8 @@ public sealed class MeshAssetService : IDisposable
             max = Vector3.Max(max, position);
         }
 
+        if ((max - min).Length() > 200_000f)
+            throw new InvalidOperationException("mesh bounds out of range");
         var sections = lod0.Sections.Select(s => new RenderSection(s.FirstIndex, s.NumFaces * 3, s.MaterialIndex)).ToArray();
         var materials = ExtractMaterials(dto.Materials);
         var lods = new[] { new RenderMeshLod
