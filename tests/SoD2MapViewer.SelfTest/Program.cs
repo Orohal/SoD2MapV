@@ -102,6 +102,83 @@ internal static class Program
         Check("0.7.2 ist neuer", UpdateChecker.IsNewer(new Version(0, 7, 2), new Version(0, 7, 1)));
         Check("0.7.1 ist nicht neuer", !UpdateChecker.IsNewer(new Version(0, 7, 1), new Version(0, 7, 1)));
 
+        Console.WriteLine("MapTransformService:");
+        var yaw = 1.234f;
+        var q = MapTransformService.QuatFromYaw(yaw);
+        Check("yaw -> quat -> yaw round trip",
+            MathF.Abs(MapTransformService.YawFromQuat(q.X, q.Y, q.Z, q.W) - yaw) < 0.0001f);
+        Check("snap in cm",
+            MapTransformService.Snap(127f, 50) == 150f && MapTransformService.Snap(127f, 0) == 127f);
+
+        Console.WriteLine("MapEditController:");
+        var a = new MapObject { Name = "A", X = 100f, Y = 200f, Z = 300f, QW = 1f, SX = 1f, SY = 1f, SZ = 1f };
+        var b = new MapObject { Name = "B", X = 400f, Y = 500f, Z = 600f, QW = 1f, SX = 1f, SY = 1f, SZ = 1f };
+        var model = new MapModel { Path = "test.umap", Objects = new List<MapObject> { a, b } };
+        var controller = new MapEditController();
+        controller.SetModel(model);
+        controller.SetVisible(model.Objects);
+        controller.SetSelection(new[] { a }, a);
+
+        a.X = 175f;
+        var move = controller.CommitMove(new[] { (a, 100f, 200f) });
+        Check("move committed once", move.Count == 1 && controller.UndoDepth == 1 && controller.RedoDepth == 0);
+        Check("move derived dirty flag", a.Edited && !b.Edited);
+
+        controller.SetVisible(new[] { b }); // simulate a filter hiding the edited object
+        var undo = controller.Undo();
+        Check("undo restores by object reference, not visible index",
+            undo is not null && MathF.Abs(a.X - 100f) < 0.0001f && !a.Edited);
+        Check("redo is available", controller.CanRedo);
+        controller.SetVisible(model.Objects);
+        controller.Redo();
+        Check("redo reapplies transform and dirty flag",
+            MathF.Abs(a.X - 175f) < 0.0001f && a.Edited);
+
+        var del = controller.CommitDelete(new[] { b });
+        Check("delete tracked", del.Count == 1 && b.Deleted && controller.UndoDepth == 2);
+        controller.Undo();
+        Check("undo restores deleted flag", !b.Deleted);
+
+        controller.Redo();
+        controller.SetExportBaseline();
+        Check("export baseline clears transform flags",
+            !a.Edited && !a.EditedRotation && !a.EditedScale && controller.DirtyCount == 0);
+        Check("exported delete stays applied in memory",
+            b.Deleted && b.Deleted == controller.Model!.Objects[1].Deleted);
+        Check("exported delete remains export candidate",
+            controller.Model!.Objects.Any(o => o.Deleted));
+
+        var c = new MapObject { Name = "C", X = 1f, Y = 2f, Z = 3f, QW = 1f, SX = 1f, SY = 1f, SZ = 1f };
+        var cModel = new MapModel { Path = "rotate-scale.umap", Objects = new List<MapObject> { c } };
+        var cController = new MapEditController();
+        cController.SetModel(cModel);
+        cController.SetVisible(cModel.Objects);
+
+        var yawQuat = MapTransformService.QuatFromYaw(0.5f);
+        c.QX = yawQuat.X; c.QY = yawQuat.Y; c.QZ = yawQuat.Z; c.QW = yawQuat.W;
+        cController.CommitRotate(c, 0f, 0f, 0f, 1f);
+        Check("rotate tracked", c.EditedRotation && cController.CanUndo);
+        cController.Undo();
+        Check("undo restores rotation", c.QW == 1f && !c.EditedRotation);
+
+        c.SX = c.SY = c.SZ = 2f;
+        cController.CommitScale(c, 1f, 1f, 1f);
+        Check("scale tracked", c.EditedScale);
+        cController.Undo();
+        Check("undo restores scale", c.SX == 1f && !c.EditedScale);
+
+        c.Z = 450f;
+        cController.CommitHeight(new[] { (c, 3f) }, 447f);
+        Check("height tracked", c.Edited && MathF.Abs(c.Z - 450f) < 0.0001f);
+        cController.Undo();
+        Check("undo restores height", c.Z == 3f && !c.Edited);
+
+        var assetService = new MeshAssetService();
+        var generation = assetService.Generation;
+        assetService.Reset();
+        Check("mesh asset reset increments generation", assetService.Generation == generation + 1);
+        assetService.Dispose();
+
         Console.WriteLine();
         Console.WriteLine($"Ergebnis: {_passed} bestanden, {_failed} fehlgeschlagen");
         return _failed == 0 ? 0 : 1;

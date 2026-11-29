@@ -1,0 +1,534 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using OpenTK.Graphics.OpenGL4;
+using OpenTK.Mathematics;
+
+namespace SoD2MapViewer;
+
+public readonly record struct RenderMarker(Vector3 Position, Vector3 Color, float Size);
+
+/// <summary>
+/// Minimal OpenGL renderer for the 3D preview: grid, axes, fallback markers,
+/// selection boxes, static meshes and basic lit/opaque materials.
+/// </summary>
+public sealed class OpenTkSceneRenderer : IDisposable
+{
+    private const string CubeVertex = """
+        #version 330 core
+        layout(location = 0) in vec3 aPosition;
+        layout(location = 1) in vec3 aInstancePosition;
+        layout(location = 2) in vec3 aInstanceColor;
+        layout(location = 3) in float aInstanceSize;
+        uniform mat4 uViewProjection;
+        out vec3 vColor;
+        void main()
+        {
+            vec3 p = aPosition * aInstanceSize + aInstancePosition;
+            vColor = aInstanceColor;
+            gl_Position = vec4(p, 1.0) * uViewProjection;
+        }
+        """;
+
+    private const string CubeFragment = """
+        #version 330 core
+        in vec3 vColor;
+        layout(location = 0) out vec4 fragColor;
+        void main() { fragColor = vec4(vColor, 1.0); }
+        """;
+
+    private const string LineVertex = """
+        #version 330 core
+        layout(location = 0) in vec3 aPosition;
+        layout(location = 1) in vec3 aColor;
+        uniform mat4 uViewProjection;
+        out vec3 vColor;
+        void main()
+        {
+            vColor = aColor;
+            gl_Position = vec4(aPosition, 1.0) * uViewProjection;
+        }
+        """;
+
+    private const string LineFragment = """
+        #version 330 core
+        in vec3 vColor;
+        layout(location = 0) out vec4 fragColor;
+        void main() { fragColor = vec4(vColor, 1.0); }
+        """;
+
+    private const string MeshVertex = """
+        #version 330 core
+        layout(location = 0) in vec3 aPosition;
+        layout(location = 1) in vec3 aNormal;
+        layout(location = 2) in vec2 aUv;
+        layout(location = 3) in vec4 aColor;
+        layout(location = 4) in vec4 aTangent;
+        layout(location = 5) in mat4 aModel;
+        layout(location = 9) in vec3 aTint;
+        layout(location = 10) in float aSelected;
+        uniform mat4 uViewProjection;
+        out vec3 vNormal;
+        out vec2 vUv;
+        out vec4 vColor;
+        out vec3 vTint;
+        out float vSelected;
+        void main()
+        {
+            vec4 world = vec4(aPosition, 1.0) * aModel;
+            gl_Position = world * uViewProjection;
+            mat3 normalMatrix = transpose(inverse(mat3(aModel)));
+            vNormal = normalize(normalMatrix * aNormal);
+            vUv = aUv;
+            vColor = aColor;
+            vTint = aTint;
+            vSelected = aSelected;
+        }
+        """;
+
+    private const string MeshFragment = """
+        #version 330 core
+        in vec3 vNormal;
+        in vec2 vUv;
+        in vec4 vColor;
+        in vec3 vTint;
+        in float vSelected;
+        uniform sampler2D uBaseTexture;
+        uniform bool uHasTexture;
+        uniform vec4 uBaseColor;
+        layout(location = 0) out vec4 fragColor;
+        void main()
+        {
+            vec4 texel = uHasTexture ? texture(uBaseTexture, vUv) : vec4(1.0);
+            vec4 color = uBaseColor * texel * vColor;
+            float light = 0.38 + 0.62 * max(dot(normalize(vNormal), normalize(vec3(-0.4, -1.0, -0.6))), 0.0);
+            color.rgb *= light * vTint;
+            if (color.a < 0.35) discard;
+            color.rgb = mix(color.rgb, vec3(1.0, 0.78, 0.47), vSelected * 0.38);
+            fragColor = color;
+        }
+        """;
+
+    private sealed class GpuMeshAsset : IDisposable
+    {
+        public int Vao;
+        public int Vbo;
+        public int Ebo;
+        public int InstanceVbo;
+        public int[] Textures = Array.Empty<int>();
+        public RenderMeshLod Lod = null!;
+        public RenderMaterial[] Materials = Array.Empty<RenderMaterial>();
+        public long ApproxGpuBytes;
+
+        public void Dispose()
+        {
+            GL.DeleteBuffer(Vbo);
+            GL.DeleteBuffer(Ebo);
+            GL.DeleteBuffer(InstanceVbo);
+            GL.DeleteVertexArray(Vao);
+            foreach (var texture in Textures)
+                if (texture != 0) GL.DeleteTexture(texture);
+        }
+    }
+
+    private int _cubeProgram;
+    private int _lineProgram;
+    private int _meshProgram;
+    private int _cubeVao;
+    private int _cubeVbo;
+    private int _instanceVbo;
+    private int _lineVao;
+    private int _lineVbo;
+    private int _cubeVpLocation = -1;
+    private int _lineVpLocation = -1;
+    private int _meshVpLocation = -1;
+    private int _meshBaseColorLocation = -1;
+    private int _meshHasTextureLocation = -1;
+    private readonly float[] _staticLines = BuildStaticLines();
+    private readonly Dictionary<string, GpuMeshAsset> _assets = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<string> _assetOrder = new();
+    private long _gpuBytes;
+    private bool _initialized;
+    private const long MaxGpuBytes = 768L * 1024L * 1024L;
+
+    public event Action<string>? AssetEvicted;
+
+    public void Initialize()
+    {
+        if (_initialized) return;
+        _cubeProgram = CreateProgram(CubeVertex, CubeFragment);
+        _lineProgram = CreateProgram(LineVertex, LineFragment);
+        _meshProgram = CreateProgram(MeshVertex, MeshFragment);
+        _cubeVpLocation = GL.GetUniformLocation(_cubeProgram, "uViewProjection");
+        _lineVpLocation = GL.GetUniformLocation(_lineProgram, "uViewProjection");
+        _meshVpLocation = GL.GetUniformLocation(_meshProgram, "uViewProjection");
+        _meshBaseColorLocation = GL.GetUniformLocation(_meshProgram, "uBaseColor");
+        _meshHasTextureLocation = GL.GetUniformLocation(_meshProgram, "uHasTexture");
+
+        var cube = BuildCube();
+        _cubeVao = GL.GenVertexArray();
+        GL.BindVertexArray(_cubeVao);
+        _cubeVbo = GL.GenBuffer();
+        GL.BindBuffer(BufferTarget.ArrayBuffer, _cubeVbo);
+        GL.BufferData(BufferTarget.ArrayBuffer, cube.Length * sizeof(float), cube, BufferUsageHint.StaticDraw);
+        GL.EnableVertexAttribArray(0);
+        GL.VertexAttribPointer(0, 3, VertexAttribPointerType.Float, false, 0, 0);
+
+        _instanceVbo = GL.GenBuffer();
+        GL.BindBuffer(BufferTarget.ArrayBuffer, _instanceVbo);
+        const int markerStride = 7 * sizeof(float);
+        GL.EnableVertexAttribArray(1);
+        GL.VertexAttribPointer(1, 3, VertexAttribPointerType.Float, false, markerStride, 0);
+        GL.VertexAttribDivisor(1, 1);
+        GL.EnableVertexAttribArray(2);
+        GL.VertexAttribPointer(2, 3, VertexAttribPointerType.Float, false, markerStride, 3 * sizeof(float));
+        GL.VertexAttribDivisor(2, 1);
+        GL.EnableVertexAttribArray(3);
+        GL.VertexAttribPointer(3, 1, VertexAttribPointerType.Float, false, markerStride, 6 * sizeof(float));
+        GL.VertexAttribDivisor(3, 1);
+
+        _lineVao = GL.GenVertexArray();
+        GL.BindVertexArray(_lineVao);
+        _lineVbo = GL.GenBuffer();
+        GL.BindBuffer(BufferTarget.ArrayBuffer, _lineVbo);
+        const int lineStride = 6 * sizeof(float);
+        GL.EnableVertexAttribArray(0);
+        GL.VertexAttribPointer(0, 3, VertexAttribPointerType.Float, false, lineStride, 0);
+        GL.EnableVertexAttribArray(1);
+        GL.VertexAttribPointer(1, 3, VertexAttribPointerType.Float, false, lineStride, 3 * sizeof(float));
+
+        GL.BindVertexArray(0);
+        GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
+        _initialized = true;
+    }
+
+    public bool HasAsset(string key) => _assets.ContainsKey(key);
+
+    public void UploadAsset(RenderMeshAsset asset)
+    {
+        if (!_initialized) return;
+        if (_assets.Remove(asset.Key, out var old))
+        {
+            old.Dispose();
+            _assetOrder.Remove(asset.Key);
+            _gpuBytes -= old.ApproxGpuBytes;
+        }
+        var lod = asset.Lods.FirstOrDefault() ?? throw new InvalidOperationException("mesh has no LOD");
+        var vertices = BuildVertexData(lod.Vertices);
+        var gpu = new GpuMeshAsset
+        {
+            Lod = lod,
+            Materials = asset.Materials,
+            Textures = asset.Materials.Select(m => UploadTexture(m.BaseTexture)).ToArray(),
+            ApproxGpuBytes = asset.ApproxBytes,
+        };
+
+        gpu.Vao = GL.GenVertexArray();
+        GL.BindVertexArray(gpu.Vao);
+
+        gpu.Vbo = GL.GenBuffer();
+        GL.BindBuffer(BufferTarget.ArrayBuffer, gpu.Vbo);
+        GL.BufferData(BufferTarget.ArrayBuffer, vertices.Length * sizeof(float), vertices, BufferUsageHint.StaticDraw);
+        const int vertexStride = 16 * sizeof(float);
+        GL.EnableVertexAttribArray(0);
+        GL.VertexAttribPointer(0, 3, VertexAttribPointerType.Float, false, vertexStride, 0);
+        GL.EnableVertexAttribArray(1);
+        GL.VertexAttribPointer(1, 3, VertexAttribPointerType.Float, false, vertexStride, 3 * sizeof(float));
+        GL.EnableVertexAttribArray(2);
+        GL.VertexAttribPointer(2, 2, VertexAttribPointerType.Float, false, vertexStride, 6 * sizeof(float));
+        GL.EnableVertexAttribArray(3);
+        GL.VertexAttribPointer(3, 4, VertexAttribPointerType.Float, false, vertexStride, 8 * sizeof(float));
+        GL.EnableVertexAttribArray(4);
+        GL.VertexAttribPointer(4, 4, VertexAttribPointerType.Float, false, vertexStride, 12 * sizeof(float));
+
+        gpu.Ebo = GL.GenBuffer();
+        GL.BindBuffer(BufferTarget.ElementArrayBuffer, gpu.Ebo);
+        GL.BufferData(BufferTarget.ElementArrayBuffer, lod.Indices.Length * sizeof(uint), lod.Indices, BufferUsageHint.StaticDraw);
+
+        gpu.InstanceVbo = GL.GenBuffer();
+        GL.BindBuffer(BufferTarget.ArrayBuffer, gpu.InstanceVbo);
+        const int instanceStride = 20 * sizeof(float);
+        for (var location = 5; location <= 8; location++)
+        {
+            GL.EnableVertexAttribArray(location);
+            GL.VertexAttribPointer(location, 4, VertexAttribPointerType.Float, false, instanceStride, (location - 5) * 4 * sizeof(float));
+            GL.VertexAttribDivisor(location, 1);
+        }
+        GL.EnableVertexAttribArray(9);
+        GL.VertexAttribPointer(9, 3, VertexAttribPointerType.Float, false, instanceStride, 16 * sizeof(float));
+        GL.VertexAttribDivisor(9, 1);
+        GL.EnableVertexAttribArray(10);
+        GL.VertexAttribPointer(10, 1, VertexAttribPointerType.Float, false, instanceStride, 19 * sizeof(float));
+        GL.VertexAttribDivisor(10, 1);
+
+        GL.BindVertexArray(0);
+        GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
+        GL.BindBuffer(BufferTarget.ElementArrayBuffer, 0);
+
+        while (_gpuBytes + gpu.ApproxGpuBytes > MaxGpuBytes && _assetOrder.Count > 0)
+        {
+            var oldest = _assetOrder[0];
+            _assetOrder.RemoveAt(0);
+            if (!_assets.Remove(oldest, out var evicted)) continue;
+            evicted.Dispose();
+            _gpuBytes -= evicted.ApproxGpuBytes;
+            AssetEvicted?.Invoke(oldest);
+        }
+        _assets[asset.Key] = gpu;
+        _assetOrder.Add(asset.Key);
+        _gpuBytes += gpu.ApproxGpuBytes;
+    }
+
+    public void RemoveAsset(string key)
+    {
+        if (!_initialized || !_assets.Remove(key, out var asset)) return;
+        asset.Dispose();
+        _assetOrder.Remove(key);
+        _gpuBytes -= asset.ApproxGpuBytes;
+    }
+
+    public void ClearAssets()
+    {
+        if (!_initialized) return;
+        foreach (var asset in _assets.Values) asset.Dispose();
+        _assets.Clear();
+        _assetOrder.Clear();
+        _gpuBytes = 0;
+    }
+
+    public void Render(SceneCamera camera, IReadOnlyList<RenderMarker> fallbackMarkers,
+                       IReadOnlyList<RenderMarker> selectedMarkers,
+                       IReadOnlyList<MeshRenderInstance> instances, int width, int height)
+    {
+        if (!_initialized) return;
+        width = Math.Max(1, width);
+        height = Math.Max(1, height);
+        var vp = camera.ViewProjection(width / (float)height);
+
+        GL.Viewport(0, 0, width, height);
+        GL.ClearColor(0.06f, 0.06f, 0.10f, 1f);
+        GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
+        GL.Enable(EnableCap.DepthTest);
+        GL.Disable(EnableCap.CullFace);
+
+        var lines = new List<float>(_staticLines);
+        AppendSelectionBoxes(lines, selectedMarkers);
+        if (lines.Count > 0)
+        {
+            GL.UseProgram(_lineProgram);
+            GL.UniformMatrix4(_lineVpLocation, true, ref vp);
+            GL.BindVertexArray(_lineVao);
+            GL.BindBuffer(BufferTarget.ArrayBuffer, _lineVbo);
+            GL.BufferData(BufferTarget.ArrayBuffer, lines.Count * sizeof(float), lines.ToArray(), BufferUsageHint.DynamicDraw);
+            GL.DrawArrays(PrimitiveType.Lines, 0, lines.Count / 6);
+        }
+
+        foreach (var group in instances.GroupBy(i => i.AssetKey, StringComparer.OrdinalIgnoreCase))
+        {
+            if (!_assets.TryGetValue(group.Key, out var asset)) continue;
+            var data = BuildInstanceData(group);
+            GL.UseProgram(_meshProgram);
+            GL.UniformMatrix4(_meshVpLocation, true, ref vp);
+            GL.BindVertexArray(asset.Vao);
+            GL.BindBuffer(BufferTarget.ArrayBuffer, asset.InstanceVbo);
+            GL.BufferData(BufferTarget.ArrayBuffer, data.Length * sizeof(float), data, BufferUsageHint.DynamicDraw);
+            GL.ActiveTexture(TextureUnit.Texture0);
+            GL.Uniform1(GL.GetUniformLocation(_meshProgram, "uBaseTexture"), 0);
+
+            foreach (var section in asset.Lod.Sections)
+            {
+                if (section.IndexCount <= 0 || section.FirstIndex < 0) continue;
+                var index = section.MaterialIndex >= 0 && section.MaterialIndex < asset.Materials.Length
+                    ? section.MaterialIndex : -1;
+                var material = index >= 0 ? asset.Materials[index] : null;
+                var color = material?.BaseColor ?? new System.Numerics.Vector4(0.75f, 0.75f, 0.75f, 1f);
+                GL.Uniform4(_meshBaseColorLocation, color.X, color.Y, color.Z, color.W);
+                var texture = index >= 0 ? asset.Textures[index] : 0;
+                if (texture != 0) GL.BindTexture(TextureTarget.Texture2D, texture);
+                GL.Uniform1(_meshHasTextureLocation, texture != 0 ? 1 : 0);
+                GL.DrawElementsInstanced(PrimitiveType.Triangles, section.IndexCount,
+                    DrawElementsType.UnsignedInt, new IntPtr(section.FirstIndex * sizeof(uint)), group.Count());
+            }
+        }
+
+        if (fallbackMarkers.Count > 0)
+        {
+            var markers = new float[fallbackMarkers.Count * 7];
+            for (var i = 0; i < fallbackMarkers.Count; i++)
+            {
+                var m = fallbackMarkers[i];
+                var o = i * 7;
+                markers[o + 0] = m.Position.X;
+                markers[o + 1] = m.Position.Y;
+                markers[o + 2] = m.Position.Z;
+                markers[o + 3] = m.Color.X;
+                markers[o + 4] = m.Color.Y;
+                markers[o + 5] = m.Color.Z;
+                markers[o + 6] = m.Size;
+            }
+            GL.UseProgram(_cubeProgram);
+            GL.UniformMatrix4(_cubeVpLocation, true, ref vp);
+            GL.BindVertexArray(_cubeVao);
+            GL.BindBuffer(BufferTarget.ArrayBuffer, _instanceVbo);
+            GL.BufferData(BufferTarget.ArrayBuffer, markers.Length * sizeof(float), markers, BufferUsageHint.DynamicDraw);
+            GL.DrawArraysInstanced(PrimitiveType.Triangles, 0, 36, fallbackMarkers.Count);
+        }
+
+        GL.BindVertexArray(0);
+        GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
+        GL.BindBuffer(BufferTarget.ElementArrayBuffer, 0);
+        GL.BindTexture(TextureTarget.Texture2D, 0);
+    }
+
+    public void Dispose()
+    {
+        if (!_initialized) return;
+        ClearAssets();
+        GL.DeleteBuffer(_cubeVbo);
+        GL.DeleteBuffer(_instanceVbo);
+        GL.DeleteBuffer(_lineVbo);
+        GL.DeleteVertexArray(_cubeVao);
+        GL.DeleteVertexArray(_lineVao);
+        GL.DeleteProgram(_cubeProgram);
+        GL.DeleteProgram(_lineProgram);
+        GL.DeleteProgram(_meshProgram);
+        _initialized = false;
+    }
+
+    private static float[] BuildVertexData(RenderVertex[] vertices)
+    {
+        var data = new float[vertices.Length * 16];
+        for (var i = 0; i < vertices.Length; i++)
+        {
+            var v = vertices[i];
+            var o = i * 16;
+            data[o + 0] = v.Position.X; data[o + 1] = v.Position.Y; data[o + 2] = v.Position.Z;
+            data[o + 3] = v.Normal.X; data[o + 4] = v.Normal.Y; data[o + 5] = v.Normal.Z;
+            data[o + 6] = v.Uv.X; data[o + 7] = v.Uv.Y;
+            data[o + 8] = v.Color.X; data[o + 9] = v.Color.Y; data[o + 10] = v.Color.Z; data[o + 11] = v.Color.W;
+            data[o + 12] = v.Tangent.X; data[o + 13] = v.Tangent.Y; data[o + 14] = v.Tangent.Z; data[o + 15] = v.Tangent.W;
+        }
+        return data;
+    }
+
+    private static float[] BuildInstanceData(IEnumerable<MeshRenderInstance> instances)
+    {
+        var list = instances.ToList();
+        var data = new float[list.Count * 20];
+        for (var i = 0; i < list.Count; i++)
+        {
+            var instance = list[i];
+            var m = instance.Model;
+            var o = i * 20;
+            // mat4 attributes are column-major; OpenTK matrices are row-major.
+            data[o + 0] = m.M11; data[o + 1] = m.M21; data[o + 2] = m.M31; data[o + 3] = m.M41;
+            data[o + 4] = m.M12; data[o + 5] = m.M22; data[o + 6] = m.M32; data[o + 7] = m.M42;
+            data[o + 8] = m.M13; data[o + 9] = m.M23; data[o + 10] = m.M33; data[o + 11] = m.M43;
+            data[o + 12] = m.M14; data[o + 13] = m.M24; data[o + 14] = m.M34; data[o + 15] = m.M44;
+            data[o + 16] = 1f; data[o + 17] = 1f; data[o + 18] = 1f;
+            data[o + 19] = instance.Selected ? 1f : 0f;
+        }
+        return data;
+    }
+
+    private static int UploadTexture(RenderTextureAsset? texture)
+    {
+        if (texture is null || texture.Rgba.Length == 0) return 0;
+        var id = GL.GenTexture();
+        GL.BindTexture(TextureTarget.Texture2D, id);
+        var handle = System.Runtime.InteropServices.GCHandle.Alloc(texture.Rgba, System.Runtime.InteropServices.GCHandleType.Pinned);
+        try
+        {
+            GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.Rgba8,
+                texture.Width, texture.Height, 0, PixelFormat.Rgba, PixelType.UnsignedByte,
+                handle.AddrOfPinnedObject());
+        }
+        finally { handle.Free(); }
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.LinearMipmapLinear);
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.Repeat);
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.Repeat);
+        GL.GenerateMipmap(GenerateMipmapTarget.Texture2D);
+        GL.BindTexture(TextureTarget.Texture2D, 0);
+        return id;
+    }
+
+    private static void AppendSelectionBoxes(List<float> lines, IReadOnlyList<RenderMarker> selected)
+    {
+        var accent = new Vector3(1f, 0.78f, 0.47f);
+        var corners = new Vector3[8];
+        int[,] edges = { { 0, 1 }, { 1, 3 }, { 3, 2 }, { 2, 0 }, { 4, 5 }, { 5, 7 }, { 7, 6 }, { 6, 4 }, { 0, 4 }, { 1, 5 }, { 2, 6 }, { 3, 7 } };
+        foreach (var m in selected)
+        {
+            var h = MathF.Max(0.6f, m.Size * 1.8f);
+            for (var i = 0; i < 8; i++)
+                corners[i] = m.Position + new Vector3((i & 1) == 0 ? -h : h, (i & 2) == 0 ? -h : h, (i & 4) == 0 ? -h : h);
+            for (var e = 0; e < 12; e++) AddLine(lines, corners[edges[e, 0]], corners[edges[e, 1]], accent);
+        }
+    }
+
+    private static float[] BuildStaticLines()
+    {
+        var lines = new List<float>(2048 * 6);
+        var grid = new Vector3(0.16f, 0.18f, 0.22f);
+        const int extent = 100;
+        for (var i = -extent; i <= extent; i += 10)
+        {
+            AddLine(lines, new Vector3(i, 0f, -extent), new Vector3(i, 0f, extent), grid);
+            AddLine(lines, new Vector3(-extent, 0f, i), new Vector3(extent, 0f, i), grid);
+        }
+        AddLine(lines, Vector3.Zero, new Vector3(8f, 0f, 0f), new Vector3(0.95f, 0.30f, 0.30f));
+        AddLine(lines, Vector3.Zero, new Vector3(0f, 8f, 0f), new Vector3(0.35f, 0.65f, 1f));
+        AddLine(lines, Vector3.Zero, new Vector3(0f, 0f, 8f), new Vector3(0.35f, 0.90f, 0.45f));
+        return lines.ToArray();
+    }
+
+    private static void AddLine(List<float> target, Vector3 a, Vector3 b, Vector3 color)
+    {
+        target.Add(a.X); target.Add(a.Y); target.Add(a.Z);
+        target.Add(color.X); target.Add(color.Y); target.Add(color.Z);
+        target.Add(b.X); target.Add(b.Y); target.Add(b.Z);
+        target.Add(color.X); target.Add(color.Y); target.Add(color.Z);
+    }
+
+    private static int CreateProgram(string vertexSource, string fragmentSource)
+    {
+        var vertex = Compile(ShaderType.VertexShader, vertexSource);
+        var fragment = Compile(ShaderType.FragmentShader, fragmentSource);
+        var program = GL.CreateProgram();
+        GL.AttachShader(program, vertex);
+        GL.AttachShader(program, fragment);
+        GL.LinkProgram(program);
+        GL.GetProgram(program, GetProgramParameterName.LinkStatus, out var linked);
+        if (linked == 0) throw new InvalidOperationException("3D shader link failed: " + GL.GetProgramInfoLog(program));
+        GL.DeleteShader(vertex);
+        GL.DeleteShader(fragment);
+        return program;
+    }
+
+    private static int Compile(ShaderType type, string source)
+    {
+        var shader = GL.CreateShader(type);
+        GL.ShaderSource(shader, source);
+        GL.CompileShader(shader);
+        GL.GetShader(shader, ShaderParameter.CompileStatus, out var compiled);
+        if (compiled == 0) throw new InvalidOperationException($"3D shader compile failed ({type}): " + GL.GetShaderInfoLog(shader));
+        return shader;
+    }
+
+    private static float[] BuildCube()
+    {
+        const float s = 0.5f;
+        var v = new List<float>(108);
+        void Tri(float[] a, float[] b, float[] c) { v.AddRange(a); v.AddRange(b); v.AddRange(c); }
+        var p = new[]
+        {
+            new[] { -s, -s, -s }, new[] { s, -s, -s }, new[] { s, s, -s }, new[] { -s, s, -s },
+            new[] { -s, -s, s }, new[] { s, -s, s }, new[] { s, s, s }, new[] { -s, s, s },
+        };
+        Tri(p[4], p[5], p[6]); Tri(p[4], p[6], p[7]); Tri(p[1], p[0], p[3]); Tri(p[1], p[3], p[2]);
+        Tri(p[0], p[4], p[7]); Tri(p[0], p[7], p[3]); Tri(p[5], p[1], p[2]); Tri(p[5], p[2], p[6]);
+        Tri(p[7], p[6], p[2]); Tri(p[7], p[2], p[3]); Tri(p[0], p[1], p[5]); Tri(p[0], p[5], p[4]);
+        return v.ToArray();
+    }
+}

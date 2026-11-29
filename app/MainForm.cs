@@ -26,6 +26,7 @@ public sealed class MainForm : Form
     private readonly Button _btnModeMove = null!;
     private readonly Button _btnModeRotate = null!;
     private readonly Button _btnModeScale = null!;
+    private readonly Button _btnRedo = null!;
     private readonly ComboBox _cmbSnap = null!;
     private readonly Button _btnFavorites = null!;
     private readonly ToolStripMenuItem _miFavObjectsOnly = null!;
@@ -33,6 +34,9 @@ public sealed class MainForm : Form
     private PointF? _lastCursorWorld;
     private readonly Panel _legendHost = null!;
     private readonly SplitContainer _bottomSplit = null!;
+    private readonly SplitContainer _viewSplit = null!;
+    private readonly MapViewport3D _viewport = null!;
+    private readonly CheckBox _chkView3D = null!;
     private readonly Panel _favPanel = null!;
     private readonly ListBox _favList = null!;
     private readonly Label _favEmpty = null!;
@@ -52,7 +56,9 @@ public sealed class MainForm : Form
     private bool _siteComboUpdating;
     private readonly List<(string Label, int Index, string Tile)> _siteEntries = new(); // Tile = "" -> current tile (_canvas.Sites), else tile map path (region-wide list)
     private int _pendingSiteIndex = -1; // site to select after the pending tile load finishes
-    private readonly Stack<UndoEntry> _undo = new();
+    private readonly MapEditController _controller = new();
+    private bool _syncingSelection;
+    private bool _syncingMode;
     /// <summary>Map paths edited at least once this session (red in the map filter).</summary>
     private readonly HashSet<string> _modifiedMaps = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Structured edit history: what was done, von -&gt; nach.</summary>
@@ -74,20 +80,6 @@ public sealed class MainForm : Form
             if (Obj == null) return Label ?? "(house: none — click or right-click the map)";
             return (Fallback ? "[prefab] " : "") + $"{Obj.Name}  ({Obj.X / 100:0.#}, {Obj.Y / 100:0.#} m)";
         }
-    }
-
-    private sealed class UndoItem
-    {
-        public int Idx;
-        public float OldX, OldY, OldZ;
-        public float OldQX, OldQY, OldQZ, OldQW;
-        public float OldSX, OldSY, OldSZ;
-        public bool OldDeleted;
-    }
-
-    private sealed class UndoEntry
-    {
-        public List<UndoItem> Items = new();
     }
 
     public MainForm()
@@ -119,15 +111,20 @@ public sealed class MainForm : Form
                 UndoLastMove();
                 e.Handled = true;
             }
+            else if (e.Control && e.KeyCode == Keys.Y && ActiveControl is not TextBox)
+            {
+                RedoLastMove();
+                e.Handled = true;
+            }
             else if (ActiveControl is not TextBox)
             {
-                if (e.KeyCode == Keys.M) { SetMode(MapCanvas.EditMode.Move); e.Handled = true; }
-                else if (e.KeyCode == Keys.R) { SetMode(MapCanvas.EditMode.Rotate); e.Handled = true; }
-                else if (e.KeyCode == Keys.S) { SetMode(MapCanvas.EditMode.Scale); e.Handled = true; }
+                if (e.KeyCode == Keys.M) { SetMode(MapEditMode.Move); e.Handled = true; }
+                else if (e.KeyCode == Keys.R) { SetMode(MapEditMode.Rotate); e.Handled = true; }
+                else if (e.KeyCode == Keys.S) { SetMode(MapEditMode.Scale); e.Handled = true; }
                 else if (e.KeyCode == Keys.P) { ShowCharacterPosition(); e.Handled = true; }
                 else if (e.KeyCode == Keys.V) { OpenMeshViewerDialog(); e.Handled = true; }
                 else if (e.KeyCode == Keys.Delete) { _canvas.DeleteSelection(); e.Handled = true; }
-                else if (e.KeyCode == Keys.Escape) { _canvas.ClearSelection(); e.Handled = true; }
+                else if (e.KeyCode == Keys.Escape) { _controller.ClearSelection(); e.Handled = true; }
             }
         };
 
@@ -235,8 +232,51 @@ public sealed class MainForm : Form
         _canvas.ObjectScaled += CanvasObjectScaled;
         _canvas.ObjectDeleted += CanvasObjectDeleted;
         _canvas.ObjectsDeleted += CanvasObjectsDeleted;
+
+        _controller.SelectionChanged += ControllerSelectionChanged;
+        _controller.History += (kind, detail) => AddHistory(kind, detail);
+        _controller.StateChanged += () =>
+        {
+            if (!IsDisposed)
+            {
+                _source.ResetBindings(false);
+                _grid.Refresh();
+            }
+            _canvas.Invalidate();
+            _viewport?.Invalidate();
+        };
+        _controller.ModeChanged += _ => ApplyModeToViews();
+        _controller.SnapChanged += snap =>
+        {
+            _syncingMode = true;
+            try { _canvas.SnapCm = snap; }
+            finally { _syncingMode = false; }
+        };
+        _controller.EditingChanged += enabled =>
+        {
+            _syncingMode = true;
+            try { _canvas.EditingEnabled = enabled; }
+            finally { _syncingMode = false; }
+            UpdateInfo();
+        };
+        _controller.UndoRedoChanged += UpdateUndoRedoButtons;
+
+        _viewport = new MapViewport3D(_controller);
+        _viewport.StatusChanged += SetStatus;
+
+        _viewSplit = new SplitContainer
+        {
+            Dock = DockStyle.Fill,
+            Orientation = Orientation.Vertical,
+            BackColor = Color.FromArgb(30, 32, 38),
+            SplitterWidth = 6,
+        };
+        _viewSplit.Panel1.Controls.Add(_canvas);
+        _viewSplit.Panel2.Controls.Add(_viewport);
+        // Panel2Collapsed must not be set before the splitter has a real Width.
+
         right.Panel1.Controls.Add(_grid);
-        right.Panel2.Controls.Add(_canvas);
+        right.Panel2.Controls.Add(_viewSplit);
 
         // outer splitter: left panel (maps) | right area (grid + canvas)
         var outer = new SplitContainer
@@ -315,7 +355,7 @@ public sealed class MainForm : Form
         };
         _chkEdit = UiTheme.Check(L10n.T("toolbar.edit", "Bearbeiten (Objekte ziehen)"));
         _chkEdit.ForeColor = UiTheme.Danger;
-        _chkEdit.CheckedChanged += (s, e) => { _canvas.EditingEnabled = _chkEdit.Checked; UpdateInfo(); };
+        _chkEdit.CheckedChanged += (s, e) => { _controller.SetEditing(_chkEdit.Checked); UpdateInfo(); };
 
         var btnExport = UiTheme.Button(L10n.T("toolbar.export", "Mod-.pak exportieren..."));
         btnExport.Click += async (s, e) => await ExportModPakAsync();
@@ -329,6 +369,8 @@ public sealed class MainForm : Form
         _btnChar = btnChar;
         var btnUndo = UiTheme.Button(L10n.T("toolbar.undo", "Rückgängig"));
         btnUndo.Click += (s, e) => UndoLastMove();
+        _btnRedo = UiTheme.Button(L10n.T("toolbar.redo", "Wiederholen"));
+        _btnRedo.Click += (s, e) => RedoLastMove();
         var btnMeshViewer = UiTheme.Button(L10n.T("toolbar.meshViewer", "Mesh-Viewer"));
         btnMeshViewer.Click += (s, e) => OpenMeshViewerDialog();
 
@@ -345,9 +387,9 @@ public sealed class MainForm : Form
         _btnModeMove = UiTheme.Button(L10n.T("toolbar.move", "Bewegen (M)"));
         _btnModeRotate = UiTheme.Button(L10n.T("toolbar.rotate", "Drehen (R)"));
         _btnModeScale = UiTheme.Button(L10n.T("toolbar.scale", "Skalieren (S)"));
-        _btnModeMove.Click += (s, e) => SetMode(MapCanvas.EditMode.Move);
-        _btnModeRotate.Click += (s, e) => SetMode(MapCanvas.EditMode.Rotate);
-        _btnModeScale.Click += (s, e) => SetMode(MapCanvas.EditMode.Scale);
+        _btnModeMove.Click += (s, e) => SetMode(MapEditMode.Move);
+        _btnModeRotate.Click += (s, e) => SetMode(MapEditMode.Rotate);
+        _btnModeScale.Click += (s, e) => SetMode(MapEditMode.Scale);
 
         _cmbSnap = UiTheme.Combo(118,
             L10n.T("toolbar.snapOff", "Raster: Aus"),
@@ -357,8 +399,9 @@ public sealed class MainForm : Form
         _cmbSnap.SelectedIndex = 0;
         _cmbSnap.SelectedIndexChanged += (s, e) =>
         {
-            _canvas.SnapCm = _cmbSnap.SelectedIndex switch { 1 => 50, 2 => 100, 3 => 500, _ => 0 };
-            SetStatus(_canvas.SnapCm == 0 ? "Raster aus." : $"Raster aktiv: {_canvas.SnapCm / 100:0.#} m.");
+            var snap = _cmbSnap.SelectedIndex switch { 1 => 50, 2 => 100, 3 => 500, _ => 0 };
+            _controller.SetSnapCm(snap);
+            SetStatus(snap == 0 ? "Raster aus." : $"Raster aktiv: {snap / 100:0.#} m.");
         };
         var btnHelp = UiTheme.Button(L10n.T("toolbar.help", "? Hilfe"));
         btnHelp.Click += (s, e) => { using var dlg = new ShortcutHelpDialog(); dlg.ShowDialog(this); };
@@ -388,6 +431,20 @@ public sealed class MainForm : Form
         _canvas.ShowBgBase = true;
         _chkSites = UiTheme.Check(L10n.T("toolbar.sites", "Sites (tgc)"));
         _chkSites.CheckedChanged += (s, e) => { _canvas.ShowSites = _chkSites.Checked; _canvas.Invalidate(); };
+        _chkView3D = UiTheme.Check(L10n.T("toolbar.view3d", "3D-Ansicht"));
+        _chkView3D.CheckedChanged += (s, e) =>
+        {
+            _viewSplit.Panel2Collapsed = !_chkView3D.Checked;
+            if (_chkView3D.Checked)
+            {
+                var min = _viewSplit.Panel1MinSize;
+                var max = _viewSplit.Width - _viewSplit.SplitterWidth - _viewSplit.Panel2MinSize;
+                if (max >= min)
+                    _viewSplit.SplitterDistance = Math.Clamp(_viewSplit.Width * 3 / 5, min, max);
+                _viewport.FitSelection();
+                _viewport.Invalidate();
+            }
+        };
         _chkEditBg = UiTheme.Check(L10n.T("toolbar.fineTune", "Feinjustierung (Drag)"));
         _chkEditBg.CheckedChanged += (s, e) => { _canvas.EditBgOffset = _chkEditBg.Checked; _canvas.Invalidate(); };
 
@@ -416,12 +473,12 @@ public sealed class MainForm : Form
         rowActions.Controls.AddRange(new Control[]
         {
             UiTheme.Label(L10n.T("toolbar.selection", "Auswahl"), bold: true), labelHouse, _cmbHouses, labelSite, _cmbSites,
-            UiTheme.Label(L10n.T("toolbar.actions", "Aktionen"), bold: true), btnChar, btnExport, btnAdjustZ, btnInjectMenu, btnUndo, btnMeshViewer, _btnFavorites,
+            UiTheme.Label(L10n.T("toolbar.actions", "Aktionen"), bold: true), btnChar, btnExport, btnAdjustZ, btnInjectMenu, btnUndo, _btnRedo, btnMeshViewer, _btnFavorites,
         });
         rowTools.Controls.AddRange(new Control[]
         {
             UiTheme.Label(L10n.T("toolbar.mode", "Modus"), bold: true), _btnModeMove, _btnModeRotate, _btnModeScale, _cmbSnap,
-            UiTheme.Label(L10n.T("toolbar.view", "Ansicht"), bold: true), _chkBg, _chkSites, _chkEditBg, _chkEdit, btnHelp,
+            UiTheme.Label(L10n.T("toolbar.view", "Ansicht"), bold: true), _chkBg, _chkSites, _chkView3D, _chkEditBg, _chkEdit, btnHelp,
             UiTheme.Label(L10n.T("toolbar.language", "Sprache"), bold: true), btnLang, btnUpdate,
         });
         // C23: tooltips for every toolbar action.
@@ -430,6 +487,7 @@ public sealed class MainForm : Form
         _tips.SetToolTip(btnExport, "Änderungen als Mod-.pak exportieren");
         _tips.SetToolTip(btnAdjustZ, "Höhe (Z) der Auswahl anpassen");
         _tips.SetToolTip(btnUndo, "Letzte Änderung rückgängig machen (Ctrl+Z)");
+        _tips.SetToolTip(_btnRedo, "Letzte rückgängig gemachte Änderung wiederholen (Ctrl+Y)");
         _tips.SetToolTip(btnMeshViewer, "Mesh-Viewer öffnen (V)");
         _tips.SetToolTip(btnHelp, "Tastenkürzel und Hilfe anzeigen");
         _tips.SetToolTip(btnLang, "Sprache wechseln (DE/EN) – startet den Viewer neu");
@@ -438,13 +496,13 @@ public sealed class MainForm : Form
         _tips.SetToolTip(_btnModeRotate, "Objekte drehen (R, nochmal = aus)");
         _tips.SetToolTip(_btnModeScale, "Objekte skalieren (S, nochmal = aus)");
         _tips.SetToolTip(_chkEdit, "Bearbeitung aktivieren/deaktivieren");
+        _tips.SetToolTip(_chkView3D, "Zusätzlichen 3D-Viewport neben der 2D-Karte anzeigen (schreibgeschützt)");
 
         // WinForms docks the last-added control first: main / actions / tools from top to bottom.
         top.Controls.Add(rowTools);
         top.Controls.Add(rowActions);
         top.Controls.Add(rowMain);
         _canvas.WorldRightClicked += w => OpenInjectDialog(w);
-        _canvas.SelectionChanged += _ => SaveSessionStateLight();
         FormClosing += (s, e) => SaveSessionState();
 
         // Bottom: ONE area that collects all status messages, plus a compact live info row
@@ -557,10 +615,23 @@ public sealed class MainForm : Form
         Controls.Add(_bottomSplit);
         Controls.Add(top);
 
-        _canvas.ModeChanged += _ => { UpdateModeButtons(); UpdateInfo(); };
+        _canvas.ModeChanged += mode =>
+        {
+            if (_syncingMode) return;
+            _controller.SetMode(mode switch
+            {
+                MapCanvas.EditMode.Move => MapEditMode.Move,
+                MapCanvas.EditMode.Rotate => MapEditMode.Rotate,
+                MapCanvas.EditMode.Scale => MapEditMode.Scale,
+                _ => MapEditMode.None,
+            });
+        };
         _canvas.CursorWorldChanged += p => { _lastCursorWorld = p; UpdateInfo(); };
-        _canvas.SelectionChanged += _ => UpdateInfo();
+        _controller.SetMode(MapEditMode.Move);
+        _controller.SetSnapCm(0);
+        _controller.SetEditing(false);
         UpdateModeButtons();
+        UpdateUndoRedoButtons();
         UpdateInfo();
         RefreshFavoritesPanel();
         RefreshHistoryList();
@@ -576,6 +647,11 @@ public sealed class MainForm : Form
             var innerMax = innerAvail - right.Panel2MinSize;
             if (innerMax < innerMin) innerMax = innerMin;
             right.SplitterDistance = Math.Clamp(420, innerMin, innerMax);
+
+            // 3D panel starts collapsed; min sizes and collapse need the final Width first.
+            _viewSplit.Panel1MinSize = Math.Min(240, Math.Max(40, (_viewSplit.Width - _viewSplit.SplitterWidth) / 2));
+            _viewSplit.Panel2MinSize = _viewSplit.Panel1MinSize;
+            _viewSplit.Panel2Collapsed = !_chkView3D.Checked;
 
             // outer: left panel width
             outer.Panel1MinSize = 250;
@@ -755,18 +831,10 @@ public sealed class MainForm : Form
                 _session.FavSplitDistance = _bottomSplit.SplitterDistance;
             }
             if (_map != null) _session.LastMapPath = _map.Path;
-            var sel = _canvas?.Selection;
-            if (sel != null)
-            {
-                var names = new List<string>();
-                foreach (var idx in sel)
-                {
-                    if (!IsVisibleIndex(idx)) continue;
-                    names.Add(_visible[idx].Name);
-                }
-                _session.SelectedNames = names;
-                _session.PrimarySelectedName = names.Count > 0 ? names[0] : null;
-            }
+            var selected = _controller.Selection;
+            var names = selected.Select(o => o.Name).ToList();
+            _session.SelectedNames = names;
+            _session.PrimarySelectedName = names.Count > 0 ? names[0] : null;
             SessionState.Save(_session);
         }
         catch { }
@@ -832,15 +900,11 @@ public sealed class MainForm : Form
             primaryIdx = idxs.FirstOrDefault(i => string.Equals(_visible[i].Name, primary, StringComparison.OrdinalIgnoreCase));
         if (primaryIdx < 0) primaryIdx = idxs[0];
 
-        // select primary and toggle others into multi-selection
-        _canvas.ClearSelection();
-        _canvas.SelectIndex(primaryIdx, centerOnSelection: true);
-        foreach (var i in idxs)
-        {
-            if (i == primaryIdx) continue;
-            _canvas.ToggleSelected(i);
-        }
-        _canvas.Invalidate();
+        // select through the shared controller; the views are synced by its event
+        var objects = idxs.Select(i => _visible[i]).ToList();
+        var primaryObj = _visible[primaryIdx];
+        _controller.SetSelection(objects, primaryObj);
+        _canvas.CenterOn(primaryObj.X, primaryObj.Y);
         SetStatus($"restored selection: {idxs.Count} object(s)");
     }
 
@@ -983,7 +1047,8 @@ public sealed class MainForm : Form
     private void SetMap(MapModel model)
     {
         _map = model;
-        _undo.Clear();
+        _controller.SetModel(model);
+        _viewport.ResetForMap(_loader.Provider);
         // tiled maps store local object coords; background is anchored automatically to the tile/world offset
         _canvas.MapWorldOffsetX = model.HasWorldTileOffset ? model.WorldTileOffsetX : 0;
         _canvas.MapWorldOffsetY = model.HasWorldTileOffset ? model.WorldTileOffsetY : 0;
@@ -1174,6 +1239,8 @@ public sealed class MainForm : Form
         BalanceColumns();
         UiTheme.ApplyGrid(_grid);
         _canvas.SetObjects(_visible);
+        _controller.SetVisible(_visible);
+        _viewport?.Invalidate();
     }
 
     private void BalanceColumns()
@@ -1193,37 +1260,7 @@ public sealed class MainForm : Form
             if (_grid.Columns[col] is DataGridViewTextBoxColumn cm2) cm2.HeaderText = col + " (m)";
     }
 
-    private UndoItem Snapshot(int idx)
-    {
-        var o = _visible[idx];
-        return new UndoItem
-        {
-            Idx = idx,
-            OldX = o.X, OldY = o.Y, OldZ = o.Z,
-            OldQX = o.QX, OldQY = o.QY, OldQZ = o.QZ, OldQW = o.QW,
-            OldSX = o.SX, OldSY = o.SY, OldSZ = o.SZ,
-            OldDeleted = o.Deleted,
-        };
-    }
-
-    private static UndoEntry Entry(params UndoItem[] items)
-    {
-        var e = new UndoEntry();
-        e.Items.AddRange(items);
-        return e;
-    }
-
     private bool IsVisibleIndex(int idx) => idx >= 0 && idx < _visible.Count;
-
-    private UndoItem MoveSnapshot(int idx, float oldX, float oldY)
-    {
-        var item = Snapshot(idx);
-        item.OldX = oldX;
-        item.OldY = oldY;
-        // Z unchanged by 2D drag
-        item.OldZ = _visible[idx].Z;
-        return item;
-    }
 
     /// <summary>Append a structured entry to the visible history and mark the map edited.</summary>
     private void AddHistory(string action, string detail)
@@ -1260,102 +1297,53 @@ public sealed class MainForm : Form
     private void CanvasObjectMoved(int idx, float oldX, float oldY)
     {
         if (!IsVisibleIndex(idx)) return;
-        var item = MoveSnapshot(idx, oldX, oldY);
-        var o = _visible[idx];
-        _undo.Push(Entry(item));
-        o.Edited = true;
-        _source.ResetItem(idx);
-        AddHistory("move", $"{o.Name}  ({oldX/100:0.##}, {oldY/100:0.##}) -> ({o.X/100:0.##}, {o.Y/100:0.##}) m");
+        var result = _controller.CommitMove(new[] { (_visible[idx], oldX, oldY) });
         MarkCurrentMapModified();
-        SetStatus($"moved {o.Name}: ({oldX / 100:0.##}, {oldY / 100:0.##}) m   |   undo: {_undo.Count}  (Ctrl+Z)");
+        SetStatus($"moved {result.Detail}   |   undo: {_controller.UndoDepth}  (Ctrl+Z)");
     }
 
     private void CanvasObjectsMovedTogether(IReadOnlyList<(int Idx, float OldX, float OldY)> moves)
     {
-        if (moves.Count == 0) return;
-        var items = new List<UndoItem>();
-        foreach (var m in moves)
-        {
-            if (!IsVisibleIndex(m.Idx)) continue;
-            items.Add(MoveSnapshot(m.Idx, m.OldX, m.OldY));
-            _visible[m.Idx].Edited = true;
-        }
-        _undo.Push(new UndoEntry { Items = items });
-        AddHistory("move-group", $"{items.Count} Objekte zusammen verschoben (Hausgruppe)");
+        var changes = moves.Where(m => IsVisibleIndex(m.Idx))
+            .Select(m => (_visible[m.Idx], m.OldX, m.OldY))
+            .ToList();
+        var result = _controller.CommitMove(changes);
+        if (result.Count == 0) return;
         MarkCurrentMapModified();
-        SetStatus($"moved {items.Count} objects together (house group)   |   undo: {_undo.Count}  (Ctrl+Z)");
-        foreach (var m in moves)
-            _source.ResetItem(m.Idx);
+        SetStatus($"moved {result.Count} objects together   |   undo: {_controller.UndoDepth}  (Ctrl+Z)");
     }
 
     private void CanvasObjectRotated(int idx, float oldQX, float oldQY, float oldQZ, float oldQW)
     {
         if (!IsVisibleIndex(idx)) return;
-        var item = Snapshot(idx);
-        item.OldQX = oldQX; item.OldQY = oldQY; item.OldQZ = oldQZ; item.OldQW = oldQW;
-        var o = _visible[idx];
-        _undo.Push(Entry(item));
-        o.EditedRotation = true;
-        _source.ResetItem(idx);
-        var yaw = YawDeg(o.QX, o.QY, o.QZ, o.QW);
-        var oldYaw = YawDeg(oldQX, oldQY, oldQZ, oldQW);
-        AddHistory("rotate", $"{o.Name}  {oldYaw:0.#}° -> {yaw:0.#}°");
+        var result = _controller.CommitRotate(_visible[idx], oldQX, oldQY, oldQZ, oldQW);
         MarkCurrentMapModified();
-        SetStatus($"rotated {o.Name}: {oldYaw:0.#}° -> {yaw:0.#}°   |   undo: {_undo.Count}  (Ctrl+Z)");
+        SetStatus($"rotated {result.Detail}   |   undo: {_controller.UndoDepth}  (Ctrl+Z)");
     }
 
     private void CanvasObjectScaled(int idx, float oldSX, float oldSY, float oldSZ)
     {
         if (!IsVisibleIndex(idx)) return;
-        var item = Snapshot(idx);
-        item.OldSX = oldSX; item.OldSY = oldSY; item.OldSZ = oldSZ;
-        var o = _visible[idx];
-        _undo.Push(Entry(item));
-        o.EditedScale = true;
-        _source.ResetItem(idx);
-        AddHistory("scale", $"{o.Name}  ({oldSX:0.##},{oldSY:0.##},{oldSZ:0.##}) -> ({o.SX:0.##},{o.SY:0.##},{o.SZ:0.##})");
+        var result = _controller.CommitScale(_visible[idx], oldSX, oldSY, oldSZ);
         MarkCurrentMapModified();
-        SetStatus($"scaled {o.Name}: ({oldSX:0.##},{oldSY:0.##},{oldSZ:0.##}) -> ({o.SX:0.##},{o.SY:0.##},{o.SZ:0.##})   |   undo: {_undo.Count}  (Ctrl+Z)");
+        SetStatus($"scaled {result.Detail}   |   undo: {_controller.UndoDepth}  (Ctrl+Z)");
     }
 
     private void CanvasObjectDeleted(int idx)
     {
         if (!IsVisibleIndex(idx)) return;
-        var o = _visible[idx];
-        // snapshot BEFORE marking deleted (canvas now delegates flag setting to us)
-        var item = Snapshot(idx);
-        _undo.Push(Entry(item));
-        o.Deleted = true;
-        _source.ResetItem(idx);
-        AddHistory("delete", o.Name);
+        var result = _controller.CommitDelete(new[] { _visible[idx] });
         MarkCurrentMapModified();
-        SetStatus($"deleted {o.Name} (component data will be zeroed on export)   |   undo: {_undo.Count}  (Ctrl+Z)");
+        SetStatus($"deleted {result.Detail} (component data will be zeroed on export)   |   undo: {_controller.UndoDepth}  (Ctrl+Z)");
     }
 
     private void CanvasObjectsDeleted(IReadOnlyList<int> idxs)
     {
-        if (idxs.Count == 0) return;
-        var items = new List<UndoItem>();
-        foreach (var idx in idxs)
-        {
-            if (!IsVisibleIndex(idx)) continue;
-            var o = _visible[idx];
-            if (o.Deleted) continue;
-            items.Add(Snapshot(idx));
-            o.Deleted = true;
-        }
-        if (items.Count == 0) return;
-        _undo.Push(new UndoEntry { Items = items });
-        foreach (var idx in idxs)
-            _source.ResetItem(idx);
-        _canvas.Invalidate();
-        SetStatus($"deleted {items.Count} objects (selection)   |   undo: {_undo.Count}  (Ctrl+Z)");
-    }
-
-    private static float YawDeg(float qx, float qy, float qz, float qw)
-    {
-        float yaw = MathF.Atan2(2f * (qw * qy + qx * qz), 1f - 2f * (qy * qy + qz * qz));
-        return yaw * 180f / MathF.PI;
+        var objects = idxs.Where(IsVisibleIndex).Select(i => _visible[i]).ToList();
+        var result = _controller.CommitDelete(objects);
+        if (result.Count == 0) return;
+        MarkCurrentMapModified();
+        SetStatus($"deleted {result.Count} objects (selection)   |   undo: {_controller.UndoDepth}  (Ctrl+Z)");
     }
 
     private void OpenInjectDialog(System.Drawing.PointF? worldCm, float? zCm = null, float yawDeg = 0f, string? hint = null) =>
@@ -1572,16 +1560,15 @@ public sealed class MainForm : Form
             return;
         }
 
-        var items = new List<UndoItem>();
+        var changes = new List<(MapObject Obj, float OldZ)>();
         var touched = new HashSet<int>(sel);
         foreach (var idx in sel)
         {
             if (!IsVisibleIndex(idx)) continue;
             var o = _visible[idx];
             if (o.Deleted) continue;
-            items.Add(Snapshot(idx));
+            changes.Add((o, o.Z));
             o.Z += dzCm;
-            o.Edited = true;
             // owner-linked function actors (outpost/homesite interactables) follow the height
             foreach (var li in _canvas.FindOwnerLinked(idx))
             {
@@ -1589,21 +1576,19 @@ public sealed class MainForm : Form
                 if (!touched.Add(li)) continue;
                 var lo = _visible[li];
                 if (lo.Deleted) continue;
-                items.Add(Snapshot(li));
+                changes.Add((lo, lo.Z));
                 lo.Z += dzCm;
-                lo.Edited = true;
             }
         }
-        if (items.Count == 0)
+        if (changes.Count == 0)
         {
             SetStatus("no editable objects in selection");
             return;
         }
-        _undo.Push(new UndoEntry { Items = items });
-        foreach (var it in items) _source.ResetItem(it.Idx);
-        _canvas.Invalidate();
+        var result = _controller.CommitHeight(changes, dzCm);
+        MarkCurrentMapModified();
         var sign = dzCm >= 0 ? "+" : "";
-        SetStatus($"height adjusted: {items.Count} object(s) by {sign}{dzM:0.###} m   |   undo: {_undo.Count}  (Ctrl+Z)");
+        SetStatus($"height adjusted: {result.Count} object(s) by {sign}{dzM:0.###} m   |   undo: {_controller.UndoDepth}  (Ctrl+Z)");
     }
 
     /// <summary>
@@ -1918,9 +1903,8 @@ public sealed class MainForm : Form
                 WriteTgcPakFor(dir, tgcEntries, mountPoint);
             }
 
-            // reset edit flags so re-export doesn't re-patch the same objects
-            foreach (var o in _map.Objects)
-                o.Edited = o.EditedRotation = o.EditedScale = o.Deleted = false;
+            // establish a new export baseline; dirty state is derived from this point onward
+            _controller.SetExportBaseline();
 
             SetStatus($"exported {edited.Count - failures.Count}/{edited.Count:N0} object(s) -> {dlg.FileName}" +
                       (tgcPakPath != null ? $" + tag database (JSON+cooked{(cookedPatched != null ? $", {cookedPatched} position(s)" : "")}) -> {tgcPakPath}" : "") +
@@ -1961,61 +1945,87 @@ public sealed class MainForm : Form
 
     private void UndoLastMove()
     {
-        if (_undo.Count == 0)
+        var result = _controller.Undo();
+        if (result is null)
         {
             SetStatus("nothing to undo");
             return;
         }
-        var entry = _undo.Pop();
-        string first = "";
-        var restored = 0;
-        foreach (var it in entry.Items)
-        {
-            if (!IsVisibleIndex(it.Idx)) continue;
-            var o = _visible[it.Idx];
-            o.X = it.OldX;
-            o.Y = it.OldY;
-            o.Z = it.OldZ;
-            o.QX = it.OldQX;
-            o.QY = it.OldQY;
-            o.QZ = it.OldQZ;
-            o.QW = it.OldQW;
-            o.SX = it.OldSX;
-            o.SY = it.OldSY;
-            o.SZ = it.OldSZ;
-            o.Deleted = it.OldDeleted;
-            o.Edited = o.EditedRotation = o.EditedScale = false;
-            _source.ResetItem(it.Idx);
-            if (first.Length == 0) first = o.Name;
-            restored++;
-        }
-        _canvas.Invalidate();
-        SetStatus($"undo: {restored} object(s) restored ({first}{(restored > 1 ? $" +{restored - 1} more" : "")})   |   undo: {_undo.Count}");
+        MarkCurrentMapModified();
+        SetStatus($"undo: {result.Count} object(s) restored   |   undo: {_controller.UndoDepth}, redo: {_controller.RedoDepth}  (Ctrl+Y)");
     }
 
+    private void RedoLastMove()
+    {
+        var result = _controller.Redo();
+        if (result is null)
+        {
+            SetStatus("nothing to redo");
+            return;
+        }
+        MarkCurrentMapModified();
+        SetStatus($"redo: {result.Count} object(s) reapplied   |   undo: {_controller.UndoDepth}, redo: {_controller.RedoDepth}");
+    }
+
+    /// <summary>Canvas-originated selection: mirror index selection into the shared controller.</summary>
     private void CanvasSelection(int idx)
     {
-        if (idx >= 0 && idx < _grid.Rows.Count)
+        if (_syncingSelection) return;
+        var selected = _canvas.Selection
+            .Where(IsVisibleIndex)
+            .Select(i => _visible[i])
+            .ToList();
+        var primary = selected.Count > 0 ? selected[0] : null;
+        _controller.SetSelection(selected, primary);
+    }
+
+    /// <summary>Controller-originated selection: update both views without feedback loops.</summary>
+    private void ControllerSelectionChanged(IReadOnlyList<MapObject> selected)
+    {
+        if (_syncingSelection) return;
+        _syncingSelection = true;
+        try
         {
+            var indices = new List<int>(selected.Count);
+            foreach (var o in selected)
+            {
+                var idx = _visible.IndexOf(o);
+                if (idx >= 0) indices.Add(idx);
+            }
+            _canvas.SetSelectionIndices(indices);
             _grid.ClearSelection();
-            _grid.Rows[idx].Selected = true;
-            _grid.FirstDisplayedScrollingRowIndex = Math.Max(0, idx - 8);
-            var nameCol = _grid.Columns["X"] ?? _grid.Columns[0];
-            try { _grid.CurrentCell = _grid.Rows[idx].Cells[nameCol!.Index]; } catch { }
+            foreach (var idx in indices)
+            {
+                if (idx >= _grid.Rows.Count) continue;
+                _grid.Rows[idx].Selected = true;
+                if (idx == indices[0])
+                {
+                    _grid.FirstDisplayedScrollingRowIndex = Math.Max(0, idx - 8);
+                    var nameCol = _grid.Columns["X"] ?? _grid.Columns[0];
+                    if (nameCol is not null)
+                        try { _grid.CurrentCell = _grid.Rows[idx].Cells[nameCol.Index]; } catch { }
+                }
+            }
+            UpdateInfo();
+            ScheduleSessionSave();
         }
-        else
-        {
-            _grid.ClearSelection();
-        }
+        finally { _syncingSelection = false; }
     }
 
     private void GridSelection(object? sender, EventArgs e)
     {
-        var row = _grid.CurrentRow;
-        if (row != null && row.Index < _visible.Count && _canvas.Objects.Count == _visible.Count)
-        {
-            _canvas.SelectIndex(row.Index, centerOnSelection: false);
-        }
+        if (_syncingSelection) return;
+        var selected = _grid.SelectedRows
+            .Cast<DataGridViewRow>()
+            .Where(r => r.Index >= 0 && r.Index < _visible.Count)
+            .Select(r => r.DataBoundItem as MapObject)
+            .Where(o => o is not null)
+            .Select(o => o!)
+            .ToList();
+        var primary = _grid.CurrentRow is { } row && row.Index < _visible.Count
+            ? row.DataBoundItem as MapObject
+            : selected.FirstOrDefault();
+        _controller.SetSelection(selected, primary);
     }
 
     private const int LogMaxLines = 200;
@@ -2166,13 +2176,9 @@ public sealed class MainForm : Form
                 SetStatus(L10n.T("favorites.objectNotVisible", "Favoriten-Objekt ist in der aktuellen Ansicht nicht sichtbar (ggf. Karte laden oder Filter leeren)."));
                 return;
             }
-            _canvas.SelectIndex(idx, centerOnSelection: true);
-            if (_grid.Rows.Count == _visible.Count && idx < _grid.Rows.Count)
-            {
-                _grid.ClearSelection();
-                _grid.Rows[idx].Selected = true;
-                _grid.CurrentCell = _grid.Rows[idx].Cells.Cast<DataGridViewCell>().FirstOrDefault(c => c.Visible) ?? _grid.Rows[idx].Cells[0];
-            }
+            var obj = _visible[idx];
+            _controller.SetSelection(new[] { obj }, obj);
+            _canvas.CenterOn(obj.X, obj.Y);
             SetStatus(L10n.T("favorites.objectSelected", "Favoriten-Objekt ausgewählt: ") + objName);
             return;
         }
@@ -2194,14 +2200,45 @@ public sealed class MainForm : Form
     }
 
     // Clicking the active mode again (or pressing its key twice) switches it off.
-    private void SetMode(MapCanvas.EditMode mode) =>
-        _canvas.Mode = _canvas.Mode == mode ? MapCanvas.EditMode.None : mode;
+    private void SetMode(MapEditMode mode) => _controller.ToggleMode(mode);
+
+    private void ApplyModeToViews()
+    {
+        _syncingMode = true;
+        try
+        {
+            _canvas.Mode = _controller.Mode switch
+            {
+                MapEditMode.Move => MapCanvas.EditMode.Move,
+                MapEditMode.Rotate => MapCanvas.EditMode.Rotate,
+                MapEditMode.Scale => MapCanvas.EditMode.Scale,
+                _ => MapCanvas.EditMode.None,
+            };
+        }
+        finally { _syncingMode = false; }
+        UpdateModeButtons();
+        UpdateInfo();
+    }
 
     private void UpdateModeButtons()
     {
-        MarkModeButton(_btnModeMove, _canvas.Mode == MapCanvas.EditMode.Move);
-        MarkModeButton(_btnModeRotate, _canvas.Mode == MapCanvas.EditMode.Rotate);
-        MarkModeButton(_btnModeScale, _canvas.Mode == MapCanvas.EditMode.Scale);
+        MarkModeButton(_btnModeMove, _controller.Mode == MapEditMode.Move);
+        MarkModeButton(_btnModeRotate, _controller.Mode == MapEditMode.Rotate);
+        MarkModeButton(_btnModeScale, _controller.Mode == MapEditMode.Scale);
+    }
+
+    private void UpdateUndoRedoButtons()
+    {
+        if (_btnRedo is null || _btnRedo.IsDisposed) return;
+        // Disabled Flat buttons render with a dark system text color on this theme.
+        // Keep the button enabled and dim it explicitly instead.
+        var active = _controller.CanRedo;
+        _btnRedo.Enabled = true;
+        _btnRedo.ForeColor = active ? UiTheme.Text : UiTheme.TextDim;
+        _btnRedo.BackColor = UiTheme.Surface;
+        _btnRedo.FlatAppearance.BorderColor = active ? UiTheme.Active : UiTheme.Surface;
+        _btnRedo.FlatAppearance.BorderSize = 1;
+        _btnRedo.Cursor = active ? Cursors.Hand : Cursors.Default;
     }
 
     private static void MarkModeButton(Button button, bool active)
@@ -2215,20 +2252,20 @@ public sealed class MainForm : Form
     private void UpdateInfo()
     {
         if (_infoMode == null || _infoMode.IsDisposed) return;
-        string mode = _canvas.Mode switch
+        string mode = _controller.Mode switch
         {
-            MapCanvas.EditMode.Move => "Bewegen",
-            MapCanvas.EditMode.Rotate => "Drehen",
-            MapCanvas.EditMode.Scale => "Skalieren",
-            MapCanvas.EditMode.None => L10n.T("info.modeNone", "Aus"),
+            MapEditMode.Move => "Bewegen",
+            MapEditMode.Rotate => "Drehen",
+            MapEditMode.Scale => "Skalieren",
+            MapEditMode.None => L10n.T("info.modeNone", "Aus"),
             _ => "?",
         };
-        _infoMode.Text = _canvas.EditingEnabled ? $"Modus: {mode}" : "Modus: Nur Ansicht";
+        _infoMode.Text = _controller.EditingEnabled ? $"Modus: {mode}" : "Modus: Nur Ansicht";
         _infoCoords.Text = _lastCursorWorld is { } p
             ? $"Maus: {p.X / 100:0.#} m N / {p.Y / 100:0.#} m O ({CompassDirection(p)})"
             : "Maus: –";
         _infoZoom.Text = $"Zoom: {_canvas.Zoom:0.000}";
-        _infoSelection.Text = $"Auswahl: {_canvas.Selection.Count}";
+        _infoSelection.Text = $"Auswahl: {_controller.Selection.Count}";
     }
 }
 

@@ -20,6 +20,9 @@
     <PackageReference Include="SixLabors.ImageSharp" Version="3.1.12" />
     <!-- C11: BgMaps/FandomMaps use Newtonsoft directly — declare instead of relying on CUE4Parse -->
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+    <!-- P0-verified pair: GLControl 4.0.2 is the WinForms host for OpenTK 4.9.3. -->
+    <PackageReference Include="OpenTK" Version="4.9.3" />
+    <PackageReference Include="OpenTK.GLControl" Version="4.0.2" />
   </ItemGroup>
 
   <!-- Offline basemap: fandom blank-map webps are embedded, nothing is fetched at runtime -->

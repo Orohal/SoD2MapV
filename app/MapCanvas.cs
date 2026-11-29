@@ -248,14 +248,21 @@ namespace SoD2MapViewer;
     }
 
     public void SelectIndex(int index, bool centerOnSelection = true)
+        => SetSelectionIndices(index >= 0 ? new[] { index } : Array.Empty<int>(), centerOnSelection);
+
+    /// <summary>
+    /// Applies a selection coming from the shared controller without raising SelectionChanged.
+    /// This keeps Grid/Canvas/3D selection in sync without event feedback loops.
+    /// </summary>
+    public void SetSelectionIndices(IEnumerable<int> indices, bool centerOnSelection = false)
     {
-        _selected = index;
+        var list = indices.Where(i => i >= 0 && i < Objects.Count).Distinct().ToList();
+        _selected = list.Count > 0 ? list[0] : -1;
         _multi.Clear();
-        if (centerOnSelection && _selected >= 0 && _selected < Objects.Count)
-        {
-            var o = Objects[_selected];
-            _center = new PointF(o.X, o.Y);
-        }
+        foreach (var i in list.Skip(1)) _multi.Add(i);
+        _selectedSite = -1;
+        if (centerOnSelection && _selected >= 0)
+            _center = new PointF(Objects[_selected].X, Objects[_selected].Y);
         Invalidate();
     }
 
@@ -1286,13 +1293,10 @@ namespace SoD2MapViewer;
 
     /// <summary>Extract yaw (Z-rotation) from a quaternion.</summary>
     private static float YawFromQuat(float x, float y, float z, float w)
-        => MathF.Atan2(2f * (w * y + x * z), 1f - 2f * (y * y + z * z));
+        => MapTransformService.YawFromQuat(x, y, z, w);
 
     /// <summary>Create a quaternion from a pure yaw angle (Z-rotation).</summary>
     private static FQuat QuatFromYaw(float yaw)
-    {
-        float h = yaw * 0.5f;
-        return new FQuat(0f, 0f, MathF.Sin(h), MathF.Cos(h));
-    }
+        => MapTransformService.QuatFromYaw(yaw);
 }
 
