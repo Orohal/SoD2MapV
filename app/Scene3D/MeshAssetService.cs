@@ -7,14 +7,25 @@ using System.Threading;
 using CUE4Parse.FileProvider;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports;
+using CUE4Parse.UE4.Assets.Exports.Actor;
+using CUE4Parse.UE4.Assets.Exports.Component;
+using CUE4Parse.UE4.Assets.Exports.Component.Landscape;
+using CUE4Parse.UE4.Assets.Exports.Component.StaticMesh;
 using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 using CUE4Parse.UE4.Assets.Exports.Texture;
+using CUE4Parse.UE4.Objects.Core.Math;
+using CUE4Parse.UE4.Objects.UObject;
 using CUE4Parse.UE4.Pak.Objects;
 using CUE4Parse.UE4.Readers;
 using CUE4Parse_Conversion.Dto;
 using CUE4Parse_Conversion.Options;
 using CUE4Parse_Conversion.Textures;
+using OpenTK.Mathematics;
+using Vector2 = System.Numerics.Vector2;
+using Vector3 = System.Numerics.Vector3;
+using Vector4 = System.Numerics.Vector4;
+using Quaternion = OpenTK.Mathematics.Quaternion;
 
 namespace SoD2MapViewer;
 
@@ -24,11 +35,14 @@ namespace SoD2MapViewer;
 /// </summary>
 public sealed class MeshAssetService : IDisposable
 {
-    private sealed record AssetRequest(string Path, string Key, int Generation);
+    private sealed record AssetRequest(string Path, string Key, int Generation,
+        MapObject? Owner = null, string? MapPath = null, bool IsScene = false);
 
     private readonly BlockingCollection<AssetRequest> _queue = new();
     private readonly ConcurrentDictionary<string, byte> _requested = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, RenderMeshAsset> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<MapObject, byte> _sceneRequested = new(ReferenceEqualityComparer.Instance);
+    private readonly ConcurrentDictionary<MapObject, RenderSceneAsset> _sceneCache = new(ReferenceEqualityComparer.Instance);
     private readonly ExportOptions _options = new();
     private readonly object _stateLock = new();
     private readonly Thread _worker;
@@ -40,6 +54,7 @@ public sealed class MeshAssetService : IDisposable
     private const long MaxCacheBytes = 768L * 1024L * 1024L;
 
     public event Action<RenderMeshAsset>? AssetReady;
+    public event Action<RenderSceneAsset>? SceneReady;
     public event Action<string, string>? AssetFailed;
     public event Action? CacheReset;
     public int Generation => Volatile.Read(ref _generation);
@@ -67,6 +82,16 @@ public sealed class MeshAssetService : IDisposable
     public bool TryGetCached(string key, out RenderMeshAsset asset) =>
         _cache.TryGetValue(key, out asset!);
 
+    public void RequestScene(MapObject owner, string mapPath)
+    {
+        if (_disposed || owner is null || string.IsNullOrWhiteSpace(mapPath)) return;
+        if (_sceneCache.ContainsKey(owner) || !_sceneRequested.TryAdd(owner, 0)) return;
+        _queue.Add(new AssetRequest(mapPath, owner.Name, Volatile.Read(ref _generation), owner, mapPath, true));
+    }
+
+    public bool TryGetCachedScene(MapObject owner, out RenderSceneAsset asset) =>
+        _sceneCache.TryGetValue(owner, out asset!);
+
     public void Reset()
     {
         lock (_stateLock)
@@ -74,6 +99,8 @@ public sealed class MeshAssetService : IDisposable
             Interlocked.Increment(ref _generation);
             _requested.Clear();
             _cache.Clear();
+            _sceneRequested.Clear();
+            _sceneCache.Clear();
             Interlocked.Exchange(ref _cacheBytes, 0);
         }
         while (_queue.TryTake(out _)) { }
@@ -97,9 +124,18 @@ public sealed class MeshAssetService : IDisposable
 
             try
             {
-                var asset = Extract(provider, request);
-                if (_disposed || request.Generation != Volatile.Read(ref _generation)) continue;
-                Publish(request, asset);
+                if (request.IsScene)
+                {
+                    var scene = ExtractScene(provider, request);
+                    if (_disposed || request.Generation != Volatile.Read(ref _generation)) continue;
+                    PublishScene(request, scene);
+                }
+                else
+                {
+                    var asset = Extract(provider, request);
+                    if (_disposed || request.Generation != Volatile.Read(ref _generation)) continue;
+                    Publish(request, asset);
+                }
             }
             catch (Exception ex)
             {
@@ -126,6 +162,17 @@ public sealed class MeshAssetService : IDisposable
         AssetReady?.Invoke(asset);
     }
 
+    private void PublishScene(AssetRequest request, RenderSceneAsset scene)
+    {
+        lock (_stateLock)
+        {
+            if (_disposed || request.Generation != Volatile.Read(ref _generation)) return;
+            scene.Generation = request.Generation;
+            _sceneCache[scene.Owner] = scene;
+        }
+        SceneReady?.Invoke(scene);
+    }
+
     private RenderMeshAsset Extract(DefaultFileProvider provider, AssetRequest request)
     {
         var resolved = MeshViewer.ResolveAssetPath(provider, request.Path)
@@ -135,6 +182,11 @@ public sealed class MeshAssetService : IDisposable
                    ?? throw new InvalidOperationException("no UStaticMesh export");
 
         using var dto = new StaticMeshDto(mesh, _options);
+        return ConvertStaticMesh(request.Key, dto);
+    }
+
+    private RenderMeshAsset ConvertStaticMesh(string key, StaticMeshDto dto)
+    {
         var lod0 = dto.LODs.FirstOrDefault()
                    ?? throw new InvalidOperationException("mesh has no LOD data");
         if (lod0.Vertices.Length == 0 || lod0.Indices.Length == 0)
@@ -149,8 +201,7 @@ public sealed class MeshAssetService : IDisposable
             var v = lod0.Vertices[i];
             var position = ToRender(v.Position.X, v.Position.Y, v.Position.Z);
             var normal = Vector3.Normalize(ToRenderNormal(v.Normal.X, v.Normal.Y, v.Normal.Z));
-            var tangent = new Vector4(
-                ToRenderNormal(v.Tangent.X, v.Tangent.Y, v.Tangent.Z), v.Tangent.W);
+            var tangent = new Vector4(ToRenderNormal(v.Tangent.X, v.Tangent.Y, v.Tangent.Z), v.Tangent.W);
             var color = colors is not null && i < colors.Length
                 ? new Vector4(colors[i].R / 255f, colors[i].G / 255f, colors[i].B / 255f, colors[i].A / 255f)
                 : Vector4.One;
@@ -172,13 +223,91 @@ public sealed class MeshAssetService : IDisposable
                     + materials.Sum(m => (long)(m.BaseTexture?.Rgba.Length ?? 0));
         return new RenderMeshAsset
         {
-            Key = request.Key,
+            Key = key,
             Lods = lods,
             Materials = materials,
             BoundsMin = min,
             BoundsMax = max,
             ApproxBytes = bytes,
         };
+    }
+
+    private RenderSceneAsset ExtractScene(DefaultFileProvider provider, AssetRequest request)
+    {
+        var owner = request.Owner ?? throw new InvalidOperationException("scene request has no owner");
+        var mapPath = request.MapPath ?? throw new InvalidOperationException("scene request has no map path");
+        var package = LoadPackage(provider, mapPath);
+        if (owner.ExportIndex < 0 || package is null)
+            throw new InvalidOperationException("actor export index is out of range");
+        var actor = package.GetExport(owner.ExportIndex)
+                   ?? throw new InvalidOperationException("actor export is null");
+        var pointers = new List<FPackageIndex?>();
+        void Add(FPackageIndex? pointer)
+        {
+            if (pointer is not null && !pointer.IsNull) pointers.Add(pointer);
+        }
+        Add(actor.GetOrDefault<FPackageIndex?>("RootComponent"));
+        Add(actor.GetOrDefault<FPackageIndex?>("SplineComponent"));
+        foreach (var pointer in actor.GetOrDefault<FPackageIndex?[]>("InstanceComponents", Array.Empty<FPackageIndex?>())) Add(pointer);
+        foreach (var pointer in actor.GetOrDefault<FPackageIndex?[]>("BlueprintCreatedComponents", Array.Empty<FPackageIndex?>())) Add(pointer);
+        foreach (var pointer in actor.GetOrDefault<FPackageIndex?[]>("LandscapeComponents", Array.Empty<FPackageIndex?>())) Add(pointer);
+        if (actor is AInstancedFoliageActor { FoliageInfos: { } foliages })
+        {
+            foreach (var foliage in foliages.Values)
+                if (foliage.Implementation is FFoliageStaticMesh staticMesh)
+                    Add(staticMesh.Component);
+        }
+
+        var nodes = new List<RenderSceneNode>();
+        RenderMeshAsset? generatedMesh = null;
+        var seen = new HashSet<int>();
+        foreach (var pointer in pointers)
+        {
+            if (pointer is null || !seen.Add(pointer.Index)) continue;
+            try
+            {
+                var component = pointer.Load();
+                if (component is not USceneComponent scene) continue;
+                if (scene.TryGetValue(out bool hidden, "bHiddenInGame", "bIsHidden") && hidden) continue;
+                var local = ToRenderMatrix(scene.GetAbsoluteTransform());
+                if (scene is ULandscapeComponent landscape)
+                {
+                    using var dto = new LandscapeMeshDto(landscape, _options);
+                    var key = $"landscape:{mapPath}:{owner.ExportIndex}:{scene.Name}";
+                    generatedMesh = ConvertStaticMesh(key, dto);
+                    nodes.Add(new RenderSceneNode(key, local));
+                }
+                else if (scene is UStaticMeshComponent staticMesh)
+                {
+                    var mesh = staticMesh.GetStaticMesh();
+                    if (mesh is null || mesh.IsNull) continue;
+                    if (staticMesh is UInstancedStaticMeshComponent instanced)
+                    {
+                        foreach (var instance in instanced.GetInstances().Take(5000))
+                            nodes.Add(new RenderSceneNode(mesh.Name, local * ToRenderMatrix(instance.TransformData)));
+                    }
+                    else
+                    {
+                        nodes.Add(new RenderSceneNode(mesh.Name, local));
+                    }
+                }
+            }
+            catch
+            {
+                // One unsupported component must not discard the rest of the actor.
+            }
+        }
+        return new RenderSceneAsset { Owner = owner, Nodes = nodes.ToArray(), GeneratedMesh = generatedMesh };
+    }
+
+    private static Matrix4 ToRenderMatrix(FTransform transform)
+    {
+        var q = new Quaternion(transform.Rotation.X, transform.Rotation.Z, -transform.Rotation.Y, transform.Rotation.W);
+        if (q.LengthSquared < 1e-8f) q = Quaternion.Identity;
+        else q = Quaternion.Normalize(q);
+        var scale = new OpenTK.Mathematics.Vector3(transform.Scale3D.X, transform.Scale3D.Z, transform.Scale3D.Y);
+        var position = new OpenTK.Mathematics.Vector3(transform.Translation.X * 0.01f, transform.Translation.Z * 0.01f, -transform.Translation.Y * 0.01f);
+        return Matrix4.CreateScale(scale) * Matrix4.CreateFromQuaternion(q) * Matrix4.CreateTranslation(position);
     }
 
     private RenderMaterial[] ExtractMaterials(IReadOnlyList<MeshMaterialDto> slots)
@@ -237,20 +366,18 @@ public sealed class MeshAssetService : IDisposable
     private static Vector3 ToRenderNormal(float x, float y, float z) =>
         new(x, z, -y);
 
-    private static UObject[] LoadExports(DefaultFileProvider provider, string path)
+    private static UObject[] LoadExports(DefaultFileProvider provider, string path) =>
+        LoadPackage(provider, path)?.GetExports()?.Where(e => e is not null).ToArray() ?? Array.Empty<UObject>();
+
+    private static IPackage? LoadPackage(DefaultFileProvider provider, string path)
     {
-        IPackage? pkg;
         if (provider.Files.TryGetValue(path, out var gf) && gf is FPakEntry pe && Lz4Linked.NeedsLinkedDecode(pe))
         {
             var data = Lz4Linked.Decode(provider, pe);
             var ar = new FByteArchive(path, data, provider.Versions);
-            pkg = new Package(ar, null, null, null, provider, useLazySerialization: true);
+            return new Package(ar, null, null, null, provider, useLazySerialization: true);
         }
-        else
-        {
-            pkg = provider.LoadPackage(path);
-        }
-        return pkg?.GetExports()?.Where(e => e is not null).ToArray() ?? Array.Empty<UObject>();
+        return provider.LoadPackage(path);
     }
 
     public void Dispose()
@@ -262,5 +389,7 @@ public sealed class MeshAssetService : IDisposable
         _queue.Dispose();
         _cache.Clear();
         _requested.Clear();
+        _sceneCache.Clear();
+        _sceneRequested.Clear();
     }
 }

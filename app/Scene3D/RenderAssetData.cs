@@ -48,3 +48,15 @@ public sealed class RenderTextureAsset
 
 /// <summary>One actor instance of an extracted mesh in the current scene.</summary>
 public readonly record struct MeshRenderInstance(string AssetKey, OpenTK.Mathematics.Matrix4 Model, bool Selected);
+
+/// <summary>Component/instance nodes belonging to one editable MapObject.</summary>
+public sealed class RenderSceneAsset
+{
+    public MapObject Owner = null!;
+    public RenderSceneNode[] Nodes = Array.Empty<RenderSceneNode>();
+    public RenderMeshAsset? GeneratedMesh;
+    internal int Generation;
+}
+
+/// <summary>Mesh placement relative to the editable actor root.</summary>
+public readonly record struct RenderSceneNode(string MeshPath, OpenTK.Mathematics.Matrix4 LocalModel);

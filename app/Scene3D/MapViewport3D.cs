@@ -30,6 +30,8 @@ public sealed class MapViewport3D : GLControl
     private readonly List<MeshRenderInstance> _instances = new();
     private readonly List<(MapObject Object, Vector3 Position)> _pickPoints = new();
     private readonly HashSet<string> _requestedAssets = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<MapObject> _sceneRequested = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<MapObject, RenderSceneAsset> _sceneAssets = new(ReferenceEqualityComparer.Instance);
     private int _loadedAssetCount;
 
     public event Action<string>? StatusChanged;
@@ -65,6 +67,7 @@ public sealed class MapViewport3D : GLControl
         _controller.SelectionChanged += OnControllerState;
         _controller.StateChanged += OnControllerState;
         _assetService.AssetReady += OnAssetReady;
+        _assetService.SceneReady += OnSceneReady;
         _assetService.AssetFailed += OnAssetFailed;
         _assetService.CacheReset += OnAssetCacheReset;
         _renderer.AssetEvicted += OnAssetEvicted;
@@ -75,6 +78,8 @@ public sealed class MapViewport3D : GLControl
         _assetService.SetProvider(provider);
         _assetService.Reset();
         _requestedAssets.Clear();
+        _sceneRequested.Clear();
+        _sceneAssets.Clear();
         _loadedAssetCount = 0;
         RebuildScene();
     }
@@ -90,6 +95,9 @@ public sealed class MapViewport3D : GLControl
             foreach (var key in _requestedAssets)
                 if (_assetService.TryGetCached(key, out var asset))
                     _renderer.UploadAsset(asset);
+            foreach (var owner in _sceneRequested)
+                if (_assetService.TryGetCachedScene(owner, out var scene))
+                    ApplySceneAsset(scene);
             RebuildScene();
         }
         catch (Exception ex)
@@ -431,6 +439,38 @@ public sealed class MapViewport3D : GLControl
         catch (InvalidOperationException) { }
     }
 
+    private void OnSceneReady(RenderSceneAsset scene)
+    {
+        if (IsDisposed || !IsHandleCreated || scene.Generation != _assetService.Generation) return;
+        try
+        {
+            BeginInvoke((Action)(() =>
+            {
+                if (IsDisposed || !_glReady || scene.Generation != _assetService.Generation) return;
+                ApplySceneAsset(scene);
+            }));
+        }
+        catch (InvalidOperationException) { }
+    }
+
+    private void ApplySceneAsset(RenderSceneAsset scene)
+    {
+        _sceneAssets[scene.Owner] = scene;
+        if (scene.GeneratedMesh is not null)
+        {
+            try { _renderer.UploadAsset(scene.GeneratedMesh); }
+            catch (Exception ex)
+            {
+                _renderer.RemoveAsset(scene.GeneratedMesh.Key);
+                StatusChanged?.Invoke($"3D generated mesh upload failed: {scene.GeneratedMesh.Key}: {ex.Message}");
+            }
+        }
+        foreach (var node in scene.Nodes)
+            RequestAsset(node.MeshPath);
+        RebuildScene();
+        StatusChanged?.Invoke($"3D scene nodes loaded: {scene.Nodes.Length} ({scene.Owner.Name})");
+    }
+
     private void OnAssetEvicted(string key) => RebuildScene();
 
     private void OnAssetCacheReset()
@@ -489,6 +529,34 @@ public sealed class MapViewport3D : GLControl
             _pickPoints.Add((o, position));
             if (selected.Contains(o)) _selectedMarkers.Add(marker);
 
+            if (NeedsSceneExpansion(o))
+            {
+                if (_sceneAssets.TryGetValue(o, out var scene))
+                {
+                    var actorModel = BuildModel(o, position);
+                    var rendered = false;
+                    foreach (var node in scene.Nodes)
+                    {
+                        if (_renderer.HasAsset(node.MeshPath))
+                        {
+                            _instances.Add(new MeshRenderInstance(node.MeshPath, actorModel * node.LocalModel, selected.Contains(o)));
+                            rendered = true;
+                        }
+                        else if (!node.MeshPath.StartsWith("landscape:", StringComparison.Ordinal))
+                        {
+                            RequestAsset(node.MeshPath);
+                        }
+                    }
+                    if (!rendered) _fallbackMarkers.Add(marker);
+                }
+                else
+                {
+                    RequestScene(o);
+                    _fallbackMarkers.Add(marker);
+                }
+                continue;
+            }
+
             if (!string.IsNullOrWhiteSpace(o.MeshPath))
             {
                 if (_renderer.HasAsset(o.MeshPath))
@@ -501,6 +569,20 @@ public sealed class MapViewport3D : GLControl
             _fallbackMarkers.Add(marker);
         }
         Invalidate();
+    }
+
+    private static bool NeedsSceneExpansion(MapObject o) =>
+        o.ClassName.Contains("PrefabActor", StringComparison.OrdinalIgnoreCase)
+        || o.ClassName.Contains("InstancedStaticMesh", StringComparison.OrdinalIgnoreCase)
+        || o.ComponentClass.Contains("InstancedStaticMesh", StringComparison.OrdinalIgnoreCase)
+        || o.ClassName.Contains("Landscape", StringComparison.OrdinalIgnoreCase)
+        || o.ComponentClass.Contains("Landscape", StringComparison.OrdinalIgnoreCase)
+        || o.ClassName.Contains("Foliage", StringComparison.OrdinalIgnoreCase);
+
+    private void RequestScene(MapObject owner)
+    {
+        if (_controller.Model is not { } model || !_sceneRequested.Add(owner)) return;
+        _assetService.RequestScene(owner, model.Path);
     }
 
     private void RequestAsset(string path)
@@ -557,6 +639,7 @@ public sealed class MapViewport3D : GLControl
             _controller.SelectionChanged -= OnControllerState;
             _controller.StateChanged -= OnControllerState;
             _assetService.AssetReady -= OnAssetReady;
+            _assetService.SceneReady -= OnSceneReady;
             _assetService.AssetFailed -= OnAssetFailed;
             _assetService.CacheReset -= OnAssetCacheReset;
             _renderer.AssetEvicted -= OnAssetEvicted;
