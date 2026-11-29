@@ -386,7 +386,7 @@ public sealed class OpenTkSceneRenderer : IDisposable
         GL.Enable(EnableCap.DepthTest);
         GL.Disable(EnableCap.CullFace);
 
-        var markerScale = MathF.Max(0.5f, camera.Distance * 0.02f);
+        var markerScale = Math.Clamp(MathF.Sqrt(camera.Distance) * 0.25f, 0.5f, 12f);
         var lines = new List<float>(_staticLines);
         AppendSelectionBoxes(lines, selectedMarkers, markerScale);
         TransformGizmo.Append(lines, gizmoOrigin, gizmoMode);

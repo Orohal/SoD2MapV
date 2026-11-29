@@ -115,6 +115,9 @@ internal static class Program
         camera.Pan(120f, 40f, 720);
         Check("3D camera pan moves target",
             OpenTK.Mathematics.Vector3.Distance(camera.Target, cameraTarget) > 0.01f);
+        var cameraDistance = camera.Distance;
+        camera.Zoom(120f);
+        Check("3D camera zoom changes distance", camera.Distance < cameraDistance);
 
         Console.WriteLine("MapEditController:");
         var a = new MapObject { Name = "A", X = 100f, Y = 200f, Z = 300f, QW = 1f, SX = 1f, SY = 1f, SZ = 1f };

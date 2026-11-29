@@ -187,6 +187,13 @@ public sealed class MapViewport3D : GLControl
 
     public void RefreshScene() => RebuildScene();
 
+    public void ZoomBy(float delta)
+    {
+        _camera.Zoom(delta);
+        StatusChanged?.Invoke($"3D zoom: {_camera.Distance:0.#} m");
+        Invalidate();
+    }
+
     public void CancelTransform()
     {
         _transformSession?.Cancel();
@@ -350,8 +357,7 @@ public sealed class MapViewport3D : GLControl
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         base.OnMouseWheel(e);
-        _camera.Zoom(e.Delta);
-        Invalidate();
+        ZoomBy(e.Delta);
     }
 
     protected override void OnDoubleClick(EventArgs e)

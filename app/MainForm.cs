@@ -131,6 +131,16 @@ public sealed class MainForm : Form
                     else _controller.ClearSelection();
                     e.Handled = true;
                 }
+                else if (_chkView3D.Checked && (e.KeyCode == Keys.Add || e.KeyCode == Keys.Oemplus))
+                {
+                    _viewport.ZoomBy(120f);
+                    e.Handled = true;
+                }
+                else if (_chkView3D.Checked && (e.KeyCode == Keys.Subtract || e.KeyCode == Keys.OemMinus))
+                {
+                    _viewport.ZoomBy(-120f);
+                    e.Handled = true;
+                }
             }
         };
 
