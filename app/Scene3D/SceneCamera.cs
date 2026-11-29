@@ -74,8 +74,8 @@ public sealed class SceneCamera
             var xs = points.Select(p => p.X).OrderBy(v => v).ToArray();
             var ys = points.Select(p => p.Y).OrderBy(v => v).ToArray();
             var zs = points.Select(p => p.Z).OrderBy(v => v).ToArray();
-            var lo = Math.Max(0, (int)(xs.Length * 0.02f));
-            var hi = Math.Min(xs.Length - 1, (int)MathF.Ceiling(xs.Length * 0.98f) - 1);
+            var lo = Math.Max(0, (int)(xs.Length * 0.10f));
+            var hi = Math.Min(xs.Length - 1, (int)MathF.Ceiling(xs.Length * 0.90f) - 1);
             min = new Vector3(xs[lo], ys[lo], zs[lo]);
             max = new Vector3(xs[hi], ys[hi], zs[hi]);
         }

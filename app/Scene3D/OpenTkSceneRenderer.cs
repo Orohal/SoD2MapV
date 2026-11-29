@@ -21,10 +21,11 @@ public sealed class OpenTkSceneRenderer : IDisposable
         layout(location = 2) in vec3 aInstanceColor;
         layout(location = 3) in float aInstanceSize;
         uniform mat4 uViewProjection;
+        uniform float uMarkerScale;
         out vec3 vColor;
         void main()
         {
-            vec3 p = aPosition * aInstanceSize + aInstancePosition;
+            vec3 p = aPosition * (aInstanceSize * uMarkerScale) + aInstancePosition;
             vColor = aInstanceColor;
             gl_Position = vec4(p, 1.0) * uViewProjection;
         }
@@ -169,6 +170,7 @@ public sealed class OpenTkSceneRenderer : IDisposable
     private int _lineVao;
     private int _lineVbo;
     private int _cubeVpLocation = -1;
+    private int _cubeMarkerScaleLocation = -1;
     private int _lineVpLocation = -1;
     private int _meshVpLocation = -1;
     private int _pickVpLocation = -1;
@@ -193,6 +195,7 @@ public sealed class OpenTkSceneRenderer : IDisposable
         _meshProgram = CreateProgram(MeshVertex, MeshFragment);
         _pickProgram = CreateProgram(PickVertex, PickFragment);
         _cubeVpLocation = GL.GetUniformLocation(_cubeProgram, "uViewProjection");
+        _cubeMarkerScaleLocation = GL.GetUniformLocation(_cubeProgram, "uMarkerScale");
         _lineVpLocation = GL.GetUniformLocation(_lineProgram, "uViewProjection");
         _meshVpLocation = GL.GetUniformLocation(_meshProgram, "uViewProjection");
         _pickVpLocation = GL.GetUniformLocation(_pickProgram, "uViewProjection");
@@ -383,8 +386,9 @@ public sealed class OpenTkSceneRenderer : IDisposable
         GL.Enable(EnableCap.DepthTest);
         GL.Disable(EnableCap.CullFace);
 
+        var markerScale = MathF.Max(0.5f, camera.Distance * 0.02f);
         var lines = new List<float>(_staticLines);
-        AppendSelectionBoxes(lines, selectedMarkers);
+        AppendSelectionBoxes(lines, selectedMarkers, markerScale);
         TransformGizmo.Append(lines, gizmoOrigin, gizmoMode);
         if (lines.Count > 0)
         {
@@ -445,6 +449,7 @@ public sealed class OpenTkSceneRenderer : IDisposable
             }
             GL.UseProgram(_cubeProgram);
             GL.UniformMatrix4(_cubeVpLocation, true, ref vp);
+            GL.Uniform1(_cubeMarkerScaleLocation, markerScale);
             GL.BindVertexArray(_cubeVao);
             GL.BindBuffer(BufferTarget.ArrayBuffer, _instanceVbo);
             GL.BufferData(BufferTarget.ArrayBuffer, markers.Length * sizeof(float), markers, BufferUsageHint.DynamicDraw);
@@ -638,14 +643,14 @@ public sealed class OpenTkSceneRenderer : IDisposable
         return id;
     }
 
-    private static void AppendSelectionBoxes(List<float> lines, IReadOnlyList<RenderMarker> selected)
+    private static void AppendSelectionBoxes(List<float> lines, IReadOnlyList<RenderMarker> selected, float markerScale)
     {
         var accent = new Vector3(1f, 0.78f, 0.47f);
         var corners = new Vector3[8];
         int[,] edges = { { 0, 1 }, { 1, 3 }, { 3, 2 }, { 2, 0 }, { 4, 5 }, { 5, 7 }, { 7, 6 }, { 6, 4 }, { 0, 4 }, { 1, 5 }, { 2, 6 }, { 3, 7 } };
         foreach (var m in selected)
         {
-            var h = MathF.Max(0.6f, m.Size * 1.8f);
+            var h = MathF.Max(0.6f, m.Size * 1.8f) * markerScale;
             for (var i = 0; i < 8; i++)
                 corners[i] = m.Position + new Vector3((i & 1) == 0 ? -h : h, (i & 2) == 0 ? -h : h, (i & 4) == 0 ? -h : h);
             for (var e = 0; e < 12; e++) AddLine(lines, corners[edges[e, 0]], corners[edges[e, 1]], accent);

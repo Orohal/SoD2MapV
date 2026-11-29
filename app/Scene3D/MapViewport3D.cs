@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -37,6 +38,9 @@ public sealed class MapViewport3D : GLControl
     private int _loadedAssetCount;
 
     public event Action<string>? StatusChanged;
+
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool ShowGameMeshes { get; set; }
 
     private bool _glReady;
     private bool _glFailureReported;
@@ -122,6 +126,18 @@ public sealed class MapViewport3D : GLControl
 
     public void FitSelection()
     {
+        if (!ShowGameMeshes)
+        {
+            var simple = _controller.Selection
+                .Where(o => o.HasTransform && o.HasFiniteTransform && !o.Deleted)
+                .Select(o => ToRender(o))
+                .ToList();
+            if (simple.Count == 0) simple.AddRange(_pickPoints.Select(p => p.Position));
+            if (simple.Count > 0)
+                _camera.Fit(simple, Math.Max(1, Width) / (float)Math.Max(1, Height));
+            Invalidate();
+            return;
+        }
         var points = new List<Vector3>();
         void AddBounds(Vector3 min, Vector3 max)
         {
@@ -168,6 +184,8 @@ public sealed class MapViewport3D : GLControl
         _camera.Fit(points, Math.Max(1, Width) / (float)Math.Max(1, Height));
         Invalidate();
     }
+
+    public void RefreshScene() => RebuildScene();
 
     public void CancelTransform()
     {
@@ -629,6 +647,24 @@ public sealed class MapViewport3D : GLControl
         _pickPoints.Clear();
         _pickIdOwners.Clear();
         var selected = new HashSet<MapObject>(_controller.Selection, ReferenceEqualityComparer.Instance);
+        if (!ShowGameMeshes)
+        {
+            foreach (var o in _controller.Visible)
+            {
+                if (!o.HasTransform || !o.HasFiniteTransform || o.Deleted) continue;
+                var position = ToRender(o);
+                var scale = MathHelper.Max(MathF.Abs(o.SX), MathHelper.Max(MathF.Abs(o.SY), MathF.Abs(o.SZ)));
+                var size = (o.ClassName.Contains("PrefabActor", StringComparison.OrdinalIgnoreCase) ? 2.2f : 0.55f)
+                           * Math.Clamp(float.IsFinite(scale) ? scale : 1f, 0.25f, 4f);
+                var marker = new RenderMarker(position,
+                    ToVector(selected.Contains(o) ? UiTheme.Accent : MapCanvas.GetPaletteColor(ClassCategory.From(o.ClassName))), size);
+                _fallbackMarkers.Add(marker);
+                _pickPoints.Add((o, position));
+                if (selected.Contains(o)) _selectedMarkers.Add(marker);
+            }
+            Invalidate();
+            return;
+        }
         foreach (var o in _controller.Visible)
         {
             if (!o.HasTransform || !o.HasFiniteTransform || o.Deleted) continue;
