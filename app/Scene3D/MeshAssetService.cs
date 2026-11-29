@@ -283,6 +283,11 @@ public sealed class MeshAssetService : IDisposable
                     using var dto = new LandscapeMeshDto(landscape, _options);
                     var key = $"landscape:{mapPath}:{owner.ExportIndex}:{scene.Name}";
                     generatedMesh = ConvertStaticMesh(key, dto);
+                    foreach (var material in generatedMesh.Materials)
+                    {
+                        material.BaseColor = new Vector4(0.30f, 0.33f, 0.37f, 1f);
+                        material.BaseTexture = null;
+                    }
                     nodes.Add(new RenderSceneNode(key, local));
                 }
                 else if (scene is UStaticMeshComponent staticMesh)
