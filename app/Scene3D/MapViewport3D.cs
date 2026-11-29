@@ -39,6 +39,8 @@ public sealed class MapViewport3D : GLControl
     private bool _glReady;
     private bool _leftDown;
     private bool _rightDown;
+    private bool _middleDown;
+    private bool _panWithLeft;
     private bool _moved;
     private Point _last;
     private MapEditController.TransformSession? _transformSession;
@@ -206,6 +208,14 @@ public sealed class MapViewport3D : GLControl
         Focus();
         _last = e.Location;
         _moved = false;
+        if (e.Button == MouseButtons.Middle || (e.Button == MouseButtons.Left && (ModifierKeys & Keys.Shift) != 0))
+        {
+            _middleDown = e.Button == MouseButtons.Middle;
+            _panWithLeft = e.Button == MouseButtons.Left;
+            Cursor = Cursors.SizeAll;
+            Capture = true;
+            return;
+        }
         if (e.Button == MouseButtons.Left && TryBeginTransform(e.Location))
         {
             Capture = true;
@@ -228,6 +238,12 @@ public sealed class MapViewport3D : GLControl
             var totalY = e.Y - _transformStart.Y;
             if (MathF.Abs(totalX) > 2f || MathF.Abs(totalY) > 2f) _moved = true;
             if (_moved) ApplyTransformPreview(totalX, totalY);
+            Invalidate();
+            return;
+        }
+        if (_middleDown || _panWithLeft)
+        {
+            _camera.Pan(dx, dy, Height);
             Invalidate();
             return;
         }
@@ -264,6 +280,9 @@ public sealed class MapViewport3D : GLControl
         }
         _leftDown = false;
         _rightDown = false;
+        _middleDown = false;
+        _panWithLeft = false;
+        Cursor = Cursors.SizeAll;
     }
 
     protected override void OnMouseWheel(MouseEventArgs e)

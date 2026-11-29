@@ -110,6 +110,12 @@ internal static class Program
         Check("snap in cm",
             MapTransformService.Snap(127f, 50) == 150f && MapTransformService.Snap(127f, 0) == 127f);
 
+        var camera = new SceneCamera();
+        var cameraTarget = camera.Target;
+        camera.Pan(120f, 40f, 720);
+        Check("3D camera pan moves target",
+            OpenTK.Mathematics.Vector3.Distance(camera.Target, cameraTarget) > 0.01f);
+
         Console.WriteLine("MapEditController:");
         var a = new MapObject { Name = "A", X = 100f, Y = 200f, Z = 300f, QW = 1f, SX = 1f, SY = 1f, SZ = 1f };
         var b = new MapObject { Name = "B", X = 400f, Y = 500f, Z = 600f, QW = 1f, SX = 1f, SY = 1f, SZ = 1f };
