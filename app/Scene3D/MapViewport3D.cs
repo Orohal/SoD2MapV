@@ -164,18 +164,27 @@ public sealed class MapViewport3D : GLControl
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
+        BringNativeWindowToFront();
         Invalidate();
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        if (Visible) BringNativeWindowToFront();
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
+        BringNativeWindowToFront();
         if (!_glReady) return;
         try
         {
             MakeCurrent();
             _renderer.Render(_camera, _fallbackMarkers, _selectedMarkers, _instances,
-            GetGizmoOrigin(), GetGizmoMode(), ClientSize.Width, ClientSize.Height);
+                GetGizmoOrigin(), GetGizmoMode(), ClientSize.Width, ClientSize.Height);
+            SwapBuffers();
         }
         catch
         {
@@ -514,6 +523,32 @@ public sealed class MapViewport3D : GLControl
 
     private static Vector3 ToVector(Color c) =>
         new(c.R / 255f, c.G / 255f, c.B / 255f);
+
+    private void BringNativeWindowToFront()
+    {
+        if (!IsHandleCreated) return;
+        var child = GetWindow(Handle, GwChild);
+        while (child != IntPtr.Zero)
+        {
+            SetWindowPos(child, IntPtr.Zero, 0, 0, 0, 0,
+                SwpNoMove | SwpNoSize | SwpNoActivate | SwpShowWindow);
+            child = GetWindow(child, GwHwndNext);
+        }
+    }
+
+    private const uint GwChild = 5;
+    private const uint GwHwndNext = 2;
+    private const uint SwpNoSize = 0x0001;
+    private const uint SwpNoMove = 0x0002;
+    private const uint SwpNoActivate = 0x0010;
+    private const uint SwpShowWindow = 0x0040;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter,
+        int x, int y, int cx, int cy, uint uFlags);
 
     protected override void Dispose(bool disposing)
     {
