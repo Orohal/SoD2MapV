@@ -1,0 +1,48 @@
+name: Refactor Gate
+
+# Dedicated, cheap gate for the MainForm -> services extraction. Runs on PRs that
+# touch the extraction paths and on demand. The expensive 890-map smoke is opt-in
+# because CI runners do not have the game installed.
+on:
+  workflow_dispatch:
+    inputs:
+      game_dir:
+        description: 'Optional game dir for --smoke-all (local runner only)'
+        required: false
+        type: string
+  pull_request:
+    paths:
+      - 'app/MainForm.cs'
+      - 'app/Services/**'
+      - 'app/AssemblyInfo.cs'
+      - 'app/SessionState.cs'
+      - 'tests/SoD2MapViewer.Characterization/**'
+      - '.github/workflows/refactor-gate.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  characterize:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build (Release)
+        run: dotnet build app/SoD2MapViewer.csproj -c Release --nologo
+
+      - name: SelfTest
+        run: dotnet run --project tests/SoD2MapViewer.SelfTest/SelfTest.csproj -c Release --no-launch-profile
+
+      - name: Characterization (golden master)
+        run: dotnet run --project tests/SoD2MapViewer.Characterization/Characterization.csproj -c Release --no-launch-profile
+
+      - name: Smoke all maps (optional, needs a local game dir)
+        if: ${{ inputs.game_dir != '' }}
+        run: dotnet app/bin/Release/net10.0-windows/SoD2MapViewer.dll --smoke-all "${{ inputs.game_dir }}"
