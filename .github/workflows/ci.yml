@@ -22,7 +22,7 @@ jobs:
       - name: Build (Release)
         run: dotnet build app/SoD2MapViewer.csproj -c Release --nologo
 
-      - name: SelfTest (19 Checks)
+      - name: SelfTest (44 Checks)
         run: dotnet run --project tests/SoD2MapViewer.SelfTest/SelfTest.csproj -c Release --no-launch-profile
 
       - name: Upload build artifact
