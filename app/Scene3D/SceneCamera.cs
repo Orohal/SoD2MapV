@@ -91,6 +91,12 @@ public sealed class SceneCamera
         _ = aspect;
     }
 
+    public void SetView(Vector3 target, float distance)
+    {
+        Target = target;
+        Distance = Math.Clamp(distance, 0.5f, 10000f);
+    }
+
     public void FitBounds(Vector3 min, Vector3 max)
     {
         Target = (min + max) * 0.5f;

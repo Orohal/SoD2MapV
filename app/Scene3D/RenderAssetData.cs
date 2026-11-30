@@ -11,6 +11,7 @@ public sealed class RenderMeshAsset
     public RenderMaterial[] Materials = Array.Empty<RenderMaterial>();
     public Vector3 BoundsMin;
     public Vector3 BoundsMax;
+    public bool IsSolid;
     public long ApproxBytes;
     internal int Generation;
 }

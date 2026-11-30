@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -31,6 +30,7 @@ public sealed class MapViewport3D : GLControl
     private readonly List<MeshRenderInstance> _instances = new();
     private readonly List<(MapObject Object, Vector3 Position)> _pickPoints = new();
     private readonly Dictionary<int, MapObject> _pickIdOwners = new();
+    private float _gridY;
     private int _nextPickId;
     private readonly HashSet<string> _requestedAssets = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<MapObject> _sceneRequested = new(ReferenceEqualityComparer.Instance);
@@ -38,9 +38,6 @@ public sealed class MapViewport3D : GLControl
     private int _loadedAssetCount;
 
     public event Action<string>? StatusChanged;
-
-    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public bool ShowGameMeshes { get; set; }
 
     private bool _glReady;
     private bool _glFailureReported;
@@ -120,24 +117,25 @@ public sealed class MapViewport3D : GLControl
     public void FitAll()
     {
         var aspect = Math.Max(1, Width) / (float)Math.Max(1, Height);
-        _camera.Fit(_pickPoints.Select(p => p.Position).ToList(), aspect);
+        var points = new List<Vector3>();
+        void AddBounds(Vector3 min, Vector3 max)
+        {
+            for (var i = 0; i < 8; i++)
+                points.Add(new Vector3(
+                    (i & 1) == 0 ? min.X : max.X,
+                    (i & 2) == 0 ? min.Y : max.Y,
+                    (i & 4) == 0 ? min.Z : max.Z));
+        }
+        foreach (var instance in _instances)
+            if (_renderer.TryGetWorldBounds(instance.AssetKey, instance.Model, out var min, out var max))
+                AddBounds(min, max);
+        if (points.Count == 0) points.AddRange(_pickPoints.Select(p => p.Position));
+        if (points.Count > 0) _camera.Fit(points, aspect);
         Invalidate();
     }
 
     public void FitSelection()
     {
-        if (!ShowGameMeshes)
-        {
-            var simple = _controller.Selection
-                .Where(o => o.HasTransform && o.HasFiniteTransform && !o.Deleted)
-                .Select(o => ToRender(o))
-                .ToList();
-            if (simple.Count == 0) simple.AddRange(_pickPoints.Select(p => p.Position));
-            if (simple.Count > 0)
-                _camera.Fit(simple, Math.Max(1, Width) / (float)Math.Max(1, Height));
-            Invalidate();
-            return;
-        }
         var points = new List<Vector3>();
         void AddBounds(Vector3 min, Vector3 max)
         {
@@ -150,38 +148,40 @@ public sealed class MapViewport3D : GLControl
         foreach (var o in _controller.Selection)
         {
             if (!o.HasTransform || !o.HasFiniteTransform || o.Deleted) continue;
-            var actorPos = ToRender(o);
-            var actorModel = BuildModel(o, actorPos);
-            var usedObject = false;
-            if (_sceneAssets.TryGetValue(o, out var scene))
-            {
-                foreach (var node in scene.Nodes)
-                {
-                    if (!IsLocalTransformSane(node.LocalModel)) continue;
-                    if (!_renderer.TryGetWorldBounds(node.MeshPath, actorModel * node.LocalModel, out var nodeMin, out var nodeMax))
-                        continue;
-                    var center = (nodeMin + nodeMax) * 0.5f;
-                    var extent = (nodeMax - nodeMin).Length;
-                    if (Vector3.Distance(center, actorPos) > 200f || extent > 500f) continue;
-                    AddBounds(nodeMin, nodeMax);
-                    usedObject = true;
-                }
-            }
-            if (!usedObject && !string.IsNullOrWhiteSpace(o.MeshPath)
-                && _renderer.TryGetWorldBounds(o.MeshPath, actorModel, out var meshMin, out var meshMax))
-            {
+            if (string.IsNullOrWhiteSpace(o.MeshPath)) continue;
+            var actorModel = BuildModel(o, ToRender(o));
+            if (_renderer.TryGetWorldBounds(o.MeshPath, actorModel, out var meshMin, out var meshMax))
                 AddBounds(meshMin, meshMax);
-                usedObject = true;
-            }
-            if (!usedObject)
-            {
-                var p = ToRender(o);
-                AddBounds(p - Vector3.One, p + Vector3.One);
-            }
         }
-        if (points.Count == 0) points.AddRange(_pickPoints.Select(p => p.Position));
-        if (points.Count == 0) return;
+        if (points.Count == 0)
+        {
+            FitAll();
+            return;
+        }
         _camera.Fit(points, Math.Max(1, Width) / (float)Math.Max(1, Height));
+        Invalidate();
+    }
+
+    public void FocusNearestMesh()
+    {
+        if (_instances.Count == 0)
+        {
+            FitAll();
+            return;
+        }
+        var best = _instances
+            .OrderBy(i => Vector3.DistanceSquared(
+                new Vector3(i.Model.M41, i.Model.M42, i.Model.M43), _camera.Target))
+            .First();
+        if (!_renderer.TryGetWorldBounds(best.AssetKey, best.Model, out var min, out var max))
+        {
+            FitAll();
+            return;
+        }
+        var center = (min + max) * 0.5f;
+        var extent = (max - min).Length;
+        _camera.SetView(center, Math.Clamp(extent * 2.5f, 5f, 150f));
+        StatusChanged?.Invoke($"3D focus: {best.AssetKey} ({_camera.Distance:0.#} m)");
         Invalidate();
     }
 
@@ -207,7 +207,7 @@ public sealed class MapViewport3D : GLControl
         if (!_glReady) return;
         MakeCurrent();
         _renderer.Render(_camera, _fallbackMarkers, _selectedMarkers, _instances,
-            GetGizmoOrigin(), GetGizmoMode(), ClientSize.Width, ClientSize.Height);
+            _camera.Target, _gridY, GetGizmoOrigin(), GetGizmoMode(), ClientSize.Width, ClientSize.Height);
         var width = Math.Max(1, ClientSize.Width);
         var height = Math.Max(1, ClientSize.Height);
         var pixels = new byte[width * height * 4];
@@ -261,7 +261,7 @@ public sealed class MapViewport3D : GLControl
         {
             MakeCurrent();
             _renderer.Render(_camera, _fallbackMarkers, _selectedMarkers, _instances,
-                GetGizmoOrigin(), GetGizmoMode(), ClientSize.Width, ClientSize.Height);
+                _camera.Target, _gridY, GetGizmoOrigin(), GetGizmoMode(), ClientSize.Width, ClientSize.Height);
             SwapBuffers();
         }
         catch (Exception ex)
@@ -542,6 +542,11 @@ public sealed class MapViewport3D : GLControl
             BeginInvoke((Action)(() =>
             {
                 if (IsDisposed || !_glReady || asset.Generation != _assetService.Generation) return;
+                if (!asset.IsSolid)
+                {
+                    RebuildScene();
+                    return;
+                }
                 try
                 {
                     MakeCurrent();
@@ -578,7 +583,7 @@ public sealed class MapViewport3D : GLControl
     private void ApplySceneAsset(RenderSceneAsset scene)
     {
         _sceneAssets[scene.Owner] = scene;
-        if (scene.GeneratedMesh is not null)
+        if (scene.GeneratedMesh is { IsSolid: true })
         {
             try { _renderer.UploadAsset(scene.GeneratedMesh); }
             catch (Exception ex)
@@ -652,76 +657,57 @@ public sealed class MapViewport3D : GLControl
         _instances.Clear();
         _pickPoints.Clear();
         _pickIdOwners.Clear();
+        UpdateGrid();
         var selected = new HashSet<MapObject>(_controller.Selection, ReferenceEqualityComparer.Instance);
-        if (!ShowGameMeshes)
-        {
-            foreach (var o in _controller.Visible)
-            {
-                if (!o.HasTransform || !o.HasFiniteTransform || o.Deleted) continue;
-                var position = ToRender(o);
-                var scale = MathHelper.Max(MathF.Abs(o.SX), MathHelper.Max(MathF.Abs(o.SY), MathF.Abs(o.SZ)));
-                var size = (o.ClassName.Contains("PrefabActor", StringComparison.OrdinalIgnoreCase) ? 2.2f : 0.55f)
-                           * Math.Clamp(float.IsFinite(scale) ? scale : 1f, 0.25f, 4f);
-                var marker = new RenderMarker(position,
-                    ToVector(selected.Contains(o) ? UiTheme.Accent : MapCanvas.GetPaletteColor(ClassCategory.From(o.ClassName))), size);
-                _fallbackMarkers.Add(marker);
-                _pickPoints.Add((o, position));
-                if (selected.Contains(o)) _selectedMarkers.Add(marker);
-            }
-            Invalidate();
-            return;
-        }
         foreach (var o in _controller.Visible)
         {
             if (!o.HasTransform || !o.HasFiniteTransform || o.Deleted) continue;
+            if (IsNonVisualActor(o) || string.IsNullOrWhiteSpace(o.MeshPath) || IsRejectedMesh(o.MeshPath)) continue;
             var position = ToRender(o);
             var marker = new RenderMarker(position,
                 ToVector(selected.Contains(o) ? UiTheme.Accent : MapCanvas.GetPaletteColor(ClassCategory.From(o.ClassName))), 0.45f);
             _pickPoints.Add((o, position));
             if (selected.Contains(o)) _selectedMarkers.Add(marker);
-
-            if (NeedsSceneExpansion(o))
+            if (_renderer.HasAsset(o.MeshPath))
             {
-                if (_sceneAssets.TryGetValue(o, out var scene))
-                {
-                    var actorModel = BuildModel(o, position);
-                    var rendered = false;
-                    foreach (var node in scene.Nodes)
-                    {
-                        if (!IsLocalTransformSane(node.LocalModel)) continue;
-                        if (_renderer.HasAsset(node.MeshPath))
-                        {
-                            AddInstance(node.MeshPath, actorModel * node.LocalModel, selected.Contains(o), o);
-                            rendered = true;
-                        }
-                        else if (!node.MeshPath.StartsWith("landscape:", StringComparison.Ordinal))
-                        {
-                            RequestAsset(node.MeshPath);
-                        }
-                    }
-                    if (!rendered) _fallbackMarkers.Add(marker);
-                }
-                else
-                {
-                    RequestScene(o);
-                    _fallbackMarkers.Add(marker);
-                }
+                AddInstance(o.MeshPath, BuildModel(o, position), selected.Contains(o), o);
                 continue;
             }
-
-            if (!string.IsNullOrWhiteSpace(o.MeshPath))
-            {
-                if (_renderer.HasAsset(o.MeshPath))
-                {
-                    AddInstance(o.MeshPath, BuildModel(o, position), selected.Contains(o), o);
-                    continue;
-                }
-                RequestAsset(o.MeshPath);
-            }
+            RequestAsset(o.MeshPath);
             _fallbackMarkers.Add(marker);
         }
         Invalidate();
     }
+
+    private void UpdateGrid()
+    {
+        var anchors = _controller.Visible
+            .Where(o => o.HasTransform && o.HasFiniteTransform && !o.Deleted)
+            .Select(ToRender)
+            .ToList();
+        if (anchors.Count == 0) return;
+        var ys = anchors.Select(p => p.Y).OrderBy(v => v).ToList();
+        _gridY = ys[Math.Clamp((int)(ys.Count * 0.05f), 0, ys.Count - 1)];
+    }
+
+    private static bool IsNonVisualActor(MapObject o)
+    {
+        var text = o.ClassName + " " + o.ComponentClass;
+        string[] skip =
+        {
+            "Decal", "NavModifier", "Volume", "Trigger", "Light", "Fog", "Sound", "Camera",
+            "TargetPoint", "Note", "ReflectionCapture", "Emitter", "Billboard", "Sprite",
+            "PlayerStart", "LevelBounds", "Brush", "Sky", "Weather",
+        };
+        foreach (var word in skip)
+            if (text.Contains(word, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    private bool IsRejectedMesh(string path) =>
+        !string.IsNullOrWhiteSpace(path)
+        && _assetService.TryGetCached(path, out var asset)
+        && !asset.IsSolid;
 
     private static bool IsLocalTransformSane(Matrix4 m)
     {
@@ -743,8 +729,6 @@ public sealed class MapViewport3D : GLControl
         o.ClassName.Contains("PrefabActor", StringComparison.OrdinalIgnoreCase)
         || o.ClassName.Contains("InstancedStaticMesh", StringComparison.OrdinalIgnoreCase)
         || o.ComponentClass.Contains("InstancedStaticMesh", StringComparison.OrdinalIgnoreCase)
-        || o.ClassName.Contains("Landscape", StringComparison.OrdinalIgnoreCase)
-        || o.ComponentClass.Contains("Landscape", StringComparison.OrdinalIgnoreCase)
         || o.ClassName.Contains("Foliage", StringComparison.OrdinalIgnoreCase);
 
     private void RequestScene(MapObject owner)

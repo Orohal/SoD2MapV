@@ -176,7 +176,6 @@ public sealed class OpenTkSceneRenderer : IDisposable
     private int _pickVpLocation = -1;
     private int _meshBaseColorLocation = -1;
     private int _meshHasTextureLocation = -1;
-    private readonly float[] _staticLines = BuildStaticLines();
     private readonly Dictionary<string, GpuMeshAsset> _assets = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _assetOrder = new();
     private long _gpuBytes;
@@ -371,6 +370,7 @@ public sealed class OpenTkSceneRenderer : IDisposable
     public void Render(SceneCamera camera, IReadOnlyList<RenderMarker> fallbackMarkers,
                        IReadOnlyList<RenderMarker> selectedMarkers,
                        IReadOnlyList<MeshRenderInstance> instances,
+                       Vector3 gridCenter, float gridY,
                        Vector3 gizmoOrigin, GizmoMode gizmoMode, int width, int height)
     {
         if (!_initialized) return;
@@ -388,7 +388,8 @@ public sealed class OpenTkSceneRenderer : IDisposable
 
         // Smaller camera distance => larger marker scale, so zooming in visibly enlarges objects.
         var markerScale = Math.Clamp(12f - camera.Distance * 0.004f, 1f, 12f);
-        var lines = new List<float>(_staticLines);
+        var lines = new List<float>(2048 * 6);
+        AppendGrid(lines, gridCenter, gridY, camera.Distance);
         AppendSelectionBoxes(lines, selectedMarkers, markerScale);
         TransformGizmo.Append(lines, gizmoOrigin, gizmoMode);
         if (lines.Count > 0)
@@ -609,7 +610,7 @@ public sealed class OpenTkSceneRenderer : IDisposable
         {
             var instance = list[i];
             var m = instance.Model;
-            var o = i * 20;
+            var o = i * 21;
             // mat4 attributes are column-major; OpenTK matrices are row-major.
             data[o + 0] = m.M11; data[o + 1] = m.M21; data[o + 2] = m.M31; data[o + 3] = m.M41;
             data[o + 4] = m.M12; data[o + 5] = m.M22; data[o + 6] = m.M32; data[o + 7] = m.M42;
@@ -658,20 +659,27 @@ public sealed class OpenTkSceneRenderer : IDisposable
         }
     }
 
-    private static float[] BuildStaticLines()
+    private static void AppendGrid(List<float> lines, Vector3 center, float y, float distance)
     {
-        var lines = new List<float>(2048 * 6);
-        var grid = new Vector3(0.16f, 0.18f, 0.22f);
-        const int extent = 100;
-        for (var i = -extent; i <= extent; i += 10)
+        var raw = MathF.Pow(10f, MathF.Floor(MathF.Log10(Math.Max(1f, distance / 8f))));
+        var spacing = Math.Clamp(raw, 5f, 250f);
+        const int steps = 12;
+        var cx = MathF.Floor(center.X / spacing) * spacing;
+        var cz = MathF.Floor(center.Z / spacing) * spacing;
+        var minor = new Vector3(0.18f, 0.20f, 0.24f);
+        var major = new Vector3(0.30f, 0.33f, 0.38f);
+        for (var i = -steps; i <= steps; i++)
         {
-            AddLine(lines, new Vector3(i, 0f, -extent), new Vector3(i, 0f, extent), grid);
-            AddLine(lines, new Vector3(-extent, 0f, i), new Vector3(extent, 0f, i), grid);
+            var color = i % 5 == 0 ? major : minor;
+            var x = cx + i * spacing;
+            var z = cz + i * spacing;
+            AddLine(lines, new Vector3(x, y, cz - steps * spacing), new Vector3(x, y, cz + steps * spacing), color);
+            AddLine(lines, new Vector3(cx - steps * spacing, y, z), new Vector3(cx + steps * spacing, y, z), color);
         }
-        AddLine(lines, Vector3.Zero, new Vector3(8f, 0f, 0f), new Vector3(0.95f, 0.30f, 0.30f));
-        AddLine(lines, Vector3.Zero, new Vector3(0f, 8f, 0f), new Vector3(0.35f, 0.65f, 1f));
-        AddLine(lines, Vector3.Zero, new Vector3(0f, 0f, 8f), new Vector3(0.35f, 0.90f, 0.45f));
-        return lines.ToArray();
+        var origin = new Vector3(cx, y, cz);
+        AddLine(lines, origin, origin + new Vector3(spacing * 2f, 0f, 0f), new Vector3(0.95f, 0.30f, 0.30f));
+        AddLine(lines, origin, origin + new Vector3(0f, spacing * 2f, 0f), new Vector3(0.35f, 0.65f, 1f));
+        AddLine(lines, origin, origin + new Vector3(0f, 0f, spacing * 2f), new Vector3(0.35f, 0.90f, 0.45f));
     }
 
     private static void AddLine(List<float> target, Vector3 a, Vector3 b, Vector3 color)

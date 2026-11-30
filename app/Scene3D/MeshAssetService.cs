@@ -52,6 +52,12 @@ public sealed class MeshAssetService : IDisposable
     private bool _disposed;
 
     private const long MaxCacheBytes = 768L * 1024L * 1024L;
+    private const float SolidMinExtentM = 0.01f;
+    private const float SolidMinLargestExtentM = 0.10f;
+    private const float SolidMinVolumeM3 = 0.00002f;
+    private const float SolidMaxLargestExtentM = 100f;
+    private const float SolidMaxCenterOffsetM = 100f;
+    private const int SolidMinTriangles = 12;
 
     public event Action<RenderMeshAsset>? AssetReady;
     public event Action<RenderSceneAsset>? SceneReady;
@@ -192,7 +198,6 @@ public sealed class MeshAssetService : IDisposable
         if (lod0.Vertices.Length == 0 || lod0.Indices.Length == 0)
             throw new InvalidOperationException("mesh LOD0 is empty");
 
-        var colors = lod0.VertexColors?.FirstOrDefault().Colors;
         var vertices = new RenderVertex[lod0.Vertices.Length];
         var min = new Vector3(float.MaxValue);
         var max = new Vector3(float.MinValue);
@@ -203,11 +208,13 @@ public sealed class MeshAssetService : IDisposable
                 || MathF.Abs(v.Position.X) > 1_000_000f || MathF.Abs(v.Position.Y) > 1_000_000f || MathF.Abs(v.Position.Z) > 1_000_000f)
                 throw new InvalidOperationException("mesh vertex out of range");
             var position = ToRender(v.Position.X, v.Position.Y, v.Position.Z);
-            var normal = Vector3.Normalize(ToRenderNormal(v.Normal.X, v.Normal.Y, v.Normal.Z));
+            var rawNormal = ToRenderNormal(v.Normal.X, v.Normal.Y, v.Normal.Z);
+            var normal = rawNormal.LengthSquared() > 1e-8f
+                ? Vector3.Normalize(rawNormal)
+                : Vector3.UnitY;
             var tangent = new Vector4(ToRenderNormal(v.Tangent.X, v.Tangent.Y, v.Tangent.Z), v.Tangent.W);
-            var color = colors is not null && i < colors.Length
-                ? new Vector4(colors[i].R / 255f, colors[i].G / 255f, colors[i].B / 255f, colors[i].A / 255f)
-                : Vector4.One;
+            // Game vertex colours are often masks/tints and make the editor view unreadable.
+            var color = Vector4.One;
             vertices[i] = new RenderVertex(position, normal, tangent, new Vector2(v.Uv.U, 1f - v.Uv.V), color);
             min = Vector3.Min(min, position);
             max = Vector3.Max(max, position);
@@ -215,6 +222,10 @@ public sealed class MeshAssetService : IDisposable
 
         if ((max - min).Length() > 200_000f)
             throw new InvalidOperationException("mesh bounds out of range");
+        var meshCenter = (min + max) * 0.5f;
+        var isSolid = IsSolidBounds(min, max)
+                      && meshCenter.Length() <= SolidMaxCenterOffsetM
+                      && lod0.Indices.Length / 3 >= SolidMinTriangles;
         var sections = lod0.Sections.Select(s => new RenderSection(s.FirstIndex, s.NumFaces * 3, s.MaterialIndex)).ToArray();
         var materials = ExtractMaterials(dto.Materials);
         var lods = new[] { new RenderMeshLod
@@ -233,6 +244,7 @@ public sealed class MeshAssetService : IDisposable
             Materials = materials,
             BoundsMin = min,
             BoundsMax = max,
+            IsSolid = isSolid,
             ApproxBytes = bytes,
         };
     }
@@ -350,35 +362,15 @@ public sealed class MeshAssetService : IDisposable
 
     private RenderMaterial[] ExtractMaterials(IReadOnlyList<MeshMaterialDto> slots)
     {
-        var result = new RenderMaterial[slots.Count];
-        for (var i = 0; i < slots.Count; i++)
-        {
-            var material = new RenderMaterial();
-            try
+        // Raw game materials are not editor-friendly: masks and packed parameters produce
+        // extreme colours. Until a proper material approximation exists, use neutral geometry.
+        return Enumerable.Range(0, slots.Count)
+            .Select(_ => new RenderMaterial
             {
-                var obj = slots[i].Material?.Load();
-                if (obj is UMaterialInterface mi)
-                {
-                    var parameters = new CMaterialParams2();
-                    mi.GetParams(parameters, EMaterialDepth.TopLayerOnly);
-                    if (parameters.TryGetLinearColor(out var color, "BaseColor", "Base Color", "DiffuseColor")
-                        && color.R + color.G + color.B > 0.001f)
-                        material.BaseColor = new Vector4(color.R, color.G, color.B, 1f);
-                    material.TwoSided = mi is UMaterial { TwoSided: true };
-                    if (parameters.TryGetTexture2d(out var texture))
-                    {
-                        var decoded = texture.Decode(1024);
-                        material.BaseTexture = ConvertTexture(decoded);
-                    }
-                }
-            }
-            catch
-            {
-                // A material failure must not discard otherwise valid mesh geometry.
-            }
-            result[i] = material;
-        }
-        return result;
+                BaseColor = new Vector4(0.60f, 0.64f, 0.70f, 1f),
+                BaseTexture = null,
+            })
+            .ToArray();
     }
 
     private static RenderTextureAsset? ConvertTexture(CTexture? texture)
@@ -397,6 +389,18 @@ public sealed class MeshAssetService : IDisposable
             data[i + 3] = texture.Data[i + 3];
         }
         return new RenderTextureAsset { Width = texture.Width, Height = texture.Height, Rgba = data };
+    }
+
+    private static bool IsSolidBounds(Vector3 min, Vector3 max)
+    {
+        var extent = max - min;
+        if (!float.IsFinite(extent.X) || !float.IsFinite(extent.Y) || !float.IsFinite(extent.Z)) return false;
+        var smallest = MathF.Min(extent.X, MathF.Min(extent.Y, extent.Z));
+        var largest = MathF.Max(extent.X, MathF.Max(extent.Y, extent.Z));
+        return smallest >= SolidMinExtentM
+               && largest >= SolidMinLargestExtentM
+               && largest <= SolidMaxLargestExtentM
+               && extent.X * extent.Y * extent.Z >= SolidMinVolumeM3;
     }
 
     private static Vector3 ToRender(float x, float y, float z) =>

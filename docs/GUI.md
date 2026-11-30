@@ -22,7 +22,7 @@
 
 Checkbox **3D-Ansicht** opens a second viewport beside the 2D canvas. It shares the same `MapModel`, selection, edit mode and undo stack; it is not a second editor.
 
-Default view: clean coloured markers by object category, grid, axes and transform gizmo. The experimental checkbox **3D: Spiele-Meshes** switches to extracted in-game meshes; raw game assets are currently visually noisy and are tracked as a TODO.
+The 3D viewport renders extracted in-game meshes (solid static meshes, including terrain as a spatial reference) together with grid, axes and transform gizmo. The former marker-only view was removed; there is no separate **3D: Spiele-Meshes** switch. Actors without a usable mesh remain visible in the 2D editor.
 
 | Action | Effect |
 |---|---|

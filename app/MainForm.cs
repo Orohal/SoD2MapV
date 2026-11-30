@@ -37,7 +37,6 @@ public sealed class MainForm : Form
     private readonly SplitContainer _viewSplit = null!;
     private readonly MapViewport3D _viewport = null!;
     private readonly CheckBox _chkView3D = null!;
-    private readonly CheckBox _chkGameMeshes = null!;
     private readonly Panel _favPanel = null!;
     private readonly ListBox _favList = null!;
     private readonly Label _favEmpty = null!;
@@ -105,6 +104,7 @@ public sealed class MainForm : Form
             if (e.KeyCode == Keys.F && ActiveControl is not TextBox)
             {
                 _canvas.Fit();
+                if (_chkView3D.Checked) _viewport.FitAll();
                 e.Handled = true;
             }
             else if (e.Control && e.KeyCode == Keys.Z && ActiveControl is not TextBox)
@@ -461,13 +461,6 @@ public sealed class MainForm : Form
                 _viewport.Invalidate();
             }
         };
-        _chkGameMeshes = UiTheme.Check(L10n.T("toolbar.gameMeshes", "3D: Spiele-Meshes"));
-        _chkGameMeshes.CheckedChanged += (s, e) =>
-        {
-            _viewport.ShowGameMeshes = _chkGameMeshes.Checked;
-            _viewport.RefreshScene();
-            _viewport.FitSelection();
-        };
         _chkEditBg = UiTheme.Check(L10n.T("toolbar.fineTune", "Feinjustierung (Drag)"));
         _chkEditBg.CheckedChanged += (s, e) => { _canvas.EditBgOffset = _chkEditBg.Checked; _canvas.Invalidate(); };
 
@@ -501,7 +494,7 @@ public sealed class MainForm : Form
         rowTools.Controls.AddRange(new Control[]
         {
             UiTheme.Label(L10n.T("toolbar.mode", "Modus"), bold: true), _btnModeMove, _btnModeRotate, _btnModeScale, _cmbSnap,
-            UiTheme.Label(L10n.T("toolbar.view", "Ansicht"), bold: true), _chkBg, _chkSites, _chkView3D, _chkGameMeshes, _chkEditBg, _chkEdit, btnHelp,
+            UiTheme.Label(L10n.T("toolbar.view", "Ansicht"), bold: true), _chkBg, _chkSites, _chkView3D, _chkEditBg, _chkEdit, btnHelp,
             UiTheme.Label(L10n.T("toolbar.language", "Sprache"), bold: true), btnLang, btnUpdate,
         });
         // C23: tooltips for every toolbar action.
@@ -519,8 +512,7 @@ public sealed class MainForm : Form
         _tips.SetToolTip(_btnModeRotate, "Objekte drehen (R, nochmal = aus)");
         _tips.SetToolTip(_btnModeScale, "Objekte skalieren (S, nochmal = aus)");
         _tips.SetToolTip(_chkEdit, "Bearbeitung aktivieren/deaktivieren");
-        _tips.SetToolTip(_chkView3D, "Zusätzlichen 3D-Viewport neben der 2D-Karte anzeigen (schreibgeschützt)");
-        _tips.SetToolTip(_chkGameMeshes, "Echte Spiele-Meshes anzeigen (experimentell); sonst klare Editor-Marker");
+        _tips.SetToolTip(_chkView3D, "Zusätzlichen 3D-Viewport mit Spiele-Meshes neben der 2D-Karte anzeigen (schreibgeschützt)");
 
         // WinForms docks the last-added control first: main / actions / tools from top to bottom.
         top.Controls.Add(rowTools);

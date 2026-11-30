@@ -4,7 +4,7 @@ Nativer Windows-Map-Viewer/-Editor für **State of Decay 2** (UE4) — C# / WinF
 
 <a href="https://www.buymeacoffee.com/Orohal" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" style="height: 60px !important;width: 217px !important;" ></a>
 
-**Aktueller Stand: [v0.7.3](https://github.com/Orohal/SoD2MapV/releases/latest)**
+**Aktueller Stand: [v0.7.4](https://github.com/Orohal/SoD2MapV/releases/latest)**
 
 | Bereich | Kernfunktionen |
 |---|---|
@@ -21,7 +21,7 @@ Details: [Features](#features) · [Repo-Status / Versionshistorie](#repo-status-
 
 - **890 Karten** aus allen 35 PAKs, fehlerfrei lesbar (eigener LZ4-Linked-Blocks-Decoder)
 - **2D-Top-Down-Viewer**: Objekte mit Positionen; Grid, Suchfilter, Legende
-- **Zusätzlicher 3D-Viewport**: schaltbare 3D-Ansicht neben der 2D-Karte mit gemeinsamer Auswahl, Kamera (Orbit/Pan/Zoom/Fit), Gizmo und Undo/Redo. Standardmäßig klare Editor-Marker; echte Spiele-Meshes nur experimentell.
+- **Zusätzlicher 3D-Viewport**: schaltbare 3D-Ansicht neben der 2D-Karte mit gemeinsamer Auswahl, Kamera (Orbit/Pan/Zoom/Fit), Gizmo und Undo/Redo. Die 3D-Ansicht zeigt echte Spiele-Meshes (solide Static Meshes inkl. Terrain als Bezugspunkt); die reine Marker-Ansicht entfällt.
 - **Voller Editor**: verschieben / rotieren / skalieren / löschen per Drag & Drop, Undo, Export als Mod-`.pak`
 - **Haus-Gruppen verschieben**: Rechtsklick auf ein Haus (oder Auswahl im **„House:"**-Dropdown) wählt Haus-Prefab + alle Objekte im 40-m-Umkreis als Gruppe, gemeinsamer Drag, Undo, Export als Mod-`.pak` (Autofit auf die Auswahl)
 - **Plattform an Spieler-Position injizieren** (ab v0.6.6): Menü **Inject ▾ → „Plattform an Spieler-Position…"** — flache Betonplattform (Standard 30×30 m; Größe, Yaw und Höhenoffset einstellbar) an der zuletzt gespeicherten Spielerposition; Kachelwahl automatisch per Actor-Dichte, Boden-Höhe robust geschätzt (Median gefilterter Nachbar-SMCs), Roundtrip-Verifikation, Mod-`.pak` erzeugen oder nutzerbestätigt ins Spiel installieren. **Ingame verifiziert.**
@@ -93,7 +93,7 @@ auch manuell prüfen und die Release-Seite im Browser öffnen.
 
 1. **Feinschliff / Polish:** Viele kleine Verfeinerungen, Bugfixes und UX-Polish; Fokus auf Stabilität, Konsistenz und Detailarbeit im Editor, Export und UI.
 2. **Hintergrund-Ausrichtung der übrigen Regionen** — Faustite/Trumbull ist kalibriert (per Drag + Auto-Fit); für Cascade Hills, Drucker County, Meagher Valley, Providence Ridge und die Trumbull-Variante stehen Scale/Offset noch aus (Auto-Fit: `--bgfit`, Feinjustierung per Drag)
-3. **3D-Spiele-Meshes editortauglich machen** — die Roh-Meshes der Spielepakete sind aktuell unübersichtlich (Materialfarben, Prefab-Transforms, Decals/Landschaft, Ausreißer). Der 3D-Viewport bleibt standardmäßig bei klaren Marker-Kategorien; die experimentelle Option **3D: Spiele-Meshes** soll erst mit gefilterten Materialien, gültigen Bounds und verlässlicher Hierarchie wieder zum Standard werden.
+3. **3D-Spiele-Meshes weiter polieren** — die 3D-Ansicht zeigt jetzt standardmäßig gefilterte, solide Static Meshes inkl. Terrain als Bezugspunkt. Offen sind Feinschliff bei Materialfarben, Ausreißern durch extremes Mesh-Scaling und Performance auf großen Karten.
 
 ## Dokumentation
 
@@ -272,6 +272,7 @@ SoD2MapViewer.exe --injectplatformauto "<gameDir>" [savePath] [sizeM] [yawDeg] [
 <details>
 <summary><b>Repo-Status / Versionshistorie</b></summary>
 
+- **v0.7.4** - **3D-Mesh-Ansicht als Standard**: Der schaltbare 3D-Viewport zeigt jetzt immer echte Spiele-Meshes; die reine Marker-Ansicht und der Umschalter **„3D: Spiele-Meshes"** entfallen. Etwa 90 % der Meshes werden angezeigt (solide Static Meshes, Terrain als Bezugspunkt); die Unmasse an „körperlosen" Actoren sprengt jedoch den Rahmen und bleibt deshalb bewusst in der 2D-Ansicht. Neutrales Material, korrekte Instanz-Strides, stabiler Zoom/Fokus/Picking und ein kamera-folgendes Grid. 2D-Editor und Export unverändert; 44/44 SelfTests bestanden.
 - **v0.7.3** - **3D-Viewport + gemeinsamer Edit-Controller**: Zusätzlicher, schaltbarer 3D-Viewport neben der 2D-Karte mit gemeinsamer Auswahl, Undo/Redo, History, Export-Baseline und stabilen Objektreferenzen. Kamera mit Orbit/Pan/Zoom/Fit, Auswahl-Picking und Move-/Rotate-/Scale-Gizmo; Live-Vorschau in 2D, 3D und Grid. Standardansicht sind klare Editor-Marker in Kategoriefarben; experimentelle Spiele-Meshes sind optional und als TODO erfasst. Site-Auswahl synchronisiert jetzt Grid, 2D und 3D. Enthalten sind außerdem Frustum Culling, GPU-Picking mit CPU-Fallback, GL-Recovery, Prefab-/Instanz-/Landschafts-Extraktion, Doku/DE-EN-Lokalisierung sowie QA über 889 Karten und einen Kartenwechsel-Stresstest.
 - **v0.7.2** - **Update-Prüfung + Audit-Fixes**: Neuer Dialog **„Update?"** in der Toolbar — prüft den neuesten GitHub-Release (HTTPS, 4 s Timeout, ohne Download/Self-Replace) und zeigt Version + Release-Link. Checkbox **„Beim Start nach Updates suchen"** (in `session.json`, Default an); bei Offline oder aktueller Version bleibt es still. Zusätzlich aus zwei Audits: atomare Savegame-/Session-Schreibvorgänge mit Backup und Rollback, Patch-Fehler als Dialog statt Statuslog, Overlay-Threading auf `std::atomic`, TOCTOU-freier Speicher-Scan, konsistente CLI-Fehlercodes, PerMonitorV2-DPI, Debug-Logging statt stiller Catcher, SelfTest-Projekt (19 Checks) und diverse Performance-/AufräumFixes.
 - **v0.7.1** - **History & Bearbeitungs-Farben**: Neues **History-Panel** unten (neben den Favoriten) protokolliert chronologisch alle Edits — `HH:mm:ss  move/rotate/scale/delete: Objekt von → nach` (bis 200 Einträge, in `session.json` persistiert, übersteht Neustart). In der **Kartenliste** werden bearbeitete `.umap`s **rot**, unbearbeitete **grün** angezeigt (`HashSet<string> _modifiedMaps`, gefüttert bei jeder Editierung, persistiert als `SessionState.ModifiedMaps`) — kein Raten mehr, welche Map angefasst wurde. Mit echten Edits im GUI verifiziert (5 Moves + 2 markierte UMaps in der Session).
