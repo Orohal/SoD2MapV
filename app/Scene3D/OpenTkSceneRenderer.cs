@@ -279,9 +279,12 @@ public sealed class OpenTkSceneRenderer : IDisposable
             _assetOrder.Remove(asset.Key);
             _gpuBytes -= old.ApproxGpuBytes;
         }
+        GpuMeshAsset? gpu = null;
+        try
+        {
         var lod = asset.Lods.FirstOrDefault() ?? throw new InvalidOperationException("mesh has no LOD");
         var vertices = BuildVertexData(lod.Vertices);
-        var gpu = new GpuMeshAsset
+        gpu = new GpuMeshAsset
         {
             Lod = lod,
             Materials = asset.Materials,
@@ -348,6 +351,14 @@ public sealed class OpenTkSceneRenderer : IDisposable
         _assets[asset.Key] = gpu;
         _assetOrder.Add(asset.Key);
         _gpuBytes += gpu.ApproxGpuBytes;
+        }
+        catch
+        {
+            // The previous asset was already removed above; clean up the partial upload
+            // so the caller's RemoveAsset(key) fallback cannot leak these GL objects.
+            gpu?.Dispose();
+            throw;
+        }
     }
 
     public void RemoveAsset(string key)
@@ -539,20 +550,24 @@ public sealed class OpenTkSceneRenderer : IDisposable
 
     public void Dispose()
     {
-        if (!_initialized) return;
+        // Clean up whatever was created, even when Initialize() failed halfway through.
         ClearAssets();
-        GL.DeleteBuffer(_cubeVbo);
-        GL.DeleteBuffer(_instanceVbo);
-        GL.DeleteBuffer(_lineVbo);
-        GL.DeleteVertexArray(_cubeVao);
-        GL.DeleteVertexArray(_lineVao);
-        GL.DeleteProgram(_cubeProgram);
-        GL.DeleteProgram(_lineProgram);
-        GL.DeleteProgram(_meshProgram);
-        GL.DeleteProgram(_pickProgram);
+        if (_cubeVbo != 0) GL.DeleteBuffer(_cubeVbo);
+        if (_instanceVbo != 0) GL.DeleteBuffer(_instanceVbo);
+        if (_lineVbo != 0) GL.DeleteBuffer(_lineVbo);
+        if (_cubeVao != 0) GL.DeleteVertexArray(_cubeVao);
+        if (_lineVao != 0) GL.DeleteVertexArray(_lineVao);
+        if (_cubeProgram != 0) GL.DeleteProgram(_cubeProgram);
+        if (_lineProgram != 0) GL.DeleteProgram(_lineProgram);
+        if (_meshProgram != 0) GL.DeleteProgram(_meshProgram);
+        if (_pickProgram != 0) GL.DeleteProgram(_pickProgram);
         if (_pickTexture != 0) GL.DeleteTexture(_pickTexture);
         if (_pickDepth != 0) GL.DeleteRenderbuffer(_pickDepth);
         if (_pickFbo != 0) GL.DeleteFramebuffer(_pickFbo);
+        _cubeVbo = _instanceVbo = _lineVbo = 0;
+        _cubeVao = _lineVao = 0;
+        _cubeProgram = _lineProgram = _meshProgram = _pickProgram = 0;
+        _pickTexture = _pickDepth = _pickFbo = 0;
         _initialized = false;
     }
 

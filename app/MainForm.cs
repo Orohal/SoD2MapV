@@ -43,6 +43,8 @@ public sealed class MainForm : Form
     private readonly List<string> _favEntryKeys = new();
 
     private MapModel? _map;
+    private CancellationTokenSource? _mapLoadCts;
+    private int _mapLoadSequence;
     private readonly BindingSource _source = new();
     private List<MapObject> _visible = new();
     private readonly TextBox _mapFilter = null!;
@@ -363,8 +365,7 @@ public sealed class MainForm : Form
             {
                 _pendingSiteIndex = entry.Index;
                 SetStatus($"Lade Tile für Site: {Path.GetFileName(entry.Tile)} ...");
-                var model = await _loader.LoadMapAsync(entry.Tile);
-                SetMap(model); // applies _pendingSiteIndex after the site list is rebuilt
+                await LoadMapPathAsync(entry.Tile); // applies _pendingSiteIndex on completion
                 return;
             }
             SelectSiteByIndex(entry.Index);
@@ -994,9 +995,37 @@ public sealed class MainForm : Form
 
     private async Task LoadMapPathAsync(string path)
     {
-        SetStatus($"parsing {Path.GetFileName(path)} ...");
-        var model = await _loader.LoadMapAsync(path);
-        SetMap(model);
+        // Only the most recent selection may win: rapid tree/site clicks must not
+        // publish models out of order from overlapping parse tasks.
+        _mapLoadCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _mapLoadCts = cts;
+        var sequence = ++_mapLoadSequence;
+        _mapTree.Enabled = false;
+        _cmbSites.Enabled = false;
+        try
+        {
+            SetStatus($"parsing {Path.GetFileName(path)} ...");
+            var model = await _loader.LoadMapAsync(path);
+            if (cts.IsCancellationRequested || sequence != _mapLoadSequence || IsDisposed) return;
+            SetMap(model);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            if (sequence == _mapLoadSequence && !IsDisposed)
+                SetStatus($"Karte konnte nicht geladen werden: {ex.Message}");
+        }
+        finally
+        {
+            if (sequence == _mapLoadSequence)
+            {
+                _mapTree.Enabled = true;
+                _cmbSites.Enabled = true;
+                if (ReferenceEquals(_mapLoadCts, cts)) _mapLoadCts = null;
+            }
+            cts.Dispose();
+        }
     }
 
     private void SelectTreeNodeForMapPath(string path)
