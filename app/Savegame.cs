@@ -96,6 +96,8 @@ public static class Savegame
                 if (p + 12 > data.Length) { idx = IndexOf(data, nameTransform, idx + 1); continue; }
                 var size = BitConverter.ToInt32(data, p);            // struct data size
                 var tl = BitConverter.ToInt32(data, p + 8);          // struct type name length (incl NUL)
+                if (tl <= 0 || tl > data.Length - (p + 12))
+                { idx = IndexOf(data, nameTransform, idx + 1); continue; }
                 var q = p + 12 + tl + 17;                            // skip typename+NUL, then 17 pad bytes
                 if (size > 0 && size < 4096 && q + size <= data.Length)
                 {
@@ -106,6 +108,8 @@ public static class Savegame
                         && IndexOf(data, nameStructProp, t + nameTranslation.Length) == t + nameTranslation.Length + 4)
                     {
                         var vp = t + nameTranslation.Length + 4 + nameStructProp.Length; // at 8-byte size
+                        if (vp + 12 > data.Length)
+                        { idx = IndexOf(data, nameTransform, idx + 1); continue; }
                         var vsize = BitConverter.ToInt32(data, vp);
                         var vl = BitConverter.ToInt32(data, vp + 8); // "Vector" length field
                         if (vsize == 12 && vl == nameVector.Length)
@@ -146,6 +150,7 @@ public static class Savegame
 
     private static int IndexOf(byte[] haystack, byte[] needle, int from)
     {
+        if (from < 0 || from > haystack.Length - needle.Length) return -1;
         for (var i = from; i <= haystack.Length - needle.Length; i++)
         {
             var ok = true;
@@ -209,6 +214,8 @@ public static class Savegame
 
     private static (string name, int next) ReadFString(byte[] d, int pos)
     {
+        if (pos < 0 || pos > d.Length - 4)
+            throw new FormatException($"FString header outside block at 0x{pos:X}");
         var len = BitConverter.ToInt32(d, pos);
         if (Environment.GetEnvironmentVariable("SOD2_TRACE") == "1" && pos < 0x120)
             Console.WriteLine($"    [fstr @0x{pos:X}] len={len}");
@@ -265,12 +272,16 @@ public static class Savegame
         var (name, p) = ReadFString(d, pos);
         if (name == "None") { next = p; return null; }          // terminator: only len+name
         var (type, p2) = ReadFString(d, p);
+        if (p2 < 0 || p2 > d.Length - 8)
+            throw new FormatException($"property '{name}': size field outside block at 0x{start:X}");
         var size = BitConverter.ToInt64(d, p2);
         // SoD2 sometimes stores an extra key/index in the high dword of the size field
         // (e.g. CommunityResources FloatProperty entries carry the resource index there:
         // 0x0000000100000004). Legitimate sizes never exceed 2 GB in these saves, so the
         // low 32 bits are the real payload size.
-        if (size > int.MaxValue) size &= 0xFFFFFFFF;
+        if (size > int.MaxValue) size &= 0xFFFFFFFFL;
+        if (size < 0 || size > int.MaxValue)
+            throw new FormatException($"property '{name}': implausible size {size} at 0x{start:X}");
         if (Environment.GetEnvironmentVariable("SOD2_TRACE") == "1" && depth <= 2)
             Console.WriteLine($"  [prop d{depth}] @0x{pos:X} '{name}' ({type}) size={size}");
         var node = new GvasNode { Name = name, Type = type, Size = size, HeaderStart = start };
@@ -1623,7 +1634,8 @@ public static class Savegame
             throw new InvalidDataException("not a GVAS savegame (bad signature)");
         var compressedLen = BitConverter.ToInt32(bytes, 0x25d);
         var uncompressedLen = BitConverter.ToInt32(bytes, 0x261);
-        if (compressedLen <= 0 || HeaderEnd + compressedLen + FooterSize != bytes.Length)
+        if (compressedLen <= 0 || uncompressedLen <= 0 || uncompressedLen > Lz4Linked.MaxDecompressedBytes
+            || (long)HeaderEnd + compressedLen + FooterSize != bytes.Length)
             throw new InvalidDataException($"implausible header: compressed={compressedLen} uncompressed={uncompressedLen} fileSize={bytes.Length}");
         var src = new byte[compressedLen];
         Array.Copy(bytes, HeaderEnd, src, 0, compressedLen);

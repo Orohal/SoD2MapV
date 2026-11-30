@@ -430,7 +430,7 @@ public sealed class InjectDialog : Form
         // backup + atomic install (P01: rollback on failure)
         var backupDir = Path.Combine(save.DirectoryName!, "Backups");
         Directory.CreateDirectory(backupDir);
-        var backup = Path.Combine(backupDir, save.Name + ".bak-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+        var backup = SafeFile.UniqueBackupPath(save.FullName, backupDir);
         try
         {
             SafeFile.ReplaceWithBackup(temp, save.FullName, backup);
@@ -545,9 +545,20 @@ public sealed class InjectDialog : Form
         if (rc != 0) { _lblInfo.Text = "Delete failed (rc=" + rc + ")."; try { File.Delete(temp); } catch { } return; }
         var backupDir = Path.Combine(save.DirectoryName!, "Backups");
         Directory.CreateDirectory(backupDir);
-        File.Copy(save.FullName, Path.Combine(backupDir, save.Name + ".bak-" + DateTime.Now.ToString("yyyyMMdd-HHmmss")), overwrite: true);
-        File.Copy(temp, save.FullName, overwrite: true);
-        File.Delete(temp);
+        var backup = SafeFile.UniqueBackupPath(save.FullName, backupDir);
+        try
+        {
+            SafeFile.ReplaceWithBackup(temp, save.FullName, backup);
+        }
+        catch (Exception ex)
+        {
+            _lblInfo.Text = "Probe-Löschen fehlgeschlagen (Original wiederhergestellt): " + ex.Message;
+            return;
+        }
+        finally
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+        }
         _btnDeleteProbe.Visible = false;
         _probeIndex = -1;
         _lblInfo.Text = "Probe deleted.";

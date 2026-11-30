@@ -17,6 +17,9 @@ namespace SoD2MapViewer;
 /// </summary>
 public static class Lz4Linked
 {
+    /// <summary>Upper bound for a single decompressed buffer (malformed headers must not trigger OOM).</summary>
+    public const int MaxDecompressedBytes = 512 * 1024 * 1024;
+
     /// <summary>True when the entry must be decoded with our linked-block LZ4 decoder.</summary>
     public static bool NeedsLinkedDecode(FPakEntry entry) =>
         entry.CompressionMethod == CompressionMethod.LZ4
@@ -30,8 +33,10 @@ public static class Lz4Linked
         var pakPath = (entry.Vfs as PakFileReader)?.Path ?? throw new InvalidOperationException("entry has no pak reader");
         var blockSize = (int)entry.CompressionBlockSize;
         if (blockSize <= 0) throw new InvalidDataException($"invalid compression block size {blockSize}");
+        if (entry.UncompressedSize <= 0 || entry.UncompressedSize > MaxDecompressedBytes)
+            throw new InvalidDataException($"implausible uncompressed size {entry.UncompressedSize}");
 
-        var whole = new byte[entry.UncompressedSize];
+        var whole = new byte[(int)entry.UncompressedSize];
         var dict = new byte[blockSize]; // rolling window: tail of the previously decoded output
         var dictLen = 0;
 
@@ -40,6 +45,8 @@ public static class Lz4Linked
         {
             var bl = blocks[bi];
             var srcLen = (int)bl.Size;
+            if (srcLen <= 0 || srcLen > MaxDecompressedBytes)
+                throw new InvalidDataException($"invalid compressed block size {srcLen} in {entry.Path}");
             fs.Position = bl.CompressedStart;
             var src = new byte[srcLen];
             fs.ReadExactly(src, 0, srcLen);
@@ -62,6 +69,8 @@ public static class Lz4Linked
     /// <summary>Decodes one standalone LZ4 block (no dictionary, e.g. a SoD2 savegame body).</summary>
     public static byte[] DecodeSingleBlock(byte[] src, int uncompressedLen)
     {
+        if (uncompressedLen < 0 || uncompressedLen > MaxDecompressedBytes)
+            throw new InvalidDataException($"implausible uncompressed length {uncompressedLen}");
         var dst = new byte[uncompressedLen];
         var written = DecodeBlock(src, src.Length, dst, 0, uncompressedLen, null);
         if (written != uncompressedLen)
@@ -77,18 +86,39 @@ public static class Lz4Linked
         {
             int token = src[ip++];
             int lit = token >> 4;
-            if (lit == 15) { int b; do { b = src[ip++]; lit += b; } while (b == 0xFF); }
-            if (ip + lit > srcLen || op + lit > dstLimit) return -1;
+            if (lit == 15)
+            {
+                int b;
+                do
+                {
+                    if (ip >= srcLen) return -1;
+                    b = src[ip++];
+                    if (lit > int.MaxValue - b) return -1;
+                    lit += b;
+                } while (b == 0xFF);
+            }
+            if (lit > srcLen - ip || lit > dstLimit - op) return -1;
             Array.Copy(src, ip, dst, op, lit); ip += lit; op += lit;
             if (ip == srcLen) break; // last literals end the block
             if (ip + 2 > srcLen) return -1;
             int dist = src[ip] | (src[ip + 1] << 8); ip += 2; // offset comes right after the literals
             int len = token & 0x0F;
-            if (len == 15) { int b; do { b = src[ip++]; len += b; } while (b == 0xFF); } // match length extension after the offset
+            if (len == 15)
+            {
+                int b;
+                do
+                {
+                    if (ip >= srcLen) return -1;
+                    b = src[ip++];
+                    if (len > int.MaxValue - b) return -1;
+                    len += b;
+                } while (b == 0xFF);
+            }
+            if (len > int.MaxValue - 4) return -1; // match length extension after the offset
             len += 4;
             int dictStart = dstOffset - (dict?.Length ?? 0);
             if (dist == 0 || op - dist < dictStart) return -1;
-            if (op + len > dstLimit) return -1;
+            if (len > dstLimit - op) return -1;
             int pos = op - dist;
             for (int k = 0; k < len; k++, op++)
             {

@@ -672,7 +672,7 @@ public sealed class ItemInjectDialog : Form
                 return;
             }
 
-            var bak = sav + ".bak-" + DateTime.Now.ToString("yyyyMMddHHmmss");
+            var bak = SafeFile.UniqueBackupPath(sav, Path.GetDirectoryName(sav) ?? ".");
             SafeFile.ReplaceWithBackup(tmpOut, sav, bak);   // P01: atomic + rollback
             if (_customSave != null && string.Equals(_customSave.FullName, sav, StringComparison.OrdinalIgnoreCase))
                 _customSave = new FileInfo(sav);
