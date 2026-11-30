@@ -18,6 +18,22 @@
 | Double-click | Zoom to cursor |
 | `F` | Fit all objects into view |
 
+## 3D viewport
+
+Checkbox **3D-Ansicht** opens a second viewport beside the 2D canvas. It shares the same `MapModel`, selection, edit mode and undo stack; it is not a second editor.
+
+Default view: clean coloured markers by object category, grid, axes and transform gizmo. The experimental checkbox **3D: Spiele-Meshes** switches to extracted in-game meshes; raw game assets are currently visually noisy and are tracked as a TODO.
+
+| Action | Effect |
+|---|---|
+| Left drag | Orbit camera |
+| Right drag / middle drag / `Shift`+left drag | Pan camera |
+| Mouse wheel / `+` / `-` | Zoom |
+| Double-click | Fit all objects |
+| Click marker/mesh | Select object (Grid + 2D canvas follow) |
+| `M` / `R` / `S` + drag gizmo | Move / rotate / scale the selection |
+| `Esc` | Cancel active transform, else clear selection |
+
 ## Editing
 
 Enable with the **Enable editing** checkbox. Then:

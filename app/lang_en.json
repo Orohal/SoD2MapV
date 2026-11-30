@@ -122,6 +122,7 @@
   "toolbar.filter": "Filter",
   "toolbar.fineTune": "Fine-tune (drag)",
   "toolbar.game": "Game",
+  "toolbar.gameMeshes": "3D: Game meshes",
   "toolbar.height": "Adjust height (Z)…",
   "toolbar.help": "? Help",
   "toolbar.house": "House:",
@@ -133,6 +134,7 @@
   "toolbar.move": "Move (M)",
   "toolbar.objectFilter": "Object filter:",
   "toolbar.objectFilterPlaceholder": "Name / class / mesh contains...",
+  "toolbar.redo": "Redo",
   "toolbar.openFolder": "Choose game folder...",
   "toolbar.rotate": "Rotate (R)",
   "toolbar.scale": "Scale (S)",
@@ -146,6 +148,7 @@
   "toolbar.snapOff": "Grid: Off",
   "toolbar.undo": "Undo",
   "toolbar.view": "View",
+  "toolbar.view3d": "3D view",
   "canvas.bgAppliedBody": "Background applied:\nox = {0}\noy = {1} cm",
   "canvas.bgAppliedTip": "Background applied: ox={0} oy={1} cm",
   "canvas.bgNudgeTip": "Background drag: X={0} Y={1} cm  (release to apply)",
@@ -162,5 +165,11 @@
   "favorites.empty": "(no favorites)",
   "favorites.objectNotVisible": "Favorite object is not visible in the current view (try loading the map or clearing filters).",
   "favorites.objectSelected": "Favorite object selected: ",
-  "favorites.mapAlready": "Favorite map is already loaded: "
+  "favorites.mapAlready": "Favorite map is already loaded: ",
+  "help.redo": "Redo last undone change",
+  "help.view3d": "Toggle 3D viewport",
+  "help.view3dMeshes": "Show raw 3D game meshes (experimental)",
+  "help.zoom3d": "Zoom 3D camera",
+  "keys.ctrlY": "Ctrl+Y",
+  "keys.plusMinus": "+ / -"
 }

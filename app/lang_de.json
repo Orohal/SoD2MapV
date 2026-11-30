@@ -122,6 +122,7 @@
   "toolbar.filter": "Filter",
   "toolbar.fineTune": "Feinjustierung (Drag)",
   "toolbar.game": "Spiel",
+  "toolbar.gameMeshes": "3D: Spiele-Meshes",
   "toolbar.height": "Höhe anpassen (Z)…",
   "toolbar.help": "? Hilfe",
   "toolbar.house": "Haus:",
@@ -133,6 +134,7 @@
   "toolbar.move": "Bewegen (M)",
   "toolbar.objectFilter": "Objektfilter:",
   "toolbar.objectFilterPlaceholder": "Name / Klasse / Mesh enthält...",
+  "toolbar.redo": "Wiederholen",
   "toolbar.openFolder": "Spielordner wählen...",
   "toolbar.rotate": "Drehen (R)",
   "toolbar.scale": "Skalieren (S)",
@@ -146,6 +148,7 @@
   "toolbar.snapOff": "Raster: Aus",
   "toolbar.undo": "Rückgängig",
   "toolbar.view": "Ansicht",
+  "toolbar.view3d": "3D-Ansicht",
   "canvas.bgAppliedBody": "Hintergrund übernommen:\nox = {0}\noy = {1} cm",
   "canvas.bgAppliedTip": "Hintergrund übernommen: ox={0} oy={1} cm",
   "canvas.bgNudgeTip": "Hintergrund-Verschiebung: X={0} Y={1} cm  (loslassen = übernehmen)",
@@ -162,5 +165,11 @@
   "favorites.empty": "(keine Favoriten)",
   "favorites.objectNotVisible": "Favoriten-Objekt ist in der aktuellen Ansicht nicht sichtbar (ggf. Karte laden oder Filter leeren).",
   "favorites.objectSelected": "Favoriten-Objekt ausgewählt: ",
-  "favorites.mapAlready": "Favoriten-Karte ist bereits geladen: "
+  "favorites.mapAlready": "Favoriten-Karte ist bereits geladen: ",
+  "help.redo": "Letzte rückgängig gemachte Änderung wiederholen",
+  "help.view3d": "3D-Ansicht ein-/ausschalten",
+  "help.view3dMeshes": "3D-Rohmeshes anzeigen (experimentell)",
+  "help.zoom3d": "3D-Kamera zoomen",
+  "keys.ctrlY": "Strg+Y",
+  "keys.plusMinus": "+ / -"
 }

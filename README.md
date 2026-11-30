@@ -11,6 +11,7 @@ Nativer Windows-Map-Viewer/-Editor für **State of Decay 2** (UE4) — C# / WinF
 
 - **890 Karten** aus allen 35 PAKs, fehlerfrei lesbar (eigener LZ4-Linked-Blocks-Decoder)
 - **2D-Top-Down-Viewer**: Objekte mit Positionen; Grid, Suchfilter, Legende
+- **Zusätzlicher 3D-Viewport**: schaltbare 3D-Ansicht neben der 2D-Karte mit gemeinsamer Auswahl, Kamera (Orbit/Pan/Zoom/Fit), Gizmo und Undo/Redo. Standardmäßig klare Editor-Marker; echte Spiele-Meshes nur experimentell.
 - **Voller Editor**: verschieben / rotieren / skalieren / löschen per Drag & Drop, Undo, Export als Mod-`.pak`
 - **Haus-Gruppen verschieben**: Rechtsklick auf ein Haus (oder Auswahl im **„House:"**-Dropdown) wählt Haus-Prefab + alle Objekte im 40-m-Umkreis als Gruppe, gemeinsamer Drag, Undo, Export als Mod-`.pak` (Autofit auf die Auswahl)
 - **Plattform an Spieler-Position injizieren** (ab v0.6.6): Menü **Inject ▾ → „Plattform an Spieler-Position…"** — flache Betonplattform (Standard 30×30 m; Größe, Yaw und Höhenoffset einstellbar) an der zuletzt gespeicherten Spielerposition; Kachelwahl automatisch per Actor-Dichte, Boden-Höhe robust geschätzt (Median gefilterter Nachbar-SMCs), Roundtrip-Verifikation, Mod-`.pak` erzeugen oder nutzerbestätigt ins Spiel installieren. **Ingame verifiziert.**
@@ -82,6 +83,7 @@ auch manuell prüfen und die Release-Seite im Browser öffnen.
 
 1. **Feinschliff / Polish:** Viele kleine Verfeinerungen, Bugfixes und UX-Polish; Fokus auf Stabilität, Konsistenz und Detailarbeit im Editor, Export und UI.
 2. **Hintergrund-Ausrichtung der übrigen Regionen** — Faustite/Trumbull ist kalibriert (per Drag + Auto-Fit); für Cascade Hills, Drucker County, Meagher Valley, Providence Ridge und die Trumbull-Variante stehen Scale/Offset noch aus (Auto-Fit: `--bgfit`, Feinjustierung per Drag)
+3. **3D-Spiele-Meshes editortauglich machen** — die Roh-Meshes der Spielepakete sind aktuell unübersichtlich (Materialfarben, Prefab-Transforms, Decals/Landschaft, Ausreißer). Der 3D-Viewport bleibt standardmäßig bei klaren Marker-Kategorien; die experimentelle Option **3D: Spiele-Meshes** soll erst mit gefilterten Materialien, gültigen Bounds und verlässlicher Hierarchie wieder zum Standard werden.
 
 ## Dokumentation
 

@@ -205,14 +205,17 @@ public sealed class ShortcutHelpDialog : Form
         ("V", L10n.T("help.meshViewer", "Mesh-Viewer öffnen")),
         ("F", L10n.T("help.fit", "Ansicht einpassen (Fit)")),
         (L10n.T("keys.ctrlZ", "Strg+Z"), L10n.T("help.undo", "Letzte Änderung rückgängig machen")),
+        (L10n.T("keys.ctrlY", "Ctrl+Y"), L10n.T("help.redo", "Letzte rückgängig gemachte Änderung wiederholen")),
         (L10n.T("keys.del", "Entf"), L10n.T("help.delete", "Auswahl löschen")),
         (L10n.T("keys.esc", "Esc"), L10n.T("help.clearSelection", "Auswahl aufheben")),
         (L10n.T("keys.wheel", "Mausrad / Doppelklick"), L10n.T("help.zoom", "Zoomen")),
+        (L10n.T("keys.plusMinus", "+ / -"), L10n.T("help.zoom3d", "3D-Kamera zoomen")),
         (L10n.T("keys.drag", "Ziehen"), L10n.T("help.pan", "Ansicht verschieben (bzw. Objekt im Bearbeitungsmodus)")),
         (L10n.T("keys.ctrlClick", "Strg+Klick"), L10n.T("help.multiSelect", "Mehrfachauswahl umschalten")),
         (L10n.T("keys.shiftDrag", "Shift+Ziehen"), L10n.T("help.boxSelect", "Auswahlrechteck")),
         (L10n.T("keys.rightClick", "Rechtsklick"), L10n.T("help.rightClick", "Hausgruppe auswählen / Objektmenü / Position einfügen")),
         (L10n.T("keys.editCheck", "Bearbeiten-Checkbox"), L10n.T("help.editEnable", "Objekte ziehen erst aktivieren")),
+        ("3D", L10n.T("help.view3d", "3D-Ansicht ein-/ausschalten")),
     };
 
     public ShortcutHelpDialog()
