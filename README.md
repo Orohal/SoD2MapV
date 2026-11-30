@@ -4,7 +4,17 @@ Nativer Windows-Map-Viewer/-Editor für **State of Decay 2** (UE4) — C# / WinF
 
 <a href="https://www.buymeacoffee.com/Orohal" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" style="height: 60px !important;width: 217px !important;" ></a>
 
-**Aktueller Stand: [v0.7.3](https://github.com/Orohal/SoD2MapV/releases/latest)** - Viewer + Voll-Editor + History + Bearbeitungs-Farben (rot/grün) + Fahrzeug- & **Item-Injektion** (GUI/CLI, Presets aus Save, persistent) + **Häuser/Objekte & Sites verschieben** (Gruppen-Auswahl, Undo, **Chunk-Patch-Export** für spielwirksame Tile-Mods, **Auto-Multi-Map**: Tile + `<region>_sites.umap` automatisch in einem Patch) + **Höhenanpassung (Z)** + **versetzte Sites vollständig claimbar im Spiel** (Tag-DB-Patch + Kind-Actor-Frame-Fix, ingame verifiziert) + **Plattform an Spieler-Position injizieren** (30×30-m-Betonplattform per Klick an die Save-Position, dichte-basierte Kachelwahl, ingame verifiziert; `--injectplatformauto`/`--patchsmc`) + **regionweite Site-Auswahl** (Klick auf den Regions-Knoten in der Map-Liste listet alle Sites aller Tiles; Auswahl lädt die Tile automatisch) + **Neue Gruppe** (Kopie einer Community mit neuer Identität als eigenen Spielstand anlegen — ingame verifiziert; „Neue Gruppe…"-Button in beiden Inject-Dialogen, CLI `--saveclone`) + **Session-Wiederherstellung** + **Koordinaten-Fix** (Welt vs. Kachel-lokal für Spieler-Marker, Ansicht, Injektion) + **Funktion-Actoren** (Outpost-/Homesite-Interactables wandern mit dem Gebäude) + **eigene Vektor-Basemap** (offline, aus den Ingame-`MapBackgroundData`-Assets, alle 5 Regionen, automatisch verankert) + **tgc-Site/Outpostable-Overlay** (claimbare Gebäude an ihren echten Positionen, klickbar in Box **und** Name). + **Mesh-Viewer mit Asset-Suche** (GUI-Button, `--meshview`/`--meshsearch`: Meshes drehen/zoomen, Bounds in cm, Batterie an Karten-Assets) + **umschaltbare Sprache DE/EN** (JSON-Wörterbücher neben der EXE, Umschalter startet den Viewer neu) + **Favoriten-Panel** unten (Karten/Objekte markieren, Doppelklick lädt/selectet; Größen des Bereichs ziehbar) + **Plattform-Mesh-Override-Fallback** (wenn keine scale-fähigen Slab-Actoren existieren: eindeutig verwendetes Mesh im Mod-Pak überschreiben) + **Modus-Abwahl** (M/R/S nochmal = aus) + **P** (Figur anzeigen) / **V** (Mesh-Viewer). Details: [Repo-Status](#repo-status--versionshistorie) (eingeklappt).
+**Aktueller Stand: [v0.7.3](https://github.com/Orohal/SoD2MapV/releases/latest)**
+
+| Bereich | Kernfunktionen |
+|---|---|
+| **Karten & Ansichten** | 890 Karten, 2D-Top-Down-Viewer, optionaler 3D-Viewport, Vektor-Basemap, tgc-Site-Overlay |
+| **Editor** | Move / Rotate / Scale / Delete, Haus- & Site-Gruppen, Auswahl synchron zwischen 2D/3D/Grid, Undo/Redo, History, Höhenanpassung (Z) |
+| **Export** | Chunk-Patch, Auto-Multi-Map (Tile + Sites-Map), Tag-DB-Patch, Kind-Actor-Frame-Fix, Plattform-Injektion |
+| **Savegames** | Fahrzeug- & Item-Injektion, Presets aus Saves, Neue Gruppe, Backup & Self-Check |
+| **Komfort** | DE/EN, Favoriten, Session-Restore, Mesh-Viewer, Koordinaten-Fix, PerMonitorV2-DPI |
+
+Details: [Features](#features) · [Repo-Status / Versionshistorie](#repo-status--versionshistorie) · [QA-Bericht](docs/QA-2026-11-30.md)
 
 ![Beschreibung des Bildes](https://github.com/Orohal/SoD2MapV/blob/main/nexus/sod2MY.jpg)
 ## Features
