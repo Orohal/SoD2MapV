@@ -135,7 +135,8 @@ public sealed class PlatformInjectDialog : Form
     private static bool ParseFloat(string? s, out float v)
     {
         s = (s ?? "").Trim().Replace(',', '.');
-        return float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out v);
+        return float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out v)
+               && float.IsFinite(v);
     }
 
     private void RunPipeline(bool installToGame, bool saveOnly, bool interactive)
@@ -146,10 +147,13 @@ public sealed class PlatformInjectDialog : Form
         Cursor = Cursors.WaitCursor;
         try
         {
-            if (!ParseFloat(_txtSizeX.Text, out var sx) || !ParseFloat(_txtSizeY.Text, out var sy) || sx <= 0 || sy <= 0)
+            if (!ParseFloat(_txtSizeX.Text, out var sx) || !ParseFloat(_txtSizeY.Text, out var sy)
+                || !InputValidation.PlatformSize(sx) || !InputValidation.PlatformSize(sy))
             { MessageBox.Show(this, "Ungültige Größe (m).", "Plattform", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
             if (!ParseFloat(_txtYaw.Text, out var yaw)) yaw = 0f;
+            if (!InputValidation.Angle(yaw)) yaw = 0f;
             if (!ParseFloat(_txtHeight.Text, out var h)) h = 50f;
+            if (!InputValidation.Finite(h, 1_000_000f)) h = 50f;
 
             var save = _customSave;
             var res = PlatformInjector.Run(_provider, save, sx * 100f, sy * 100f, yaw, h, outPakPath: null);

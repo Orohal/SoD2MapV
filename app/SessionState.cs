@@ -37,7 +37,17 @@ internal static class SessionState
         try
         {
             if (File.Exists(PathFile))
-                return JsonSerializer.Deserialize<SessionStateData>(File.ReadAllText(PathFile)) ?? new();
+            {
+                var data = JsonSerializer.Deserialize<SessionStateData>(File.ReadAllText(PathFile)) ?? new();
+                // An explicit JSON null overrides the property initializers; normalise every
+                // collection before any UI code iterates over it.
+                data.SelectedNames ??= new();
+                data.FavoriteMaps ??= new();
+                data.FavoriteObjects ??= new();
+                data.ModifiedMaps ??= new();
+                data.History ??= new();
+                return data;
+            }
         }
         catch (Exception ex) { AppLog.Warn("SessionState.Load", ex); }
         return new();

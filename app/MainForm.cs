@@ -87,7 +87,7 @@ public sealed class MainForm : Form
         _session = SessionState.Load();
         _sessionSaveTimer.Tick += (_, _) => { _sessionSaveTimer.Stop(); SaveSessionStateLight(); };
         FormClosed += (_, _) => { _sessionSaveTimer.Stop(); SaveSessionState(); _loader.Dispose(); };
-        L10n.Language = string.IsNullOrWhiteSpace(_session.Language) ? "de" : _session.Language!;
+        L10n.Language = L10n.NormalizeLanguage(_session.Language);
         L10n.Load();
 
         // Restore modified-map markers and the edit history from the last session.

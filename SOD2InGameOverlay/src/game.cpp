@@ -22,7 +22,13 @@ static bool CanRead(uintptr_t addr, size_t size) {
     return (addr >= start) && (addr + size <= start + mbi.RegionSize);
 }
 static uintptr_t SafePtr(uintptr_t addr) {
-    return CanRead(addr, sizeof(uintptr_t)) ? *reinterpret_cast<uintptr_t*>(addr) : 0;
+    if (!CanRead(addr, sizeof(uintptr_t))) return 0;
+    uintptr_t value = 0;
+    SIZE_T got = 0;
+    // Never dereference directly: the page can be freed/reprotected after CanRead.
+    if (!ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<LPCVOID>(addr),
+                           &value, sizeof(value), &got) || got != sizeof(value)) return 0;
+    return value;
 }
 
 // Cross-thread state (ScanThread writes, render thread reads) MUST be atomic.
@@ -195,8 +201,10 @@ static void SeedScan(const FVector& seed, float tol, bool fullScan) {
     FVector chosenVal{};
     for (int i = 0; i < g_candidateCount; i++) {
         uintptr_t a = g_candidates[i].addr;
-        if (!CanRead(a, sizeof(FVector))) continue;
-        FVector v = *reinterpret_cast<const FVector*>(a);
+        FVector v{};
+        SIZE_T got = 0;
+        if (!ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<LPCVOID>(a),
+                               &v, sizeof(v), &got) || got != sizeof(v)) continue;
         if (!std::isfinite(v.X) || !std::isfinite(v.Y) || !std::isfinite(v.Z)) continue;
         if (std::fabs(v.X) + std::fabs(v.Y) + std::fabs(v.Z) < 1.0f) continue;
         float dx = v.X - seed.X, dy = v.Y - seed.Y, dz = v.Z - seed.Z;

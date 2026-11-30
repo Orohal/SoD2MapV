@@ -1006,6 +1006,11 @@ public static class Savegame
     public static int SaveInject(string savPath, string outPath, int classIndex,
         float x, float y, float z, float yawDeg, int templateIndex = 0, bool setGuid = false)
     {
+        if (classIndex < 0 || !InputValidation.SaveTransform(x, y, z, yawDeg))
+        {
+            Console.Error.WriteLine("[saveinject] invalid or non-finite coordinates/class index");
+            return 2;
+        }
         // ---- load .sav wrapper (same layout checks as Dump) ----
         var bytes = File.ReadAllBytes(savPath);
         if (bytes.Length < HeaderEnd + FooterSize || Encoding.ASCII.GetString(bytes, 0, 4) != "GVAS")

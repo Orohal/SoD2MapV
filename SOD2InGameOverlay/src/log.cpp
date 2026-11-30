@@ -1,5 +1,6 @@
 #include "log.h"
 #include <Windows.h>
+#include <algorithm>
 #include <cstdio>
 #include <cstdarg>
 #include <cwchar>
@@ -39,9 +40,11 @@ void LogLine(const char* line) {
 
     char buf[512];
     int written = snprintf(buf, sizeof(buf), "%s\r\n", line);
-    if (written > 0) {
+    // snprintf returns the would-be length; only the bytes actually stored in buf may be written.
+    DWORD writeLen = written > 0 ? static_cast<DWORD>(std::min<size_t>(static_cast<size_t>(written), sizeof(buf) - 1)) : 0;
+    if (writeLen > 0) {
         DWORD actual = 0;
-        WriteFile(h, buf, static_cast<DWORD>(written), &actual, nullptr);
+        WriteFile(h, buf, writeLen, &actual, nullptr);
     }
     CloseHandle(h);
 }

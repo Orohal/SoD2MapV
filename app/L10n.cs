@@ -12,6 +12,10 @@ internal static class L10n
     public static string Language { get; set; } = "de";
     public static event Action? LanguageChanged;
 
+    /// <summary>Only bundled languages are allowed; never build a file path from raw config.</summary>
+    public static string NormalizeLanguage(string? value) =>
+        string.Equals(value, "en", StringComparison.OrdinalIgnoreCase) ? "en" : "de";
+
     public static string T(string key, string fallback)
     {
         try
@@ -27,7 +31,8 @@ internal static class L10n
     {
         try
         {
-            var lang = string.IsNullOrWhiteSpace(Language) ? "de" : Language.Trim().ToLowerInvariant();
+            var lang = NormalizeLanguage(Language);
+            Language = lang;
             var path = Path.Combine(AppContext.BaseDirectory, $"lang_{lang}.json");
             if (!File.Exists(path))
             {

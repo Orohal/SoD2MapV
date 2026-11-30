@@ -381,6 +381,9 @@ public sealed class InjectDialog : Form
               & double.TryParse(N(_txtDy.Text), System.Globalization.NumberStyles.Float, inv, out dy)
               & double.TryParse(N(_txtDz.Text), System.Globalization.NumberStyles.Float, inv, out dz);
         if (!ok) { _lblInfo.Text = "Please enter valid numbers (use . or , as decimal)."; return false; }
+        if (!InputValidation.WorldPosition(x, y, z) || !InputValidation.Angle(yaw)
+            || !InputValidation.Shift(dx, dy, dz))
+        { _lblInfo.Text = "Bitte endliche, plausible Koordinaten eingeben (keine NaN/Infinity)."; return false; }
         classIdx = _cboClass.SelectedIndex;
         if (classIdx < 0) { _lblInfo.Text = "No vehicle class selected."; return false; }
         return true;
@@ -401,6 +404,8 @@ public sealed class InjectDialog : Form
 
         // save coords (cm) = world coords (cm) + shift (cm)
         double sx = x * 100 + dx * 100, sy = y * 100 + dy * 100, sz = z * 100 + dz * 100;
+        if (!InputValidation.SaveTransform((float)sx, (float)sy, (float)sz, (float)yaw))
+        { _lblInfo.Text = "Koordinaten außerhalb des plausiblen Bereichs."; return; }
 
         var temp = Path.Combine(Path.GetTempPath(), "sod2_inject_" + Guid.NewGuid().ToString("N") + ".sav");
         try   // P24: always clean up the temp save, even on unexpected errors

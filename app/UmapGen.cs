@@ -695,7 +695,10 @@ public static class UmapGen
     /// </summary>
     public static int InsertPlatformIntoMap(string inFile, string outFile, float x, float y, float z, float sizeM, float yawDeg = 0f, bool keepMesh = false, string? meshOverride = null, bool patchArray = true)
     {
-        if (sizeM <= 0f) { Console.Error.WriteLine("[insertplatform] sizeM must be > 0"); return 2; }
+        if (!InputValidation.PlatformSize(sizeM)
+            || !InputValidation.WorldPosition(x, y, z)
+            || !InputValidation.Angle(yawDeg))
+        { Console.Error.WriteLine("[insertplatform] invalid or non-finite transform/size"); return 2; }
         var data = File.ReadAllBytes(inFile);
         using var ms = new MemoryStream(data);
         using var r = new BinaryReader(ms);
@@ -1559,6 +1562,12 @@ public static class UmapGen
     /// </summary>
     public static int PatchSmcTransform(string inFile, string outFile, int exportIndex1Based, float x, float y, float z, float pitchDeg = 0f, float yawDeg = 0f, float rollDeg = 0f, float? sx = null, float? sy = null, float? sz = null)
     {
+        if (!InputValidation.WorldPosition(x, y, z)
+            || !InputValidation.Angle(pitchDeg) || !InputValidation.Angle(yawDeg) || !InputValidation.Angle(rollDeg)
+            || (sx.HasValue && !InputValidation.Finite(sx.Value, 10_000f))
+            || (sy.HasValue && !InputValidation.Finite(sy.Value, 10_000f))
+            || (sz.HasValue && !InputValidation.Finite(sz.Value, 10_000f)))
+        { Console.Error.WriteLine("[patchsmc] invalid or non-finite transform"); return 2; }
         var data = File.ReadAllBytes(inFile);
         var versions = new CUE4Parse.UE4.Versions.VersionContainer(CUE4Parse.UE4.Versions.EGame.GAME_StateOfDecay2);
         var ar = new CUE4Parse.UE4.Assets.Readers.FAssetArchive(new FByteArchive(Path.GetFileName(inFile), data, versions), null);

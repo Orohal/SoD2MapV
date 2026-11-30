@@ -102,6 +102,18 @@ internal static class Program
         Check("0.7.2 ist neuer", UpdateChecker.IsNewer(new Version(0, 7, 2), new Version(0, 7, 1)));
         Check("0.7.1 ist nicht neuer", !UpdateChecker.IsNewer(new Version(0, 7, 1), new Version(0, 7, 1)));
 
+        Console.WriteLine("InputValidation:");
+        Check("NaN abgelehnt", !InputValidation.Finite(double.NaN, 100));
+        Check("Infinity abgelehnt", !InputValidation.Finite(double.PositiveInfinity, 100));
+        Check("Plausible Koordinaten akzeptiert",
+            InputValidation.WorldPosition(-15.5, 42, 210.25) && InputValidation.Angle(365));
+        Check("Savegame-Transform validiert",
+            InputValidation.SaveTransform(1000f, -2000f, 300f, 90f)
+            && !InputValidation.SaveTransform(float.NaN, 0f, 0f, 0f));
+        Check("Plattformgröße validiert",
+            InputValidation.PlatformSize(30f) && !InputValidation.PlatformSize(float.NaN)
+            && !InputValidation.PlatformSize(0f));
+
         Console.WriteLine("MapTransformService:");
         var yaw = 1.234f;
         var q = MapTransformService.QuatFromYaw(yaw);
