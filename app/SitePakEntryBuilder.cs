@@ -1,6 +1,4 @@
 using CUE4Parse.FileProvider;
-using CUE4Parse.UE4.Pak;
-using CUE4Parse.UE4.Pak.Objects;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -20,11 +18,8 @@ public static class SitePakEntryBuilder
         {
             try
             {
-                var spe = provider?[sp] as FPakEntry
-                    ?? throw new InvalidOperationException("site map is not inside a pak");
-                var smp = ((PakFileReader)spe.Vfs).MountPoint;
-                smp = smp.StartsWith("../") ? smp : "../../../" + smp;
-                entries.Add(new PakWriter.Entry { Path = PakWriter.StripMount(sp, smp), Data = sd });
+                var exportPath = PakExportPaths.Resolve(provider, sp, "site map is not inside a pak");
+                entries.Add(new PakWriter.Entry { Path = exportPath.RelativePath, Data = sd });
             }
             catch (Exception e)
             {

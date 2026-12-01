@@ -1624,11 +1624,9 @@ public sealed class MainForm : Form
         string mountPoint, rel;
         try
         {
-            var pe = _loader.Provider[_map.Path] as CUE4Parse.UE4.Pak.Objects.FPakEntry
-                ?? throw new InvalidOperationException("map is not inside a pak");
-            var mp = ((CUE4Parse.UE4.Pak.PakFileReader)pe.Vfs).MountPoint;
-            mountPoint = mp.StartsWith("../") ? mp : "../../../" + mp;
-            rel = PakWriter.StripMount(_map.Path, mp);
+            var exportPath = PakExportPaths.Resolve(_loader.Provider, _map.Path);
+            mountPoint = exportPath.MountPoint;
+            rel = exportPath.RelativePath;
         }
         catch (Exception e)
         {
