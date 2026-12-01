@@ -911,32 +911,6 @@ public sealed class MainForm : Form
                   "Drag in Move mode to relocate; 'Export mod .pak' writes map + tgc patch so the claim follows.");
     }
 
-    private static string TileNameFromPath(string path)
-    {
-        var name = Path.GetFileNameWithoutExtension(path ?? "");
-        // strip LOD suffix (e.g. "faustite_x3_y2_LOD1" -> "faustite_x3_y2")
-        var m = System.Text.RegularExpressions.Regex.Match(name, @"^(.*_x\d+_y\d+)(?:_LOD\d+)?$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        return m.Success ? m.Groups[1].Value : name;
-    }
-
-    private static string SiteLabelCore(TgcPatcher.SiteBox s)
-    {
-        var outp = s.Tags?.Contains("Outpostable") ?? false;
-        var type = string.IsNullOrEmpty(s.SiteType) ? "Site" : s.SiteType;
-        var g = s.Guid.Length >= 8 ? s.Guid[..8] : s.Guid;
-        return $"{(outp ? "OUT " : "")}{type} ({g})";
-    }
-
-    private static void SortSiteEntries(List<(string Label, int Index, string Tile)> entries)
-    {
-        // alphabetical by type name (OUT prefix ignored)
-        entries.Sort((a, b) =>
-        {
-            var ta = a.Label.StartsWith("OUT ") ? a.Label[4..] : a.Label;
-            var tb = b.Label.StartsWith("OUT ") ? b.Label[4..] : b.Label;
-            return string.Compare(ta, tb, StringComparison.OrdinalIgnoreCase);
-        });
-    }
 
     private async void MapTreeSelected(object? sender, TreeViewEventArgs e)
     {
@@ -1031,10 +1005,10 @@ public sealed class MainForm : Form
                 m.EndsWith(".umap", StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(Path.GetFileNameWithoutExtension(m), s.Tile, StringComparison.OrdinalIgnoreCase));
             if (tileMap == null) continue;
-            var label = SiteLabelCore(s) + $"  @ {s.Tile}";
+            var label = MapDisplayHelpers.SiteLabelCore(s) + $"  @ {s.Tile}";
             entries.Add((label, i, tileMap));
         }
-        SortSiteEntries(entries);
+        MapDisplayHelpers.SortSiteEntries(entries);
         foreach (var en in entries)
         {
             _siteEntries.Add(en);
@@ -1057,7 +1031,7 @@ public sealed class MainForm : Form
         _canvas.MapWorldOffsetX = model.HasWorldTileOffset ? model.WorldTileOffsetX : 0;
         _canvas.MapWorldOffsetY = model.HasWorldTileOffset ? model.WorldTileOffsetY : 0;
         // tile name used to filter the region-wide tgc site boxes to the currently loaded tile
-        _canvas.MapTile = TileNameFromPath(model.Path);
+        _canvas.MapTile = MapDisplayHelpers.TileNameFromPath(model.Path);
         // select the matching background region/asset from the map path
         _canvas.MapRegion = MapRegions.FromMapPath(model.Path);
         _canvas.MapPath = model.Path;
@@ -1090,7 +1064,7 @@ public sealed class MainForm : Form
                 }
             const float margin = 20000f; // 200 m
             var entries = new List<(string Label, int Index, string Tile)>();
-            var currentTile = TileNameFromPath(model.Path);
+            var currentTile = MapDisplayHelpers.TileNameFromPath(model.Path);
             for (int i = 0; i < _canvas.Sites.Count; i++)
             {
                 var s = _canvas.Sites[i];
@@ -1114,10 +1088,10 @@ public sealed class MainForm : Form
                     if (Math.Abs(qx) <= s.ExtentX && Math.Abs(qy) <= s.ExtentY) count++;
                 }
                 if (count == 0) continue; // empty box (e.g. tgc/map state mismatch) — not selectable
-                var label = SiteLabelCore(s) + $"  {count} obj";
+                var label = MapDisplayHelpers.SiteLabelCore(s) + $"  {count} obj";
                 entries.Add((label, i, ""));
             }
-            SortSiteEntries(entries);
+            MapDisplayHelpers.SortSiteEntries(entries);
             foreach (var en in entries)
             {
                 _siteEntries.Add(en);
@@ -2016,22 +1990,6 @@ public sealed class MainForm : Form
         _status.ScrollToCaret();
     }
 
-    private static readonly string[] CompassNames =
-    {
-        "N", "NNO", "NO", "ONO", "O", "OSO", "SO", "SSO",
-        "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW",
-    };
-
-    // +X = Norden, +Y = Osten (im Spiel verifiziert); 16-teilige Windrose.
-    // P22: duplicate of SOD2InGameOverlay/src/overlay.cpp:Compass — keep in sync.
-    private static string CompassDirection(PointF p)
-    {
-        if (MathF.Abs(p.X) < 1f && MathF.Abs(p.Y) < 1f) return "–";
-        double deg = Math.Atan2(p.Y, p.X) * 180.0 / Math.PI;
-        if (deg < 0) deg += 360.0;
-        // AwayFromZero matches C++ std::lround in SOD2InGameOverlay/src/overlay.cpp.
-        return CompassNames[(int)Math.Round(deg / 22.5, MidpointRounding.AwayFromZero) % 16];
-    }
 
     private string ObjectFavKey(MapObject o) => $"{_map?.Path}|{o.Name}";
 
@@ -2230,7 +2188,7 @@ public sealed class MainForm : Form
         };
         _infoMode.Text = _controller.EditingEnabled ? $"Modus: {mode}" : "Modus: Nur Ansicht";
         _infoCoords.Text = _lastCursorWorld is { } p
-            ? $"Maus: {p.X / 100:0.#} m N / {p.Y / 100:0.#} m O ({CompassDirection(p)})"
+            ? $"Maus: {p.X / 100:0.#} m N / {p.Y / 100:0.#} m O ({MapDisplayHelpers.CompassDirection(p)})"
             : "Maus: –";
         _infoZoom.Text = $"Zoom: {_canvas.Zoom:0.000}";
         _infoSelection.Text = $"Auswahl: {_controller.Selection.Count}";
