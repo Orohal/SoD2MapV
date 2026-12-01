@@ -1087,11 +1087,7 @@ public sealed class MainForm : Form
     {
         _legendHost.Controls.Clear();
         if (_map == null) return;
-        var groups = _map.Objects
-            .GroupBy(o => ClassCategory.From(o.ClassName))
-            .Select(w => (cat: w.Key, count: w.Count()))
-            .OrderByDescending(t => t.count)
-            .ToList();
+        var groups = LegendBuilder.Build(_map.Objects);
         if (groups.Count == 0)
         {
             var none = new Label { Left = 10, Top = 8, AutoSize = true, ForeColor = Color.Gray, Text = "no objects" };
