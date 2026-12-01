@@ -2107,7 +2107,8 @@ public sealed class MainForm : Form
         if (MathF.Abs(p.X) < 1f && MathF.Abs(p.Y) < 1f) return "–";
         double deg = Math.Atan2(p.Y, p.X) * 180.0 / Math.PI;
         if (deg < 0) deg += 360.0;
-        return CompassNames[(int)Math.Round(deg / 22.5) % 16];
+        // AwayFromZero matches C++ std::lround in SOD2InGameOverlay/src/overlay.cpp.
+        return CompassNames[(int)Math.Round(deg / 22.5, MidpointRounding.AwayFromZero) % 16];
     }
 
     private string ObjectFavKey(MapObject o) => $"{_map?.Path}|{o.Name}";
