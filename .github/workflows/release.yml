@@ -48,6 +48,14 @@ jobs:
           "tag=$tag" >> $env:GITHUB_OUTPUT
           Write-Host "Release $tag (csproj $version)"
 
+      - name: NuGet-Audit-Waiver ablaufpruefung
+        shell: pwsh
+        run: |
+          $deadline = [datetimeoffset]::Parse('2026-12-19T00:00:00Z')
+          if ([datetimeoffset]::UtcNow -gt $deadline -and (Select-String -Path 'app/SoD2MapViewer.csproj' -Pattern 'NU1902;NU1903' -Quiet)) {
+            throw 'NuGet-Audit-Waiver abgelaufen: NoWarn entfernen oder docs/NuGet-Audit-Waiver.md aktualisieren.'
+          }
+
       - name: Build (Release)
         run: dotnet build app/SoD2MapViewer.csproj -c Release --nologo
 

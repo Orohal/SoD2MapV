@@ -503,7 +503,7 @@ internal static class Program
                 float yaw = args.Length > 7 ? float.Parse(args[7], ci) : 0f;
                 string? gamePath = args.Length > 8 ? args[8] : null;
                 // temp umap
-                var tmpUmap = Path.Combine(Path.GetTempPath(), "sod2mapv_inserted.umap");
+                var tmpUmap = Path.Combine(Path.GetTempPath(), "sod2mapv_inserted_" + Guid.NewGuid().ToString("N") + ".umap");
                 int rc = UmapGen.InsertPlatformIntoMap(args[1], tmpUmap, x, y, z, sizeM, yaw);
                 if (rc != 0) return rc;
                 var data = File.ReadAllBytes(tmpUmap);

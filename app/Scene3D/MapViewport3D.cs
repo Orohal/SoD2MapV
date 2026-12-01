@@ -796,11 +796,13 @@ public sealed class MapViewport3D : GLControl
             _assetService.CacheReset -= OnAssetCacheReset;
             _renderer.AssetEvicted -= OnAssetEvicted;
             _assetService.Dispose();
-            if (_glReady)
+            try
             {
-                try { MakeCurrent(); _renderer.Dispose(); }
-                catch { }
+                // Even on failed GL init the renderer may hold partially created objects.
+                if (_glReady && IsHandleCreated) MakeCurrent();
+                _renderer.Dispose();
             }
+            catch { }
         }
         base.Dispose(disposing);
     }

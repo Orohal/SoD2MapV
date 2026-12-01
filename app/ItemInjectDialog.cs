@@ -121,8 +121,6 @@ public sealed class ItemInjectDialog : Form
         UiTheme.ApplyTree(this);
         AcceptButton = _btnInject;
         CancelButton = _btnCancel;
-        LoadSize();
-        FormClosing += (s, e) => SaveSize();
 
         _btnCopySave.Click += (s, e) => CopySelectedSave();
         _btnNewGroup.Click += (s, e) => NewGroupFromSelected();
@@ -292,7 +290,7 @@ public sealed class ItemInjectDialog : Form
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             var dtos = _persistentPresets.Select(p => new PresetDto { Label = p.Label, ItemType = p.ItemType, ClassPath = p.ClassPath }).ToList();
             var json = JsonSerializer.Serialize(dtos, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(PresetsPath(), json);
+            SafeFile.WriteAtomicText(PresetsPath(), json);
         }
         catch { /* ignore */ }
     }

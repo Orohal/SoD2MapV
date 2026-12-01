@@ -161,14 +161,6 @@ static void SeedScan(const FVector& seed, float tol, bool fullScan) {
         g.addr = hits[i].addr; // last address seen for this value
     }
 
-    auto roundness = [](const FVector& v) -> int {
-        int p = 0;
-        if (std::fabs(std::fmod(v.X, 100.0f)) < 1.5f) p += 2;
-        if (std::fabs(std::fmod(v.Y, 100.0f)) < 1.5f) p += 2;
-        if (std::fabs(std::fmod(v.Z, 100.0f)) < 1.5f) p += 2;
-        return p;
-    };
-
     // Only dynamic heap (>= 0x18000000000). Collect the strongest-referenced
     // clusters as candidates: the live player coordinate is shared by many
     // components (capsule/mesh/controller) and thus has a high count. Static
@@ -254,6 +246,7 @@ void Game::RequestScan() {
     g_scanDone = false;
     HANDLE h = CreateThread(nullptr, 0, ScanThread, nullptr, 0, nullptr);
     if (h) CloseHandle(h);
+    else g_scanDone = true;            // thread creation failed — do not stay stuck scanning
 }
 
 bool Game::IsScanning() { return !g_scanDone; }
@@ -262,7 +255,11 @@ bool Game::HasResult()  { return g_hasResult; }
 PlayerState Game::Read() {
     PlayerState out{};
 
-    // Only display the locked value. No polling, no re-scan, no feedback loop.
+    // Only display the locked value. If no scan has produced a result yet, show
+    // nothing instead of stale coordinates from a previous lock.
+    if (!g_hasResult.load()) return out;
+
+    // No polling, no re-scan, no feedback loop.
     // P04: ReadProcessMemory also protects this read against a freed hot region.
     const uintptr_t addr = g_coordAddr.load();
     if (addr) {

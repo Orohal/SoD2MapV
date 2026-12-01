@@ -217,7 +217,7 @@ public sealed class PlatformInjectDialog : Form
         }
         try
         {
-            File.Copy(_lastResult.PakPath, targetPath, overwrite: true);
+            SafeFile.WriteAtomicBytes(targetPath, File.ReadAllBytes(_lastResult.PakPath));
             MessageBox.Show(this, "Installiert:\n" + targetPath + "\n\nHinweis: Zum Zurücksetzen diese Datei wieder löschen.",
                 "Installation", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
@@ -240,7 +240,7 @@ public sealed class PlatformInjectDialog : Form
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         try
         {
-            File.Copy(_lastResult.PakPath, dlg.FileName, overwrite: true);
+            SafeFile.WriteAtomicBytes(dlg.FileName, File.ReadAllBytes(_lastResult.PakPath));
             MessageBox.Show(this, "Gespeichert:\n" + dlg.FileName, "Pak speichern", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)

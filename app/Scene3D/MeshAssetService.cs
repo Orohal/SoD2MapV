@@ -45,6 +45,7 @@ public sealed class MeshAssetService : IDisposable
     private readonly ConcurrentDictionary<MapObject, RenderSceneAsset> _sceneCache = new(ReferenceEqualityComparer.Instance);
     private readonly ExportOptions _options = new();
     private readonly object _stateLock = new();
+    private readonly CancellationTokenSource _shutdown = new();
     private readonly Thread _worker;
     private DefaultFileProvider? _provider;
     private int _generation;
@@ -118,8 +119,9 @@ public sealed class MeshAssetService : IDisposable
         while (!_disposed)
         {
             AssetRequest request;
-            try { request = _queue.Take(); }
-            catch (InvalidOperationException) { break; }
+            try { request = _queue.Take(_shutdown.Token); }
+            catch (OperationCanceledException) { break; }
+            catch (InvalidOperationException) { break; } // includes ObjectDisposedException
             if (_disposed || request.Generation != Volatile.Read(ref _generation)) continue;
             var provider = _provider;
             if (provider is null)
@@ -428,8 +430,15 @@ public sealed class MeshAssetService : IDisposable
         if (_disposed) return;
         _disposed = true;
         _queue.CompleteAdding();
-        _worker.Join(TimeSpan.FromSeconds(2));
+        _shutdown.Cancel();
+        if (!_worker.Join(TimeSpan.FromSeconds(5)))
+        {
+            // Never dispose the queue while the worker can still call Take() on it.
+            AppLog.Warn("MeshAssetService.Dispose", new TimeoutException("worker did not stop within 5s"));
+            return;
+        }
         _queue.Dispose();
+        _shutdown.Dispose();
         _cache.Clear();
         _requested.Clear();
         _sceneCache.Clear();
