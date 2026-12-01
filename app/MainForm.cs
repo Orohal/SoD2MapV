@@ -1060,21 +1060,22 @@ public sealed class MainForm : Form
             _pendingSiteIndex = -1;
             SelectSiteByIndex(idx);
         }
-        var ok = model.Error == null;
         var bgMap = BgMaps.Get(_loader.Provider, bgRegion, 1800, model.Path);
-        if (bgMap != null)
-            SetStatus($"map: {Path.GetFileName(model.Path)}  |  exports: {model.TotalExports:N0}  objects: {model.Objects.Count:N0}  " +
-                $"without position: {Math.Max(0, model.FailedExports):N0}  parse time: {model.LoadMs} ms  " +
-                $"|  Hintergrund: {bgRegion.Display} ({bgAsset})  WorldRect X {bgMap.WorldX0:0}..{bgMap.WorldX1:0} Y {bgMap.WorldY0:0}..{bgMap.WorldY1:0}  " +
-                $"Verankerung: automatisch" +
-                (model.HasWorldTileOffset ? $" (Tile-Offset {model.WorldTileOffsetX / 100:0.#},{model.WorldTileOffsetY / 100:0.#} m)" : "") +
-                (ok ? "" : $"  |  ERROR: {model.Error}") +
-                (ok && !model.HasWorldTileOffset && model.Path.Contains("maps/", StringComparison.OrdinalIgnoreCase)
-                    ? "  |  kein Kachel-Offset (kein WorldTileInfo) — Hintergrund evtl. versetzt"
-                    : ""));
-        else
-            SetStatus($"map: {Path.GetFileName(model.Path)}  |  {model.Objects.Count:N0} Objekte  |  Hintergrund: {bgRegion.Display} ({bgAsset})" +
-                (ok ? "" : $"  |  ERROR: {model.Error}"));
+        var statusInput = new MapStatusInput(
+            model.Path,
+            model.TotalExports,
+            model.Objects.Count,
+            model.FailedExports,
+            model.LoadMs,
+            bgRegion.Display,
+            bgAsset,
+            model.HasWorldTileOffset,
+            model.WorldTileOffsetX,
+            model.WorldTileOffsetY,
+            bgMap != null,
+            bgMap?.WorldX0 ?? 0f, bgMap?.WorldX1 ?? 0f, bgMap?.WorldY0 ?? 0f, bgMap?.WorldY1 ?? 0f,
+            model.Error);
+        SetStatus(MapStatusBuilder.Build(statusInput));
         ApplyFilter();
         RenderLegend();
         RestorePendingSelection();
