@@ -98,8 +98,15 @@ public static class PakWriter
             try { if (File.Exists(staged)) File.Delete(staged); } catch { }
             throw;
         }
-        // Atomic swap (same volume → NTFS atomic).
-        try { File.Replace(staged, outputPath, null, ignoreMetadataErrors: true); }
+        // Atomic swap (same volume → NTFS atomic). File.Replace requires an existing
+        // destination; for a new output fall back to a same-volume move.
+        try
+        {
+            if (File.Exists(outputPath))
+                File.Replace(staged, outputPath, null, ignoreMetadataErrors: true);
+            else
+                File.Move(staged, outputPath);
+        }
         finally { try { if (File.Exists(staged)) File.Delete(staged); } catch { } }
         return res;
     }
