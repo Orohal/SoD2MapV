@@ -755,39 +755,21 @@ public sealed class MainForm : Form
         {
             _mapTree.Nodes.Clear();
 
-            var filtered = _loader.MapPaths
-                .Where(m => f.Length == 0 || m.Contains(f, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-
-            // Group by region (known regions first, in MapRegions.All order, then "Other")
-            var groups = new Dictionary<string, (string label, List<string> maps)>(StringComparer.OrdinalIgnoreCase);
-            foreach (var r in MapRegions.All)
-                groups[r.Key] = (r.Display, new List<string>());
-            const string otherKey = "__other__";
-            groups[otherKey] = ("Other", new List<string>());
-
-            foreach (var m in filtered)
-            {
-                var region = MapRegions.FromMapPath(m);
-                var key = region?.Key ?? otherKey;
-                if (!groups.TryGetValue(key, out var g))
-                    g = groups[otherKey];
-                g.maps.Add(m);
-            }
+            var groups = MapTreeGrouping.Build(_loader.MapPaths, f);
 
             int shown = 0;
-            // Add known regions in order, then Other
-            foreach (var r in MapRegions.All)
+            foreach (var g in groups)
             {
-                if (!groups.TryGetValue(r.Key, out var g) || g.maps.Count == 0) continue;
-                var node = new TreeNode($"{g.label} ({g.maps.Count})")
+                var node = new TreeNode($"{g.Label} ({g.Maps.Count})")
                 {
-                    ForeColor = Color.FromArgb(255, 220, 150),
+                    ForeColor = g.IsOther ? Color.FromArgb(180, 180, 180) : Color.FromArgb(255, 220, 150),
                     NodeFont = new Font(_mapTree.Font, FontStyle.Bold),
-                    Tag = $"region:{r.Key}", // region-wide Site dropdown on click
                 };
+                if (!g.IsOther)
+                    node.Tag = $"region:{g.Key}"; // region-wide Site dropdown on click
+
                 _favoriteUpdating = true;
-                foreach (var m in g.maps)
+                foreach (var m in g.Maps)
                 {
                     node.Nodes.Add(new TreeNode(m)
                     {
@@ -797,30 +779,7 @@ public sealed class MainForm : Form
                     });
                     shown++;
                 }
-                node.Checked = g.maps.Count > 0 && g.maps.All(_session.FavoriteMaps.Contains);
-                _favoriteUpdating = false;
-                _mapTree.Nodes.Add(node);
-                if (f.Length > 0) node.Expand();
-            }
-            if (groups.TryGetValue(otherKey, out var other) && other.maps.Count > 0)
-            {
-                var node = new TreeNode($"{other.label} ({other.maps.Count})")
-                {
-                    ForeColor = Color.FromArgb(180, 180, 180),
-                    NodeFont = new Font(_mapTree.Font, FontStyle.Bold),
-                };
-                _favoriteUpdating = true;
-                foreach (var m in other.maps)
-                {
-                    node.Nodes.Add(new TreeNode(m)
-                    {
-                        Tag = m,
-                        Checked = _session.FavoriteMaps.Contains(m),
-                        ForeColor = _modifiedMaps.Contains(m) ? Color.FromArgb(255, 90, 90) : Color.FromArgb(110, 210, 120),  // red = edited, green = untouched
-                    });
-                    shown++;
-                }
-                node.Checked = other.maps.Count > 0 && other.maps.All(_session.FavoriteMaps.Contains);
+                node.Checked = g.Maps.Count > 0 && g.Maps.All(_session.FavoriteMaps.Contains);
                 _favoriteUpdating = false;
                 _mapTree.Nodes.Add(node);
                 if (f.Length > 0) node.Expand();
@@ -1233,18 +1192,31 @@ public sealed class MainForm : Form
     private void ApplyFilter()
     {
         if (_map == null) return;
-        var result = ObjectFilterQuery.Apply(
-            _map.Objects,
-            _search.Text,
-            _miFavObjectsOnly != null && _miFavObjectsOnly.Checked,
-            IsFavoriteObject);
-        _visible = result.Visible.ToList();
+        var filter = _search.Text?.Trim() ?? "";
+        IEnumerable<MapObject> q = _map.Objects;
+        if (_miFavObjectsOnly != null && _miFavObjectsOnly.Checked)
+            q = q.Where(IsFavoriteObject);
+        if (filter.Length > 0)
+        {
+            q = q.Where(o =>
+                o.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+                o.ClassName.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+                o.ComponentClass.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+                o.MeshPath.Contains(filter, StringComparison.OrdinalIgnoreCase));
+        }
+        _visible = q.ToList();
 
         // house identification: list all house prefabs of the current view for quick selection
         _houseComboUpdating = true;
         _cmbHouses.Items.Clear();
-        var houses = result.HouseObjects;
-        var fallback = result.HouseFallback;
+        var houses = _visible.Where(ClassCategory.IsHousePrefab).ToList();
+        var fallback = false;
+        if (houses.Count == 0)
+        {
+            // map without house/home-prefixed names: offer all building prefabs instead
+            houses = _visible.Where(ClassCategory.IsPrefabBuilding).ToList();
+            fallback = houses.Count > 0;
+        }
         if (houses.Count == 0)
             _cmbHouses.Items.Add(new HouseItem { Obj = null, Label = "(no prefabs in this view — check object filter / map)" });
         else
@@ -1486,17 +1458,60 @@ public sealed class MainForm : Form
 
     /// <summary>Best-effort: find the tile .umap that matches the player's breadcrumb (by archetype name, else by region+tile offset).</summary>
     private string? FindBestMapForPlayer((float X, float Y, float Z, string MapArchetype) pos)
-        => PlayerMapLocator.FindBestMap(new PlayerBreadcrumb(pos.X, pos.Y, pos.Z, pos.MapArchetype), _loader.MapPaths, new LoaderOffsetSource(_loader));
-
-    private sealed class LoaderOffsetSource : IWorldTileOffsetSource
     {
-        private readonly MapLoader _loader;
-        public LoaderOffsetSource(MapLoader loader) => _loader = loader;
-        public bool TryGetWorldTileOffset(string mapPath, out int offsetXCm, out int offsetYCm)
+        var arch = pos.MapArchetype ?? "";
+        var paths = _loader.MapPaths.Where(p => p.EndsWith(".umap", StringComparison.OrdinalIgnoreCase)).ToList();
+        if (paths.Count == 0) return null;
+
+        // 1) direct filename token match from MapArchetype (e.g. tile name like faustite_x2_y3)
+        if (!string.IsNullOrWhiteSpace(arch))
         {
-            var data = _loader.ReadMapBytes(mapPath);
-            return MapLoader.TryReadWorldTileOffset(mapPath, data, _loader.Provider.Versions, out offsetXCm, out offsetYCm);
+            string best = "";
+            int bestScore = 0;
+            foreach (var p in paths)
+            {
+                var name = Path.GetFileNameWithoutExtension(p);
+                if (name.Length < 4) continue;
+                if (arch.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0 && name.Length > bestScore)
+                { best = p; bestScore = name.Length; }
+            }
+            if (bestScore >= 5) return best;
         }
+
+        // 2) infer region, then pick tile whose world offset best contains the player position
+        MapRegion? region = null;
+        var a = arch.ToLowerInvariant();
+        if (a.Contains("faustite") || a.Contains("trumbull")) region = MapRegions.All.FirstOrDefault(r => r.Key == "trumbull-valley");
+        else if (a.Contains("amethyst") || a.Contains("cascade")) region = MapRegions.All.FirstOrDefault(r => r.Key == "cascade-hills");
+        else if (a.Contains("basalt") || a.Contains("drucker")) region = MapRegions.All.FirstOrDefault(r => r.Key == "drucker-county");
+        else if (a.Contains("copper") || a.Contains("meagher")) region = MapRegions.All.FirstOrDefault(r => r.Key == "meagher-valley");
+        else if (a.Contains("danburite") || a.Contains("providence")) region = MapRegions.All.FirstOrDefault(r => r.Key == "providence-ridge");
+
+        if (region == null) return null;
+        var candidates = paths.Where(p => string.Equals(MapRegions.FromMapPath(p)?.Key, region.Key, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (candidates.Count == 0) return null;
+
+        // world coords: use calibrated world if current save/cal context unknown here; pos.X/Y are save coords (cm).
+        // best-effort: choose tile whose offset is closest with player "in front" of offset (local >= 0 small) — approximation.
+        string? bestTile = null;
+        double bestDist = double.MaxValue;
+        var vc = _loader.Provider.Versions;
+        foreach (var p in candidates)
+        {
+            try
+            {
+                var data = _loader.ReadMapBytes(p);
+                if (!MapLoader.TryReadWorldTileOffset(p, data, vc, out var ox, out var oy)) continue;
+                var lx = pos.X - ox; var ly = pos.Y - oy;
+                // prefer tiles where player lies within a plausible tile extent (~49600 cm) of the offset
+                var inExtent = lx >= -10000 && lx <= 70000 && ly >= -10000 && ly <= 70000;
+                var dist = Math.Abs(lx) + Math.Abs(ly);
+                var score = inExtent ? dist : dist + 1e9;
+                if (score < bestDist) { bestDist = score; bestTile = p; }
+            }
+            catch { }
+        }
+        return bestTile ?? candidates.FirstOrDefault();
     }
 
     private void AdjustSelectionHeight()
@@ -2055,12 +2070,15 @@ public sealed class MainForm : Form
         return CompassNames[(int)Math.Round(deg / 22.5, MidpointRounding.AwayFromZero) % 16];
     }
 
-    private string ObjectFavKey(MapObject o) => FavoritesService.ObjectKey(_map?.Path, o.Name);
+    private string ObjectFavKey(MapObject o) => $"{_map?.Path}|{o.Name}";
 
-    private bool IsFavoriteObject(MapObject o) => FavoritesService.IsObjectFavorite(_session.FavoriteObjects, _map?.Path, o.Name);
+    private bool IsFavoriteObject(MapObject o) => _session.FavoriteObjects.Contains(ObjectFavKey(o));
 
     private void SetFavoriteMap(string path, bool fav)
-        => FavoritesService.SetMapFavorite(_session.FavoriteMaps, path, fav);
+    {
+        if (fav) { if (!_session.FavoriteMaps.Contains(path)) _session.FavoriteMaps.Add(path); }
+        else _session.FavoriteMaps.Remove(path);
+    }
 
     private void SyncFavoriteMaps(TreeNodeCollection nodes, bool fav)
     {
@@ -2076,7 +2094,8 @@ public sealed class MainForm : Form
         {
             if (row.DataBoundItem is not MapObject o) continue;
             var key = ObjectFavKey(o);
-            FavoritesService.SetObjectFavorite(_session.FavoriteObjects, key, fav);
+            if (fav) { if (!_session.FavoriteObjects.Contains(key)) _session.FavoriteObjects.Add(key); }
+            else _session.FavoriteObjects.Remove(key);
             count++;
         }
         SaveSessionState();
@@ -2108,7 +2127,26 @@ public sealed class MainForm : Form
         try
         {
             _favList.Items.Clear();
-            var entries = FavoritesService.BuildEntries(_session.FavoriteMaps, _session.FavoriteObjects);
+            var entries = new List<(string Display, string Key, int Kind)>();
+            foreach (var path in _session.FavoriteMaps.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (string.IsNullOrWhiteSpace(path)) continue;
+                entries.Add(("🗺 " + Path.GetFileName(path), path, 0));
+            }
+            foreach (var key in _session.FavoriteObjects.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (string.IsNullOrWhiteSpace(key)) continue;
+                var sep = key.IndexOf('|');
+                if (sep <= 0 || sep >= key.Length - 1) continue;
+                var mapPath = key[..sep];
+                var objName = key[(sep + 1)..];
+                entries.Add(("📍 " + objName + " (" + Path.GetFileName(mapPath) + ")", key, 1));
+            }
+            entries.Sort((a, b) =>
+            {
+                var c = string.Compare(a.Display, b.Display, StringComparison.CurrentCultureIgnoreCase);
+                return c != 0 ? c : string.Compare(a.Key, b.Key, StringComparison.OrdinalIgnoreCase);
+            });
             foreach (var e in entries)
             {
                 _favList.Items.Add(e.Display);
