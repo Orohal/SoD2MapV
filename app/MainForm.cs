@@ -693,12 +693,13 @@ public sealed class MainForm : Form
         };
 
         // restore session (filters + game dir) before first init
-        if (!string.IsNullOrWhiteSpace(_session.LastObjectFilter))
-            _search.Text = _session.LastObjectFilter;
-        if (!string.IsNullOrWhiteSpace(_session.LastMapFilter))
-            _mapFilter.Text = _session.LastMapFilter;
-        if (!string.IsNullOrWhiteSpace(_session.LastGameDir) && System.IO.Directory.Exists(_session.LastGameDir))
-            _loader.GameDirectory = _session.LastGameDir!;
+        var restore = SessionRestoreMapper.From(_session);
+        if (!string.IsNullOrWhiteSpace(restore.LastObjectFilter))
+            _search.Text = restore.LastObjectFilter;
+        if (!string.IsNullOrWhiteSpace(restore.LastMapFilter))
+            _mapFilter.Text = restore.LastMapFilter;
+        if (!string.IsNullOrWhiteSpace(restore.LastGameDir) && System.IO.Directory.Exists(restore.LastGameDir))
+            _loader.GameDirectory = restore.LastGameDir!;
 
         BeginInitGame();
     }
@@ -826,13 +827,14 @@ public sealed class MainForm : Form
 
     private void RestoreLastMapSelection()
     {
-        var path = _session.LastMapPath;
+        var restore = SessionRestoreMapper.From(_session);
+        var path = restore.LastMapPath;
         RefreshFavoritesPanel();
         if (string.IsNullOrWhiteSpace(path)) return;
         var node = FindNodeByTag(_mapTree.Nodes, path);
         if (node == null) return;
-        _pendingRestoreSelectionNames = _session.SelectedNames != null ? new List<string>(_session.SelectedNames) : null;
-        _pendingRestorePrimaryName = _session.PrimarySelectedName;
+        _pendingRestoreSelectionNames = new List<string>(restore.SelectedNames);
+        _pendingRestorePrimaryName = restore.PrimarySelectedName;
         node.Parent?.Expand();
         _mapTree.SelectedNode = node;
         node.EnsureVisible();
