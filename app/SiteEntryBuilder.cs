@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 
 namespace SoD2MapViewer;
 
@@ -49,6 +51,29 @@ public static class SiteEntryBuilder
             if (count == 0) continue; // empty box (e.g. tgc/map state mismatch) — not selectable
             var label = MapDisplayHelpers.SiteLabelCore(s) + $"  {count} obj";
             entries.Add((label, i, ""));
+        }
+        MapDisplayHelpers.SortSiteEntries(entries);
+        var result = new List<SiteEntry>(entries.Count);
+        foreach (var en in entries) result.Add(new SiteEntry(en.Label, en.Index, en.Tile));
+        return result;
+    }
+
+    /// <summary>Builds the site-dropdown entries for a whole region (all tiles of its tgc).</summary>
+    public static IReadOnlyList<SiteEntry> BuildForRegion(
+        IReadOnlyList<TgcPatcher.SiteBox> boxes,
+        IReadOnlyList<string> mapPaths)
+    {
+        var entries = new List<(string Label, int Index, string Tile)>();
+        for (int i = 0; i < boxes.Count; i++)
+        {
+            var s = boxes[i];
+            if (s.Tile.Length == 0) continue; // cannot locate its tile
+            var tileMap = mapPaths.FirstOrDefault(m =>
+                m.EndsWith(".umap", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(Path.GetFileNameWithoutExtension(m), s.Tile, StringComparison.OrdinalIgnoreCase));
+            if (tileMap == null) continue;
+            var label = MapDisplayHelpers.SiteLabelCore(s) + $"  @ {s.Tile}";
+            entries.Add((label, i, tileMap));
         }
         MapDisplayHelpers.SortSiteEntries(entries);
         var result = new List<SiteEntry>(entries.Count);

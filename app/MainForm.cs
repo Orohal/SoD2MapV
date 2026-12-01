@@ -997,22 +997,10 @@ public sealed class MainForm : Form
         _siteComboUpdating = true;
         _cmbSites.Items.Clear();
         _siteEntries.Clear();
-        var entries = new List<(string Label, int Index, string Tile)>();
-        for (int i = 0; i < boxes.Count; i++)
-        {
-            var s = boxes[i];
-            if (s.Tile.Length == 0) continue; // cannot locate its tile
-            var tileMap = _loader.MapPaths.FirstOrDefault(m =>
-                m.EndsWith(".umap", StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(Path.GetFileNameWithoutExtension(m), s.Tile, StringComparison.OrdinalIgnoreCase));
-            if (tileMap == null) continue;
-            var label = MapDisplayHelpers.SiteLabelCore(s) + $"  @ {s.Tile}";
-            entries.Add((label, i, tileMap));
-        }
-        MapDisplayHelpers.SortSiteEntries(entries);
+        var entries = SiteEntryBuilder.BuildForRegion(boxes, _loader.MapPaths);
         foreach (var en in entries)
         {
-            _siteEntries.Add(en);
+            _siteEntries.Add((en.Label, en.Index, en.Tile));
             _cmbSites.Items.Add(en.Label);
         }
         if (_cmbSites.Items.Count > 0) _cmbSites.SelectedIndex = 0;
