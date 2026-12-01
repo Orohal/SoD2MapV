@@ -1242,9 +1242,7 @@ public sealed class MainForm : Form
     /// <summary>Append a structured entry to the visible history and mark the map edited.</summary>
     private void AddHistory(string action, string detail)
     {
-        var line = $"{DateTime.Now:HH:mm:ss}  {action}: {detail}";
-        _session.History.Add(line);
-        if (_session.History.Count > 200) _session.History.RemoveAt(0);  // cap
+        EditHistoryService.Append(_session.History, action, detail, DateTime.Now);
         RefreshHistoryList();
         ScheduleSessionSave();
     }
@@ -1262,10 +1260,8 @@ public sealed class MainForm : Form
     private void MarkCurrentMapModified()
     {
         var p = _map?.Path;
-        if (string.IsNullOrEmpty(p)) return;
-        if (_modifiedMaps.Add(p!) || !_session.ModifiedMaps.Contains(p!))
+        if (EditHistoryService.MarkModified(p, _modifiedMaps, _session.ModifiedMaps))
         {
-            if (!_session.ModifiedMaps.Contains(p!)) _session.ModifiedMaps.Add(p!);
             ScheduleSessionSave();
             ApplyMapFilter();  // refresh colors
         }
