@@ -1663,27 +1663,18 @@ public sealed class MainForm : Form
         var warnings = patchResult.Warnings;
         var carried = patchResult.Carried;
 
-        if (warnings.Count > 0)
-        {
-            foreach (var w in warnings.Take(8)) SetStatus("WARN " + w);
-            if (warnings.Count > 8) SetStatus($"… und {warnings.Count - 8} weitere Warnungen");
-        }
+        var issues = ExportIssueReporter.Build(warnings, failures);
+        foreach (var line in issues.WarningStatusLines) SetStatus(line);
 
-        if (failures.Count > 0)
+        if (issues.FailureDialogMessage != null)
         {
             // P02: never write a silently incomplete mod pak
-            var detail = string.Join(Environment.NewLine, failures.Take(12));
-            if (failures.Count > 12)
-                detail += Environment.NewLine + $"… und {failures.Count - 12} weitere";
             var answer = MessageBox.Show(this,
-                $"{failures.Count} Objekt(e) konnten nicht gepatcht werden:" +
-                Environment.NewLine + Environment.NewLine + detail +
-                Environment.NewLine + Environment.NewLine +
-                "Trotzdem ein unvollständiges Mod-.pak exportieren?",
+                issues.FailureDialogMessage,
                 "Export – Patch-Fehler", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
                 MessageBoxDefaultButton.Button2);
             if (answer != DialogResult.Yes) return;
-            SetStatus($"export: {failures.Count} object(s) unpatched — proceeding by user request");
+            SetStatus(issues.FailureStatusMessage!);
         }
 
         string mountPoint, rel;
