@@ -1612,65 +1612,16 @@ public sealed class MainForm : Form
     /// </summary>
     private async Task<List<(string Path, byte[] Data)>> BuildSitesUmapPatches(List<TgcPatcher.MarkerMove> markers)
     {
-        var result = new List<(string, byte[])>();
-        if (markers.Count == 0 || _map == null || _map.Error != null) return result;
-
-        // region = first path segment after /maps/ (e.g. "faustite")
-        var p = _map.Path.Replace('\\', '/');
-        var idx = p.IndexOf("/maps/", StringComparison.OrdinalIgnoreCase);
-        if (idx < 0) return result;
-        var rest = p[(idx + "/maps/".Length)..];
-        var slash = rest.IndexOf('/');
-        if (slash <= 0) return result;
-        var region = rest[..slash];
-
-        // region site umaps: naming differs per region (faustite_sites, danburite_site, ...)
-        var candidates = new List<string>();
-        foreach (var f in _loader.Provider.Files.Values)
-        {
-            var fp = f.Path.Replace('\\', '/');
-            if (!fp.EndsWith(".umap", StringComparison.OrdinalIgnoreCase)) continue;
-            if (!fp.Contains("/maps/" + region + "/", StringComparison.OrdinalIgnoreCase)) continue;
-            if (fp.Contains("LOD", StringComparison.OrdinalIgnoreCase)) continue;
-            var name = Path.GetFileNameWithoutExtension(fp);
-            if (!name.StartsWith(region, StringComparison.OrdinalIgnoreCase)) continue;
-            if (!name.Contains("site", StringComparison.OrdinalIgnoreCase)) continue;
-            candidates.Add(fp);
-        }
-        candidates.Sort();
-
-        foreach (var c in candidates)
-        {
-            try
-            {
-                var model = await _loader.LoadMapAsync(c);   // C9: no UI-thread blocking
-                if (model.Error != null) continue;
-                var data = _loader.ReadMapBytes(c);
-                var offX = model.HasWorldTileOffset ? model.WorldTileOffsetX : 0f;
-                var offY = model.HasWorldTileOffset ? model.WorldTileOffsetY : 0f;
-                int patched = 0;
-                foreach (var o in model.Objects)
-                {
-                    if (o.Name == null || !o.HasTransform) continue;
-                    if (!o.Name.Contains("TaggedSitePrimaryBuildingMarker", StringComparison.OrdinalIgnoreCase)) continue;
-                    float wx = o.X + offX, wy = o.Y + offY;
-                    foreach (var mv in markers)
-                    {
-                        if (MathF.Abs(wx - mv.X) > 200f || MathF.Abs(wy - mv.Y) > 200f) continue;
-                        var r = UmapPatcher.PatchLocation(data, o, o.X + mv.Dx, o.Y + mv.Dy, o.Z + mv.Dz);
-                        if (r.Error.Length == 0) patched++;
-                        else SetStatus($"marker patch warning ({Path.GetFileName(c)} {o.Name}): {r.Error}");
-                        break;
-                    }
-                }
-                if (patched > 0) result.Add((c, data));
-            }
-            catch (Exception e)
-            {
-                SetStatus($"site map patch skipped ({Path.GetFileName(c)}): {e.Message}");
-            }
-        }
-        return result;
+        var patchResult = await SitesUmapPatchService.Build(
+            mapReady: _map != null && _map.Error == null,
+            mapPath: _map?.Path,
+            markers: markers,
+            providerFilePaths: _loader.Provider.Files.Values.Select(f => f.Path),
+            loadMapAsync: _loader.LoadMapAsync,
+            readMapBytes: _loader.ReadMapBytes);
+        foreach (var msg in patchResult.StatusMessages)
+            SetStatus(msg);
+        return patchResult.Patches.ToList();
     }
 
     /// <summary>Copies tag-database patch entries (Compiled JSON + cooked asset) into the standalone chunk-1095 pak.</summary>
