@@ -32,13 +32,16 @@ internal static class SessionState
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "SoD2MapViewer", "session.json");
 
-    public static SessionStateData Load()
+    public static SessionStateData Load() => Load(PathFile);
+
+    /// <summary>Test seam: load from an explicit path without touching the user's session.</summary>
+    internal static SessionStateData Load(string path)
     {
         try
         {
-            if (File.Exists(PathFile))
+            if (File.Exists(path))
             {
-                var data = JsonSerializer.Deserialize<SessionStateData>(File.ReadAllText(PathFile)) ?? new();
+                var data = JsonSerializer.Deserialize<SessionStateData>(File.ReadAllText(path)) ?? new();
                 // An explicit JSON null overrides the property initializers; normalise every
                 // collection before any UI code iterates over it.
                 data.SelectedNames ??= new();

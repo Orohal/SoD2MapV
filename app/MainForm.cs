@@ -92,8 +92,9 @@ public sealed class MainForm : Form
         L10n.Language = L10n.NormalizeLanguage(_session.Language);
         L10n.Load();
 
-        // Restore modified-map markers and the edit history from the last session.
-        foreach (var p in _session.ModifiedMaps) _modifiedMaps.Add(p);
+        // Bundle the one-time startup restore values; keep history refresh dynamic.
+        var restorePlan = SessionRestorePlanner.Create(_session);
+        foreach (var p in restorePlan.ModifiedMaps) _modifiedMaps.Add(p);
 
         Text = $"State of Decay 2 — Map Viewer (v{typeof(MainForm).Assembly.GetName().Version?.ToString(3) ?? "?"})";
         Size = new Size(1400, 900);
@@ -693,12 +694,12 @@ public sealed class MainForm : Form
         };
 
         // restore session (filters + game dir) before first init
-        if (!string.IsNullOrWhiteSpace(_session.LastObjectFilter))
-            _search.Text = _session.LastObjectFilter;
-        if (!string.IsNullOrWhiteSpace(_session.LastMapFilter))
-            _mapFilter.Text = _session.LastMapFilter;
-        if (!string.IsNullOrWhiteSpace(_session.LastGameDir) && System.IO.Directory.Exists(_session.LastGameDir))
-            _loader.GameDirectory = _session.LastGameDir!;
+        if (!string.IsNullOrWhiteSpace(restorePlan.ObjectFilter))
+            _search.Text = restorePlan.ObjectFilter;
+        if (!string.IsNullOrWhiteSpace(restorePlan.MapFilter))
+            _mapFilter.Text = restorePlan.MapFilter;
+        if (!string.IsNullOrWhiteSpace(restorePlan.GameDir) && System.IO.Directory.Exists(restorePlan.GameDir))
+            _loader.GameDirectory = restorePlan.GameDir!;
 
         BeginInitGame();
     }
@@ -755,39 +756,21 @@ public sealed class MainForm : Form
         {
             _mapTree.Nodes.Clear();
 
-            var filtered = _loader.MapPaths
-                .Where(m => f.Length == 0 || m.Contains(f, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-
-            // Group by region (known regions first, in MapRegions.All order, then "Other")
-            var groups = new Dictionary<string, (string label, List<string> maps)>(StringComparer.OrdinalIgnoreCase);
-            foreach (var r in MapRegions.All)
-                groups[r.Key] = (r.Display, new List<string>());
-            const string otherKey = "__other__";
-            groups[otherKey] = ("Other", new List<string>());
-
-            foreach (var m in filtered)
-            {
-                var region = MapRegions.FromMapPath(m);
-                var key = region?.Key ?? otherKey;
-                if (!groups.TryGetValue(key, out var g))
-                    g = groups[otherKey];
-                g.maps.Add(m);
-            }
+            var groups = MapTreeGrouping.Build(_loader.MapPaths, f);
 
             int shown = 0;
-            // Add known regions in order, then Other
-            foreach (var r in MapRegions.All)
+            foreach (var g in groups)
             {
-                if (!groups.TryGetValue(r.Key, out var g) || g.maps.Count == 0) continue;
-                var node = new TreeNode($"{g.label} ({g.maps.Count})")
+                var node = new TreeNode($"{g.Label} ({g.Maps.Count})")
                 {
-                    ForeColor = Color.FromArgb(255, 220, 150),
+                    ForeColor = g.IsOther ? Color.FromArgb(180, 180, 180) : Color.FromArgb(255, 220, 150),
                     NodeFont = new Font(_mapTree.Font, FontStyle.Bold),
-                    Tag = $"region:{r.Key}", // region-wide Site dropdown on click
                 };
+                if (!g.IsOther)
+                    node.Tag = $"region:{g.Key}"; // region-wide Site dropdown on click
+
                 _favoriteUpdating = true;
-                foreach (var m in g.maps)
+                foreach (var m in g.Maps)
                 {
                     node.Nodes.Add(new TreeNode(m)
                     {
@@ -797,30 +780,7 @@ public sealed class MainForm : Form
                     });
                     shown++;
                 }
-                node.Checked = g.maps.Count > 0 && g.maps.All(_session.FavoriteMaps.Contains);
-                _favoriteUpdating = false;
-                _mapTree.Nodes.Add(node);
-                if (f.Length > 0) node.Expand();
-            }
-            if (groups.TryGetValue(otherKey, out var other) && other.maps.Count > 0)
-            {
-                var node = new TreeNode($"{other.label} ({other.maps.Count})")
-                {
-                    ForeColor = Color.FromArgb(180, 180, 180),
-                    NodeFont = new Font(_mapTree.Font, FontStyle.Bold),
-                };
-                _favoriteUpdating = true;
-                foreach (var m in other.maps)
-                {
-                    node.Nodes.Add(new TreeNode(m)
-                    {
-                        Tag = m,
-                        Checked = _session.FavoriteMaps.Contains(m),
-                        ForeColor = _modifiedMaps.Contains(m) ? Color.FromArgb(255, 90, 90) : Color.FromArgb(110, 210, 120),  // red = edited, green = untouched
-                    });
-                    shown++;
-                }
-                node.Checked = other.maps.Count > 0 && other.maps.All(_session.FavoriteMaps.Contains);
+                node.Checked = g.Maps.Count > 0 && g.Maps.All(_session.FavoriteMaps.Contains);
                 _favoriteUpdating = false;
                 _mapTree.Nodes.Add(node);
                 if (f.Length > 0) node.Expand();
@@ -838,20 +798,19 @@ public sealed class MainForm : Form
     {
         try
         {
-            _session.LastGameDir = _loader.GameDirectory;
-            _session.LastObjectFilter = _search?.Text;
-            _session.LastMapFilter = _mapFilter?.Text;
-            _session.ModifiedMaps = _modifiedMaps.ToList();
-            if (_bottomSplit != null && !_bottomSplit.IsDisposed)
-            {
-                _session.BottomSplitHeight = _bottomSplit.Height;
-                _session.FavSplitDistance = _bottomSplit.SplitterDistance;
-            }
-            if (_map != null) _session.LastMapPath = _map.Path;
             var selected = _controller.Selection;
             var names = selected.Select(o => o.Name).ToList();
-            _session.SelectedNames = names;
-            _session.PrimarySelectedName = names.Count > 0 ? names[0] : null;
+            var capture = new SessionCapture(
+                GameDir: _loader.GameDirectory,
+                ObjectFilter: _search?.Text,
+                MapFilter: _mapFilter?.Text,
+                ModifiedMaps: _modifiedMaps.ToList(),
+                BottomSplitHeight: _bottomSplit != null && !_bottomSplit.IsDisposed ? _bottomSplit.Height : null,
+                FavSplitDistance: _bottomSplit != null && !_bottomSplit.IsDisposed ? _bottomSplit.SplitterDistance : null,
+                MapPath: _map?.Path,
+                SelectedNames: names,
+                PrimarySelectedName: names.Count > 0 ? names[0] : null);
+            SessionCaptureMapper.Apply(_session, capture);
             SessionState.Save(_session);
         }
         catch { }
@@ -868,13 +827,14 @@ public sealed class MainForm : Form
 
     private void RestoreLastMapSelection()
     {
-        var path = _session.LastMapPath;
+        var restore = SessionRestoreMapper.From(_session);
+        var path = restore.LastMapPath;
         RefreshFavoritesPanel();
         if (string.IsNullOrWhiteSpace(path)) return;
         var node = FindNodeByTag(_mapTree.Nodes, path);
         if (node == null) return;
-        _pendingRestoreSelectionNames = _session.SelectedNames != null ? new List<string>(_session.SelectedNames) : null;
-        _pendingRestorePrimaryName = _session.PrimarySelectedName;
+        _pendingRestoreSelectionNames = new List<string>(restore.SelectedNames);
+        _pendingRestorePrimaryName = restore.PrimarySelectedName;
         node.Parent?.Expand();
         _mapTree.SelectedNode = node;
         node.EnsureVisible();
@@ -952,32 +912,6 @@ public sealed class MainForm : Form
                   "Drag in Move mode to relocate; 'Export mod .pak' writes map + tgc patch so the claim follows.");
     }
 
-    private static string TileNameFromPath(string path)
-    {
-        var name = Path.GetFileNameWithoutExtension(path ?? "");
-        // strip LOD suffix (e.g. "faustite_x3_y2_LOD1" -> "faustite_x3_y2")
-        var m = System.Text.RegularExpressions.Regex.Match(name, @"^(.*_x\d+_y\d+)(?:_LOD\d+)?$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        return m.Success ? m.Groups[1].Value : name;
-    }
-
-    private static string SiteLabelCore(TgcPatcher.SiteBox s)
-    {
-        var outp = s.Tags?.Contains("Outpostable") ?? false;
-        var type = string.IsNullOrEmpty(s.SiteType) ? "Site" : s.SiteType;
-        var g = s.Guid.Length >= 8 ? s.Guid[..8] : s.Guid;
-        return $"{(outp ? "OUT " : "")}{type} ({g})";
-    }
-
-    private static void SortSiteEntries(List<(string Label, int Index, string Tile)> entries)
-    {
-        // alphabetical by type name (OUT prefix ignored)
-        entries.Sort((a, b) =>
-        {
-            var ta = a.Label.StartsWith("OUT ") ? a.Label[4..] : a.Label;
-            var tb = b.Label.StartsWith("OUT ") ? b.Label[4..] : b.Label;
-            return string.Compare(ta, tb, StringComparison.OrdinalIgnoreCase);
-        });
-    }
 
     private async void MapTreeSelected(object? sender, TreeViewEventArgs e)
     {
@@ -1063,22 +997,10 @@ public sealed class MainForm : Form
         _siteComboUpdating = true;
         _cmbSites.Items.Clear();
         _siteEntries.Clear();
-        var entries = new List<(string Label, int Index, string Tile)>();
-        for (int i = 0; i < boxes.Count; i++)
-        {
-            var s = boxes[i];
-            if (s.Tile.Length == 0) continue; // cannot locate its tile
-            var tileMap = _loader.MapPaths.FirstOrDefault(m =>
-                m.EndsWith(".umap", StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(Path.GetFileNameWithoutExtension(m), s.Tile, StringComparison.OrdinalIgnoreCase));
-            if (tileMap == null) continue;
-            var label = SiteLabelCore(s) + $"  @ {s.Tile}";
-            entries.Add((label, i, tileMap));
-        }
-        SortSiteEntries(entries);
+        var entries = SiteEntryBuilder.BuildForRegion(boxes, _loader.MapPaths);
         foreach (var en in entries)
         {
-            _siteEntries.Add(en);
+            _siteEntries.Add((en.Label, en.Index, en.Tile));
             _cmbSites.Items.Add(en.Label);
         }
         if (_cmbSites.Items.Count > 0) _cmbSites.SelectedIndex = 0;
@@ -1098,7 +1020,7 @@ public sealed class MainForm : Form
         _canvas.MapWorldOffsetX = model.HasWorldTileOffset ? model.WorldTileOffsetX : 0;
         _canvas.MapWorldOffsetY = model.HasWorldTileOffset ? model.WorldTileOffsetY : 0;
         // tile name used to filter the region-wide tgc site boxes to the currently loaded tile
-        _canvas.MapTile = TileNameFromPath(model.Path);
+        _canvas.MapTile = MapDisplayHelpers.TileNameFromPath(model.Path);
         // select the matching background region/asset from the map path
         _canvas.MapRegion = MapRegions.FromMapPath(model.Path);
         _canvas.MapPath = model.Path;
@@ -1121,51 +1043,15 @@ public sealed class MainForm : Form
         _siteComboUpdating = true;
         _cmbSites.Items.Clear();
         _siteEntries.Clear();
+        var currentTile = MapDisplayHelpers.TileNameFromPath(model.Path);
+        var entries = SiteEntryBuilder.BuildForTile(_canvas.Sites, model.Objects, currentTile,
+            _canvas.MapWorldOffsetX, _canvas.MapWorldOffsetY);
+        foreach (var en in entries)
         {
-            float minX = float.MaxValue, maxX = float.MinValue, minY = float.MaxValue, maxY = float.MinValue;
-            foreach (var o in model.Objects)
-                if (o.HasTransform)
-                {
-                    if (o.X < minX) minX = o.X; if (o.X > maxX) maxX = o.X;
-                    if (o.Y < minY) minY = o.Y; if (o.Y > maxY) maxY = o.Y;
-                }
-            const float margin = 20000f; // 200 m
-            var entries = new List<(string Label, int Index, string Tile)>();
-            var currentTile = TileNameFromPath(model.Path);
-            for (int i = 0; i < _canvas.Sites.Count; i++)
-            {
-                var s = _canvas.Sites[i];
-                // only sites of the currently loaded tile (region tgc covers many tiles)
-                if (!string.IsNullOrEmpty(s.Tile) && !string.Equals(s.Tile, currentTile, StringComparison.OrdinalIgnoreCase)) continue;
-                var lx = s.X - _canvas.MapWorldOffsetX;
-                var ly = s.Y - _canvas.MapWorldOffsetY;
-                if (minX != float.MaxValue &&
-                    (lx < minX - margin || lx > maxX + margin || ly < minY - margin || ly > maxY + margin))
-                    continue;
-                // zoom-independent containment (same rotation convention as MapCanvas.InSiteBoxScreen)
-                int count = 0;
-                double rad = s.Yaw * Math.PI / 180.0;
-                double cos = Math.Cos(rad), sin = Math.Sin(rad);
-                foreach (var o in model.Objects)
-                {
-                    if (!o.HasTransform || o.Deleted) continue;
-                    float dx = o.X - lx, dy = o.Y - ly;
-                    double qx = dx * cos - dy * sin;
-                    double qy = dx * sin + dy * cos;
-                    if (Math.Abs(qx) <= s.ExtentX && Math.Abs(qy) <= s.ExtentY) count++;
-                }
-                if (count == 0) continue; // empty box (e.g. tgc/map state mismatch) — not selectable
-                var label = SiteLabelCore(s) + $"  {count} obj";
-                entries.Add((label, i, ""));
-            }
-            SortSiteEntries(entries);
-            foreach (var en in entries)
-            {
-                _siteEntries.Add(en);
-                _cmbSites.Items.Add(en.Label);
-            }
-            _cmbSites.Enabled = _cmbSites.Items.Count > 0;
+            _siteEntries.Add((en.Label, en.Index, en.Tile));
+            _cmbSites.Items.Add(en.Label);
         }
+        _cmbSites.Enabled = _cmbSites.Items.Count > 0;
         _siteComboUpdating = false;
         // a region-wide site selection that triggered this tile load: select + center now
         if (_pendingSiteIndex >= 0 && _pendingSiteIndex < _canvas.Sites.Count)
@@ -1174,21 +1060,22 @@ public sealed class MainForm : Form
             _pendingSiteIndex = -1;
             SelectSiteByIndex(idx);
         }
-        var ok = model.Error == null;
         var bgMap = BgMaps.Get(_loader.Provider, bgRegion, 1800, model.Path);
-        if (bgMap != null)
-            SetStatus($"map: {Path.GetFileName(model.Path)}  |  exports: {model.TotalExports:N0}  objects: {model.Objects.Count:N0}  " +
-                $"without position: {Math.Max(0, model.FailedExports):N0}  parse time: {model.LoadMs} ms  " +
-                $"|  Hintergrund: {bgRegion.Display} ({bgAsset})  WorldRect X {bgMap.WorldX0:0}..{bgMap.WorldX1:0} Y {bgMap.WorldY0:0}..{bgMap.WorldY1:0}  " +
-                $"Verankerung: automatisch" +
-                (model.HasWorldTileOffset ? $" (Tile-Offset {model.WorldTileOffsetX / 100:0.#},{model.WorldTileOffsetY / 100:0.#} m)" : "") +
-                (ok ? "" : $"  |  ERROR: {model.Error}") +
-                (ok && !model.HasWorldTileOffset && model.Path.Contains("maps/", StringComparison.OrdinalIgnoreCase)
-                    ? "  |  kein Kachel-Offset (kein WorldTileInfo) — Hintergrund evtl. versetzt"
-                    : ""));
-        else
-            SetStatus($"map: {Path.GetFileName(model.Path)}  |  {model.Objects.Count:N0} Objekte  |  Hintergrund: {bgRegion.Display} ({bgAsset})" +
-                (ok ? "" : $"  |  ERROR: {model.Error}"));
+        var statusInput = new MapStatusInput(
+            model.Path,
+            model.TotalExports,
+            model.Objects.Count,
+            model.FailedExports,
+            model.LoadMs,
+            bgRegion.Display,
+            bgAsset,
+            model.HasWorldTileOffset,
+            model.WorldTileOffsetX,
+            model.WorldTileOffsetY,
+            bgMap != null,
+            bgMap?.WorldX0 ?? 0f, bgMap?.WorldX1 ?? 0f, bgMap?.WorldY0 ?? 0f, bgMap?.WorldY1 ?? 0f,
+            model.Error);
+        SetStatus(MapStatusBuilder.Build(statusInput));
         ApplyFilter();
         RenderLegend();
         RestorePendingSelection();
@@ -1200,11 +1087,7 @@ public sealed class MainForm : Form
     {
         _legendHost.Controls.Clear();
         if (_map == null) return;
-        var groups = _map.Objects
-            .GroupBy(o => ClassCategory.From(o.ClassName))
-            .Select(w => (cat: w.Key, count: w.Count()))
-            .OrderByDescending(t => t.count)
-            .ToList();
+        var groups = LegendBuilder.Build(_map.Objects);
         if (groups.Count == 0)
         {
             var none = new Label { Left = 10, Top = 8, AutoSize = true, ForeColor = Color.Gray, Text = "no objects" };
@@ -1233,31 +1116,18 @@ public sealed class MainForm : Form
     private void ApplyFilter()
     {
         if (_map == null) return;
-        var filter = _search.Text?.Trim() ?? "";
-        IEnumerable<MapObject> q = _map.Objects;
-        if (_miFavObjectsOnly != null && _miFavObjectsOnly.Checked)
-            q = q.Where(IsFavoriteObject);
-        if (filter.Length > 0)
-        {
-            q = q.Where(o =>
-                o.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
-                o.ClassName.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
-                o.ComponentClass.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
-                o.MeshPath.Contains(filter, StringComparison.OrdinalIgnoreCase));
-        }
-        _visible = q.ToList();
+        var result = ObjectFilterQuery.Apply(
+            _map.Objects,
+            _search.Text,
+            _miFavObjectsOnly != null && _miFavObjectsOnly.Checked,
+            IsFavoriteObject);
+        _visible = result.Visible.ToList();
 
         // house identification: list all house prefabs of the current view for quick selection
         _houseComboUpdating = true;
         _cmbHouses.Items.Clear();
-        var houses = _visible.Where(ClassCategory.IsHousePrefab).ToList();
-        var fallback = false;
-        if (houses.Count == 0)
-        {
-            // map without house/home-prefixed names: offer all building prefabs instead
-            houses = _visible.Where(ClassCategory.IsPrefabBuilding).ToList();
-            fallback = houses.Count > 0;
-        }
+        var houses = result.HouseObjects;
+        var fallback = result.HouseFallback;
         if (houses.Count == 0)
             _cmbHouses.Items.Add(new HouseItem { Obj = null, Label = "(no prefabs in this view — check object filter / map)" });
         else
@@ -1310,9 +1180,7 @@ public sealed class MainForm : Form
     /// <summary>Append a structured entry to the visible history and mark the map edited.</summary>
     private void AddHistory(string action, string detail)
     {
-        var line = $"{DateTime.Now:HH:mm:ss}  {action}: {detail}";
-        _session.History.Add(line);
-        if (_session.History.Count > 200) _session.History.RemoveAt(0);  // cap
+        EditHistoryService.Append(_session.History, action, detail, DateTime.Now);
         RefreshHistoryList();
         ScheduleSessionSave();
     }
@@ -1330,10 +1198,8 @@ public sealed class MainForm : Form
     private void MarkCurrentMapModified()
     {
         var p = _map?.Path;
-        if (string.IsNullOrEmpty(p)) return;
-        if (_modifiedMaps.Add(p!) || !_session.ModifiedMaps.Contains(p!))
+        if (EditHistoryService.MarkModified(p, _modifiedMaps, _session.ModifiedMaps))
         {
-            if (!_session.ModifiedMaps.Contains(p!)) _session.ModifiedMaps.Add(p!);
             ScheduleSessionSave();
             ApplyMapFilter();  // refresh colors
         }
@@ -1499,60 +1365,17 @@ public sealed class MainForm : Form
 
     /// <summary>Best-effort: find the tile .umap that matches the player's breadcrumb (by archetype name, else by region+tile offset).</summary>
     private string? FindBestMapForPlayer((float X, float Y, float Z, string MapArchetype) pos)
+        => PlayerMapLocator.FindBestMap(new PlayerBreadcrumb(pos.X, pos.Y, pos.Z, pos.MapArchetype), _loader.MapPaths, new LoaderOffsetSource(_loader));
+
+    private sealed class LoaderOffsetSource : IWorldTileOffsetSource
     {
-        var arch = pos.MapArchetype ?? "";
-        var paths = _loader.MapPaths.Where(p => p.EndsWith(".umap", StringComparison.OrdinalIgnoreCase)).ToList();
-        if (paths.Count == 0) return null;
-
-        // 1) direct filename token match from MapArchetype (e.g. tile name like faustite_x2_y3)
-        if (!string.IsNullOrWhiteSpace(arch))
+        private readonly MapLoader _loader;
+        public LoaderOffsetSource(MapLoader loader) => _loader = loader;
+        public bool TryGetWorldTileOffset(string mapPath, out int offsetXCm, out int offsetYCm)
         {
-            string best = "";
-            int bestScore = 0;
-            foreach (var p in paths)
-            {
-                var name = Path.GetFileNameWithoutExtension(p);
-                if (name.Length < 4) continue;
-                if (arch.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0 && name.Length > bestScore)
-                { best = p; bestScore = name.Length; }
-            }
-            if (bestScore >= 5) return best;
+            var data = _loader.ReadMapBytes(mapPath);
+            return MapLoader.TryReadWorldTileOffset(mapPath, data, _loader.Provider.Versions, out offsetXCm, out offsetYCm);
         }
-
-        // 2) infer region, then pick tile whose world offset best contains the player position
-        MapRegion? region = null;
-        var a = arch.ToLowerInvariant();
-        if (a.Contains("faustite") || a.Contains("trumbull")) region = MapRegions.All.FirstOrDefault(r => r.Key == "trumbull-valley");
-        else if (a.Contains("amethyst") || a.Contains("cascade")) region = MapRegions.All.FirstOrDefault(r => r.Key == "cascade-hills");
-        else if (a.Contains("basalt") || a.Contains("drucker")) region = MapRegions.All.FirstOrDefault(r => r.Key == "drucker-county");
-        else if (a.Contains("copper") || a.Contains("meagher")) region = MapRegions.All.FirstOrDefault(r => r.Key == "meagher-valley");
-        else if (a.Contains("danburite") || a.Contains("providence")) region = MapRegions.All.FirstOrDefault(r => r.Key == "providence-ridge");
-
-        if (region == null) return null;
-        var candidates = paths.Where(p => string.Equals(MapRegions.FromMapPath(p)?.Key, region.Key, StringComparison.OrdinalIgnoreCase)).ToList();
-        if (candidates.Count == 0) return null;
-
-        // world coords: use calibrated world if current save/cal context unknown here; pos.X/Y are save coords (cm).
-        // best-effort: choose tile whose offset is closest with player "in front" of offset (local >= 0 small) — approximation.
-        string? bestTile = null;
-        double bestDist = double.MaxValue;
-        var vc = _loader.Provider.Versions;
-        foreach (var p in candidates)
-        {
-            try
-            {
-                var data = _loader.ReadMapBytes(p);
-                if (!MapLoader.TryReadWorldTileOffset(p, data, vc, out var ox, out var oy)) continue;
-                var lx = pos.X - ox; var ly = pos.Y - oy;
-                // prefer tiles where player lies within a plausible tile extent (~49600 cm) of the offset
-                var inExtent = lx >= -10000 && lx <= 70000 && ly >= -10000 && ly <= 70000;
-                var dist = Math.Abs(lx) + Math.Abs(ly);
-                var score = inExtent ? dist : dist + 1e9;
-                if (score < bestDist) { bestDist = score; bestTile = p; }
-            }
-            catch { }
-        }
-        return bestTile ?? candidates.FirstOrDefault();
     }
 
     private void AdjustSelectionHeight()
@@ -1645,66 +1468,33 @@ public sealed class MainForm : Form
     /// </summary>
     private (string Path, byte[] Data, List<TgcPatcher.MarkerMove> Markers, List<TgcPatcher.PositionShift> Shifts)? BuildTgcPatch()
     {
-        if (_map == null || _map.Error != null) return null;
-        var tgcPath = TgcPatcher.FindTgcPath(_loader.Provider, _map.Path);
-        if (tgcPath == null) return null;
-
-        var moves = new List<TgcPatcher.MoveGroup>();
-        foreach (var o in _map.Objects)
-        {
-            if (!o.Edited || o.Deleted) continue;
-            moves.Add(new TgcPatcher.MoveGroup(o.Name, o.X - o.OrigX, o.Y - o.OrigY, o.Z - o.OrigZ));
-        }
-        if (moves.Count == 0) return null;
-
-        try
-        {
-            var root = TgcPatcher.Parse(_loader.ReadMapBytes(tgcPath));
-            var tile = Path.GetFileNameWithoutExtension(_map.Path);
-            var markers = new List<TgcPatcher.MarkerMove>();
-            var shifts = new List<TgcPatcher.PositionShift>();
-            var moved = TgcPatcher.ShiftBuildings(root, tile, moves, markers, shifts);
-            if (moved == 0) return null;
-            return (tgcPath, TgcPatcher.Serialize(root), markers, shifts);
-        }
-        catch (Exception e)
-        {
-            SetStatus($"tgc patch skipped: {e.Message}");
-            return null;
-        }
+        var result = TgcPatchService.Build(
+            _map != null && _map.Error == null,
+            _map?.Path,
+            _loader.Provider,
+            _loader.ReadMapBytes,
+            _map?.Objects ?? (IReadOnlyList<MapObject>)Array.Empty<MapObject>());
+        if (result.Status != null) SetStatus(result.Status);
+        return result.Patch == null ? null : (result.Patch.Path, result.Patch.Data, result.Patch.Markers, result.Patch.Shifts);
     }
 
     /// <summary>
     /// Builds the patch for the cooked tag database (Tagged/Cooked/&lt;region&gt;_Tags.uasset).
-    /// The runtime loads this asset — not the Compiled JSON — so it must carry the same shifts
+    /// The runtime loads this asset - not the Compiled JSON - so it must carry the same shifts
     /// or claim terminals/doors/containers stay at the original position in game.
     /// Returns null when there is nothing to shift or the asset is absent.
     /// </summary>
     private (string Path, byte[] Data, int Patched, int Missing)? BuildCookedTagsPatch(List<TgcPatcher.PositionShift> shifts)
     {
-        if (_map == null || _map.Error != null) return null;
-        var tgcPath = TgcPatcher.FindTgcPath(_loader.Provider, _map.Path);
-        if (tgcPath == null) return null;
-        var cookedPath = TgcPatcher.FindCookedTagsPath(_loader.Provider, tgcPath);
-        if (cookedPath == null) return null;
-
-        try
-        {
-            var data = _loader.ReadMapBytes(cookedPath);
-            var (patched, missing) = TgcPatcher.PatchCookedTags(data, shifts);
-            if (patched == 0)
-            {
-                SetStatus($"cooked tag database patch skipped: no position matched ({missing} missing)");
-                return null;
-            }
-            if (missing > 0) SetStatus($"cooked tag database: {patched} position(s) patched, {missing} not found");
-            return (cookedPath, data, patched, missing);
-        }
-        catch (Exception e)
-        {
-            SetStatus($"cooked tag database patch skipped: {e.Message}");
-            return null;
-        }
+        var mapReady = !(_map == null || _map.Error != null);
+        var result = CookedTagsPatchService.Build(
+            mapReady,
+            _map?.Path,
+            mapReady ? _loader.Provider : null,
+            _loader.ReadMapBytes,
+            shifts);
+        if (result.Status != null) SetStatus(result.Status);
+        return result.Patch == null ? null : (result.Patch.Path, result.Patch.Data, result.Patch.Patched, result.Patch.Missing);
     }
 
     /// <summary>
@@ -1715,65 +1505,16 @@ public sealed class MainForm : Form
     /// </summary>
     private async Task<List<(string Path, byte[] Data)>> BuildSitesUmapPatches(List<TgcPatcher.MarkerMove> markers)
     {
-        var result = new List<(string, byte[])>();
-        if (markers.Count == 0 || _map == null || _map.Error != null) return result;
-
-        // region = first path segment after /maps/ (e.g. "faustite")
-        var p = _map.Path.Replace('\\', '/');
-        var idx = p.IndexOf("/maps/", StringComparison.OrdinalIgnoreCase);
-        if (idx < 0) return result;
-        var rest = p[(idx + "/maps/".Length)..];
-        var slash = rest.IndexOf('/');
-        if (slash <= 0) return result;
-        var region = rest[..slash];
-
-        // region site umaps: naming differs per region (faustite_sites, danburite_site, ...)
-        var candidates = new List<string>();
-        foreach (var f in _loader.Provider.Files.Values)
-        {
-            var fp = f.Path.Replace('\\', '/');
-            if (!fp.EndsWith(".umap", StringComparison.OrdinalIgnoreCase)) continue;
-            if (!fp.Contains("/maps/" + region + "/", StringComparison.OrdinalIgnoreCase)) continue;
-            if (fp.Contains("LOD", StringComparison.OrdinalIgnoreCase)) continue;
-            var name = Path.GetFileNameWithoutExtension(fp);
-            if (!name.StartsWith(region, StringComparison.OrdinalIgnoreCase)) continue;
-            if (!name.Contains("site", StringComparison.OrdinalIgnoreCase)) continue;
-            candidates.Add(fp);
-        }
-        candidates.Sort();
-
-        foreach (var c in candidates)
-        {
-            try
-            {
-                var model = await _loader.LoadMapAsync(c);   // C9: no UI-thread blocking
-                if (model.Error != null) continue;
-                var data = _loader.ReadMapBytes(c);
-                var offX = model.HasWorldTileOffset ? model.WorldTileOffsetX : 0f;
-                var offY = model.HasWorldTileOffset ? model.WorldTileOffsetY : 0f;
-                int patched = 0;
-                foreach (var o in model.Objects)
-                {
-                    if (o.Name == null || !o.HasTransform) continue;
-                    if (!o.Name.Contains("TaggedSitePrimaryBuildingMarker", StringComparison.OrdinalIgnoreCase)) continue;
-                    float wx = o.X + offX, wy = o.Y + offY;
-                    foreach (var mv in markers)
-                    {
-                        if (MathF.Abs(wx - mv.X) > 200f || MathF.Abs(wy - mv.Y) > 200f) continue;
-                        var r = UmapPatcher.PatchLocation(data, o, o.X + mv.Dx, o.Y + mv.Dy, o.Z + mv.Dz);
-                        if (r.Error.Length == 0) patched++;
-                        else SetStatus($"marker patch warning ({Path.GetFileName(c)} {o.Name}): {r.Error}");
-                        break;
-                    }
-                }
-                if (patched > 0) result.Add((c, data));
-            }
-            catch (Exception e)
-            {
-                SetStatus($"site map patch skipped ({Path.GetFileName(c)}): {e.Message}");
-            }
-        }
-        return result;
+        var patchResult = await SitesUmapPatchService.Build(
+            mapReady: _map != null && _map.Error == null,
+            mapPath: _map?.Path,
+            markers: markers,
+            providerFilePaths: _loader.Provider.Files.Values.Select(f => f.Path),
+            loadMapAsync: _loader.LoadMapAsync,
+            readMapBytes: _loader.ReadMapBytes);
+        foreach (var msg in patchResult.StatusMessages)
+            SetStatus(msg);
+        return patchResult.Patches.ToList();
     }
 
     /// <summary>Copies tag-database patch entries (Compiled JSON + cooked asset) into the standalone chunk-1095 pak.</summary>
@@ -1810,79 +1551,31 @@ public sealed class MainForm : Form
             return;
         }
 
-        var failures = new List<string>();
-        var warnings = new List<string>();   // P13: ambiguous multi-hit patches
+        var patchResult = UmapEditPatchService.ApplyEdits(data, edited, _map.Objects);
+        var failures = patchResult.Failures;
+        var warnings = patchResult.Warnings;
+        var carried = patchResult.Carried;
 
-        // name -> object map for owner-frame conversion: child actors nested under a (rotated)
-        // building prefab store transforms relative to it — see UmapPatcher.OwnerLocalLocation.
-        var owners = new Dictionary<string, MapObject>(StringComparer.Ordinal);
-        foreach (var p in _map.Objects)
-            if (!string.IsNullOrEmpty(p.Name) && p.HasTransform && !owners.ContainsKey(p.Name))
-                owners[p.Name] = p;
-        var carried = 0;
+        var issues = ExportIssueReporter.Build(warnings, failures);
+        foreach (var line in issues.WarningStatusLines) SetStatus(line);
 
-        foreach (var o in edited)
-        {
-            if (o.Deleted)
-            {
-                var r = UmapPatcher.PatchErase(data, o);
-                if (r.Error.Length > 0) failures.Add($"{o.Name}: erase: {r.Error}");
-                continue;
-            }
-            if (o.Edited)
-            {
-                var (lx, ly, lz) = UmapPatcher.OwnerLocalLocation(o, owners);
-                if (lx == o.OrigX && ly == o.OrigY && lz == o.OrigZ && (o.X != o.OrigX || o.Y != o.OrigY || o.Z != o.OrigZ))
-                    carried++;
-                var r = UmapPatcher.PatchLocation(data, o, lx, ly, lz);
-                if (r.Error.Length > 0) failures.Add($"{o.Name}: move: {r.Error}");
-                if (r.Warning.Length > 0) warnings.Add($"{o.Name}: move: {r.Warning}");
-            }
-            if (o.EditedRotation)
-            {
-                var r = UmapPatcher.PatchRotation(data, o, o.QX, o.QY, o.QZ, o.QW);
-                if (r.Error.Length > 0) failures.Add($"{o.Name}: rotate: {r.Error}");
-                if (r.Warning.Length > 0) warnings.Add($"{o.Name}: rotate: {r.Warning}");
-            }
-            if (o.EditedScale)
-            {
-                var r = UmapPatcher.PatchScale(data, o, o.SX, o.SY, o.SZ);
-                if (r.Error.Length > 0) failures.Add($"{o.Name}: scale: {r.Error}");
-                if (r.Warning.Length > 0) warnings.Add($"{o.Name}: scale: {r.Warning}");
-            }
-        }
-
-        if (warnings.Count > 0)
-        {
-            foreach (var w in warnings.Take(8)) SetStatus("WARN " + w);
-            if (warnings.Count > 8) SetStatus($"… und {warnings.Count - 8} weitere Warnungen");
-        }
-
-        if (failures.Count > 0)
+        if (issues.FailureDialogMessage != null)
         {
             // P02: never write a silently incomplete mod pak
-            var detail = string.Join(Environment.NewLine, failures.Take(12));
-            if (failures.Count > 12)
-                detail += Environment.NewLine + $"… und {failures.Count - 12} weitere";
             var answer = MessageBox.Show(this,
-                $"{failures.Count} Objekt(e) konnten nicht gepatcht werden:" +
-                Environment.NewLine + Environment.NewLine + detail +
-                Environment.NewLine + Environment.NewLine +
-                "Trotzdem ein unvollständiges Mod-.pak exportieren?",
+                issues.FailureDialogMessage,
                 "Export – Patch-Fehler", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
                 MessageBoxDefaultButton.Button2);
             if (answer != DialogResult.Yes) return;
-            SetStatus($"export: {failures.Count} object(s) unpatched — proceeding by user request");
+            SetStatus(issues.FailureStatusMessage!);
         }
 
         string mountPoint, rel;
         try
         {
-            var pe = _loader.Provider[_map.Path] as CUE4Parse.UE4.Pak.Objects.FPakEntry
-                ?? throw new InvalidOperationException("map is not inside a pak");
-            var mp = ((CUE4Parse.UE4.Pak.PakFileReader)pe.Vfs).MountPoint;
-            mountPoint = mp.StartsWith("../") ? mp : "../../../" + mp;
-            rel = PakWriter.StripMount(_map.Path, mp);
+            var exportPath = PakExportPaths.Resolve(_loader.Provider, _map.Path);
+            mountPoint = exportPath.MountPoint;
+            rel = exportPath.RelativePath;
         }
         catch (Exception e)
         {
@@ -1910,21 +1603,10 @@ public sealed class MainForm : Form
 
             // auto multi-map: moved site markers -> patch region site umap(s) into the same pak
             var siteMaps = await BuildSitesUmapPatches(tgcPatch?.Markers ?? new List<TgcPatcher.MarkerMove>());
-            foreach (var (sp, sd) in siteMaps)
-            {
-                try
-                {
-                    var spe = _loader.Provider[sp] as CUE4Parse.UE4.Pak.Objects.FPakEntry
-                        ?? throw new InvalidOperationException("site map is not inside a pak");
-                    var smp = ((CUE4Parse.UE4.Pak.PakFileReader)spe.Vfs).MountPoint;
-                    smp = smp.StartsWith("../") ? smp : "../../../" + smp;
-                    entries.Add(new PakWriter.Entry { Path = PakWriter.StripMount(sp, smp), Data = sd });
-                }
-                catch (Exception e)
-                {
-                    SetStatus($"site map patch skipped ({Path.GetFileName(sp)}): {e.Message}");
-                }
-            }
+            var sitePakEntries = SitePakEntryBuilder.Build(_loader.Provider, siteMaps);
+            foreach (var msg in sitePakEntries.StatusMessages)
+                SetStatus(msg);
+            entries.AddRange(sitePakEntries.Entries);
 
             PakWriter.Write(dlg.FileName, mountPoint, entries);
 
@@ -1954,32 +1636,11 @@ public sealed class MainForm : Form
             SetStatus($"exported {edited.Count - failures.Count}/{edited.Count:N0} object(s) -> {dlg.FileName}" +
                       (tgcPakPath != null ? $" + tag database (JSON+cooked{(cookedPatched != null ? $", {cookedPatched} position(s)" : "")}) -> {tgcPakPath}" : "") +
                       (siteMaps.Count > 0 ? $" + {siteMaps.Count} site map(s) (auto multi-map)" : ""));
-            var installHint = isChunkPatch
-                ? "To use it in the game, copy the file into the game's Content\\Paks folder as a chunk patch\n" +
-                  "(same folder as pakchunk*.pak, e.g. <game>\\StateOfDecay2\\Content\\Paks).\n" +
-                  "Use the exact chunk-patch filename so SoD2 loads it for this map tile.\n" +
-                  (tgcPakPath != null
-                    ? $"Copy BOTH files: the map patch AND '{MapChunk.GetTgcChunkPakFileName()}' (tag database JSON + cooked asset, chunk 1095).\n"
-                    : "") +
-                  "Remove the file(s) again to revert."
-                : "To use it in the game, copy the file to:\n" +
-                  "%LocalAppData%\\StateOfDecay2\\Saved\\Paks\n" +
-                  "(Steam/Epic mod folder — Win+R: %LocalAppData%\\StateOfDecay2\\Saved\\Paks)";
-            MessageBox.Show(this,
-                $"Mod pak written:\n{dlg.FileName}\n" +
-                (tgcPakPath != null ? $"\nTag database patch (site box/rooms/containers follow the building):\n{tgcPakPath}" +
-                    (cookedPatched != null ? $"\n  cooked asset: {cookedPatched} position(s) shifted{(cookedMissing > 0 ? $", {cookedMissing} not found (check status bar)" : "")}" : "") : "") +
-                (siteMaps.Count > 0 ? $"\nAuto multi-map: {siteMaps.Count} region site map(s) patched (map markers follow):\n{string.Join("\n", siteMaps.Select(m => Path.GetFileName(m.Path)))}\n" : "") +
-                $"\nObjects modified: {edited.Count - failures.Count:N0} / {edited.Count:N0}\n" +
-                (carried > 0 ? $"\nAttached child actor(s) left to follow their building (doors/terminals/containers): {carried}\n" : "") +
-                (failures.Count > 0
-                    ? "\nUn-patched (stayed at original position):\n" + string.Join("\n", failures.Take(8)) + (failures.Count > 8 ? $"\n... and {failures.Count - 8} more" : "")
-                    : "") +
-                "\n\n" + installHint + "\n\n" +
-                "The '_P' suffix makes the game prefer this pak over the original map.",
-                failures.Count > 0 ? "Export complete (with warnings)" : "Export complete",
-                MessageBoxButtons.OK,
-                failures.Count > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+            var summary = ExportSummaryBuilder.Build(new ExportSummaryInput(
+                dlg.FileName, isChunkPatch, tgcPakPath, cookedPatched, cookedMissing,
+                siteMaps, edited.Count, failures.Count, failures, carried));
+            MessageBox.Show(this, summary.Message, summary.Title, MessageBoxButtons.OK,
+                summary.HasWarnings ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
         }
         catch (Exception e)
         {
@@ -2094,32 +1755,13 @@ public sealed class MainForm : Form
         _status.ScrollToCaret();
     }
 
-    private static readonly string[] CompassNames =
-    {
-        "N", "NNO", "NO", "ONO", "O", "OSO", "SO", "SSO",
-        "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW",
-    };
 
-    // +X = Norden, +Y = Osten (im Spiel verifiziert); 16-teilige Windrose.
-    // P22: duplicate of SOD2InGameOverlay/src/overlay.cpp:Compass — keep in sync.
-    private static string CompassDirection(PointF p)
-    {
-        if (MathF.Abs(p.X) < 1f && MathF.Abs(p.Y) < 1f) return "–";
-        double deg = Math.Atan2(p.Y, p.X) * 180.0 / Math.PI;
-        if (deg < 0) deg += 360.0;
-        // AwayFromZero matches C++ std::lround in SOD2InGameOverlay/src/overlay.cpp.
-        return CompassNames[(int)Math.Round(deg / 22.5, MidpointRounding.AwayFromZero) % 16];
-    }
+    private string ObjectFavKey(MapObject o) => FavoritesService.ObjectKey(_map?.Path, o.Name);
 
-    private string ObjectFavKey(MapObject o) => $"{_map?.Path}|{o.Name}";
-
-    private bool IsFavoriteObject(MapObject o) => _session.FavoriteObjects.Contains(ObjectFavKey(o));
+    private bool IsFavoriteObject(MapObject o) => FavoritesService.IsObjectFavorite(_session.FavoriteObjects, _map?.Path, o.Name);
 
     private void SetFavoriteMap(string path, bool fav)
-    {
-        if (fav) { if (!_session.FavoriteMaps.Contains(path)) _session.FavoriteMaps.Add(path); }
-        else _session.FavoriteMaps.Remove(path);
-    }
+        => FavoritesService.SetMapFavorite(_session.FavoriteMaps, path, fav);
 
     private void SyncFavoriteMaps(TreeNodeCollection nodes, bool fav)
     {
@@ -2135,8 +1777,7 @@ public sealed class MainForm : Form
         {
             if (row.DataBoundItem is not MapObject o) continue;
             var key = ObjectFavKey(o);
-            if (fav) { if (!_session.FavoriteObjects.Contains(key)) _session.FavoriteObjects.Add(key); }
-            else _session.FavoriteObjects.Remove(key);
+            FavoritesService.SetObjectFavorite(_session.FavoriteObjects, key, fav);
             count++;
         }
         SaveSessionState();
@@ -2148,15 +1789,16 @@ public sealed class MainForm : Form
 
     private void CopySelectedNames()
     {
-        var names = new List<string>();
-        foreach (DataGridViewRow row in _grid.SelectedRows)
-            if (row.DataBoundItem is MapObject o) names.Add(o.Name);
-        foreach (var parent in _mapTree.Nodes.Cast<TreeNode>())
-            foreach (TreeNode n in parent.Nodes.Cast<TreeNode>())
-                if (n.Checked && n.Tag is string p && p.Length > 0) names.Add(Path.GetFileName(p));
-        names = names.Distinct().ToList();
+        var selectedObjects = _grid.SelectedRows
+            .Cast<DataGridViewRow>()
+            .Select(r => r.DataBoundItem as MapObject);
+        var checkedPaths = _mapTree.Nodes.Cast<TreeNode>()
+            .SelectMany(parent => parent.Nodes.Cast<TreeNode>())
+            .Where(n => n.Checked && n.Tag is string p && p.Length > 0)
+            .Select(n => (string)n.Tag!);
+        var names = SelectionNameCollector.Collect(selectedObjects, checkedPaths);
         if (names.Count == 0) { SetStatus("Nichts ausgewählt — bitte Zeilen oder Karten markieren."); return; }
-        Clipboard.SetText(string.Join(Environment.NewLine, names));
+        Clipboard.SetText(SelectionNameCollector.ToClipboardText(names));
         SetStatus($"{names.Count} Name(n) in die Zwischenablage kopiert.");
     }
 
@@ -2168,26 +1810,7 @@ public sealed class MainForm : Form
         try
         {
             _favList.Items.Clear();
-            var entries = new List<(string Display, string Key, int Kind)>();
-            foreach (var path in _session.FavoriteMaps.Distinct(StringComparer.OrdinalIgnoreCase))
-            {
-                if (string.IsNullOrWhiteSpace(path)) continue;
-                entries.Add(("🗺 " + Path.GetFileName(path), path, 0));
-            }
-            foreach (var key in _session.FavoriteObjects.Distinct(StringComparer.OrdinalIgnoreCase))
-            {
-                if (string.IsNullOrWhiteSpace(key)) continue;
-                var sep = key.IndexOf('|');
-                if (sep <= 0 || sep >= key.Length - 1) continue;
-                var mapPath = key[..sep];
-                var objName = key[(sep + 1)..];
-                entries.Add(("📍 " + objName + " (" + Path.GetFileName(mapPath) + ")", key, 1));
-            }
-            entries.Sort((a, b) =>
-            {
-                var c = string.Compare(a.Display, b.Display, StringComparison.CurrentCultureIgnoreCase);
-                return c != 0 ? c : string.Compare(a.Key, b.Key, StringComparison.OrdinalIgnoreCase);
-            });
+            var entries = FavoritesService.BuildEntries(_session.FavoriteMaps, _session.FavoriteObjects);
             foreach (var e in entries)
             {
                 _favList.Items.Add(e.Display);
@@ -2308,7 +1931,7 @@ public sealed class MainForm : Form
         };
         _infoMode.Text = _controller.EditingEnabled ? $"Modus: {mode}" : "Modus: Nur Ansicht";
         _infoCoords.Text = _lastCursorWorld is { } p
-            ? $"Maus: {p.X / 100:0.#} m N / {p.Y / 100:0.#} m O ({CompassDirection(p)})"
+            ? $"Maus: {p.X / 100:0.#} m N / {p.Y / 100:0.#} m O ({MapDisplayHelpers.CompassDirection(p)})"
             : "Maus: –";
         _infoZoom.Text = $"Zoom: {_canvas.Zoom:0.000}";
         _infoSelection.Text = $"Auswahl: {_controller.Selection.Count}";
