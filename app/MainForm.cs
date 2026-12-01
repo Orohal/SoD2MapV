@@ -92,8 +92,9 @@ public sealed class MainForm : Form
         L10n.Language = L10n.NormalizeLanguage(_session.Language);
         L10n.Load();
 
-        // Restore modified-map markers and the edit history from the last session.
-        foreach (var p in _session.ModifiedMaps) _modifiedMaps.Add(p);
+        // Bundle the one-time startup restore values; keep history refresh dynamic.
+        var restorePlan = SessionRestorePlanner.Create(_session);
+        foreach (var p in restorePlan.ModifiedMaps) _modifiedMaps.Add(p);
 
         Text = $"State of Decay 2 — Map Viewer (v{typeof(MainForm).Assembly.GetName().Version?.ToString(3) ?? "?"})";
         Size = new Size(1400, 900);
@@ -693,13 +694,12 @@ public sealed class MainForm : Form
         };
 
         // restore session (filters + game dir) before first init
-        var restore = SessionRestoreMapper.From(_session);
-        if (!string.IsNullOrWhiteSpace(restore.LastObjectFilter))
-            _search.Text = restore.LastObjectFilter;
-        if (!string.IsNullOrWhiteSpace(restore.LastMapFilter))
-            _mapFilter.Text = restore.LastMapFilter;
-        if (!string.IsNullOrWhiteSpace(restore.LastGameDir) && System.IO.Directory.Exists(restore.LastGameDir))
-            _loader.GameDirectory = restore.LastGameDir!;
+        if (!string.IsNullOrWhiteSpace(restorePlan.ObjectFilter))
+            _search.Text = restorePlan.ObjectFilter;
+        if (!string.IsNullOrWhiteSpace(restorePlan.MapFilter))
+            _mapFilter.Text = restorePlan.MapFilter;
+        if (!string.IsNullOrWhiteSpace(restorePlan.GameDir) && System.IO.Directory.Exists(restorePlan.GameDir))
+            _loader.GameDirectory = restorePlan.GameDir!;
 
         BeginInitGame();
     }
