@@ -1575,33 +1575,14 @@ public sealed class MainForm : Form
     /// </summary>
     private (string Path, byte[] Data, List<TgcPatcher.MarkerMove> Markers, List<TgcPatcher.PositionShift> Shifts)? BuildTgcPatch()
     {
-        if (_map == null || _map.Error != null) return null;
-        var tgcPath = TgcPatcher.FindTgcPath(_loader.Provider, _map.Path);
-        if (tgcPath == null) return null;
-
-        var moves = new List<TgcPatcher.MoveGroup>();
-        foreach (var o in _map.Objects)
-        {
-            if (!o.Edited || o.Deleted) continue;
-            moves.Add(new TgcPatcher.MoveGroup(o.Name, o.X - o.OrigX, o.Y - o.OrigY, o.Z - o.OrigZ));
-        }
-        if (moves.Count == 0) return null;
-
-        try
-        {
-            var root = TgcPatcher.Parse(_loader.ReadMapBytes(tgcPath));
-            var tile = Path.GetFileNameWithoutExtension(_map.Path);
-            var markers = new List<TgcPatcher.MarkerMove>();
-            var shifts = new List<TgcPatcher.PositionShift>();
-            var moved = TgcPatcher.ShiftBuildings(root, tile, moves, markers, shifts);
-            if (moved == 0) return null;
-            return (tgcPath, TgcPatcher.Serialize(root), markers, shifts);
-        }
-        catch (Exception e)
-        {
-            SetStatus($"tgc patch skipped: {e.Message}");
-            return null;
-        }
+        var result = TgcPatchService.Build(
+            _map != null && _map.Error == null,
+            _map?.Path,
+            _loader.Provider,
+            _loader.ReadMapBytes,
+            _map?.Objects ?? (IReadOnlyList<MapObject>)Array.Empty<MapObject>());
+        if (result.Status != null) SetStatus(result.Status);
+        return result.Patch == null ? null : (result.Patch.Path, result.Patch.Data, result.Patch.Markers, result.Patch.Shifts);
     }
 
     /// <summary>
