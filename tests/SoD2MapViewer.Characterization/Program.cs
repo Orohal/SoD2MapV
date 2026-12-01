@@ -152,6 +152,33 @@ internal static class Program
         EditHistoryServiceChecks();
         UmapEditPatchChecks();
         SetMapServiceChecks();
+        LegendBuilderChecks();
+    }
+
+    private static void LegendBuilderChecks()
+    {
+        Console.WriteLine("LegendBuilder (pure semantics):");
+        var objects = new[]
+        {
+            new MapObject { Name = "Z1", ClassName = "Zombie_Controller_C" },
+            new MapObject { Name = "Z2", ClassName = "Zombie_Heavy_C" },
+            new MapObject { Name = "V1", ClassName = "Vehicle_SUV_C" },
+            new MapObject { Name = "C1", ClassName = "SupplyCrate_C" },
+        };
+        var groups = LegendBuilder.Build(objects);
+        var descending = true;
+        for (var i = 1; i < groups.Count; i++)
+            if (groups[i - 1].Count < groups[i].Count) { descending = false; break; }
+        Check("LegendBuilder.Build groups by category + descending count",
+            groups.Count == 3
+            && descending
+            && groups[0] == new LegendGroup("Zombies / Enemies", 2)
+            && groups.Any(g => g == new LegendGroup("Vehicles", 1))
+            && groups.Any(g => g == new LegendGroup("Loot / Containers", 1)),
+            $"groups={string.Join(" | ", groups.Select(g => $"{g.Category}:{g.Count}"))}");
+
+        var empty = LegendBuilder.Build(Array.Empty<MapObject>());
+        Check("LegendBuilder.Build empty input -> no groups", empty.Count == 0, $"count={empty.Count}");
     }
 
     private sealed class TileOffsets : IWorldTileOffsetSource
