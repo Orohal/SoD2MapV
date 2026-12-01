@@ -1233,31 +1233,18 @@ public sealed class MainForm : Form
     private void ApplyFilter()
     {
         if (_map == null) return;
-        var filter = _search.Text?.Trim() ?? "";
-        IEnumerable<MapObject> q = _map.Objects;
-        if (_miFavObjectsOnly != null && _miFavObjectsOnly.Checked)
-            q = q.Where(IsFavoriteObject);
-        if (filter.Length > 0)
-        {
-            q = q.Where(o =>
-                o.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
-                o.ClassName.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
-                o.ComponentClass.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
-                o.MeshPath.Contains(filter, StringComparison.OrdinalIgnoreCase));
-        }
-        _visible = q.ToList();
+        var result = ObjectFilterQuery.Apply(
+            _map.Objects,
+            _search.Text,
+            _miFavObjectsOnly != null && _miFavObjectsOnly.Checked,
+            IsFavoriteObject);
+        _visible = result.Visible.ToList();
 
         // house identification: list all house prefabs of the current view for quick selection
         _houseComboUpdating = true;
         _cmbHouses.Items.Clear();
-        var houses = _visible.Where(ClassCategory.IsHousePrefab).ToList();
-        var fallback = false;
-        if (houses.Count == 0)
-        {
-            // map without house/home-prefixed names: offer all building prefabs instead
-            houses = _visible.Where(ClassCategory.IsPrefabBuilding).ToList();
-            fallback = houses.Count > 0;
-        }
+        var houses = result.HouseObjects;
+        var fallback = result.HouseFallback;
         if (houses.Count == 0)
             _cmbHouses.Items.Add(new HouseItem { Obj = null, Label = "(no prefabs in this view — check object filter / map)" });
         else
