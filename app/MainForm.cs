@@ -1789,15 +1789,16 @@ public sealed class MainForm : Form
 
     private void CopySelectedNames()
     {
-        var names = new List<string>();
-        foreach (DataGridViewRow row in _grid.SelectedRows)
-            if (row.DataBoundItem is MapObject o) names.Add(o.Name);
-        foreach (var parent in _mapTree.Nodes.Cast<TreeNode>())
-            foreach (TreeNode n in parent.Nodes.Cast<TreeNode>())
-                if (n.Checked && n.Tag is string p && p.Length > 0) names.Add(Path.GetFileName(p));
-        names = names.Distinct().ToList();
+        var selectedObjects = _grid.SelectedRows
+            .Cast<DataGridViewRow>()
+            .Select(r => r.DataBoundItem as MapObject);
+        var checkedPaths = _mapTree.Nodes.Cast<TreeNode>()
+            .SelectMany(parent => parent.Nodes.Cast<TreeNode>())
+            .Where(n => n.Checked && n.Tag is string p && p.Length > 0)
+            .Select(n => (string)n.Tag!);
+        var names = SelectionNameCollector.Collect(selectedObjects, checkedPaths);
         if (names.Count == 0) { SetStatus("Nichts ausgewählt — bitte Zeilen oder Karten markieren."); return; }
-        Clipboard.SetText(string.Join(Environment.NewLine, names));
+        Clipboard.SetText(SelectionNameCollector.ToClipboardText(names));
         SetStatus($"{names.Count} Name(n) in die Zwischenablage kopiert.");
     }
 
