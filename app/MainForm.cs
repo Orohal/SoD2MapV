@@ -797,20 +797,19 @@ public sealed class MainForm : Form
     {
         try
         {
-            _session.LastGameDir = _loader.GameDirectory;
-            _session.LastObjectFilter = _search?.Text;
-            _session.LastMapFilter = _mapFilter?.Text;
-            _session.ModifiedMaps = _modifiedMaps.ToList();
-            if (_bottomSplit != null && !_bottomSplit.IsDisposed)
-            {
-                _session.BottomSplitHeight = _bottomSplit.Height;
-                _session.FavSplitDistance = _bottomSplit.SplitterDistance;
-            }
-            if (_map != null) _session.LastMapPath = _map.Path;
             var selected = _controller.Selection;
             var names = selected.Select(o => o.Name).ToList();
-            _session.SelectedNames = names;
-            _session.PrimarySelectedName = names.Count > 0 ? names[0] : null;
+            var capture = new SessionCapture(
+                GameDir: _loader.GameDirectory,
+                ObjectFilter: _search?.Text,
+                MapFilter: _mapFilter?.Text,
+                ModifiedMaps: _modifiedMaps.ToList(),
+                BottomSplitHeight: _bottomSplit != null && !_bottomSplit.IsDisposed ? _bottomSplit.Height : null,
+                FavSplitDistance: _bottomSplit != null && !_bottomSplit.IsDisposed ? _bottomSplit.SplitterDistance : null,
+                MapPath: _map?.Path,
+                SelectedNames: names,
+                PrimarySelectedName: names.Count > 0 ? names[0] : null);
+            SessionCaptureMapper.Apply(_session, capture);
             SessionState.Save(_session);
         }
         catch { }
