@@ -42,13 +42,13 @@ public static class MapDisplayHelpers
     };
 
     // +X = Norden, +Y = Osten (im Spiel verifiziert); 16-teilige Windrose.
-    // P22: duplicate of SOD2InGameOverlay/src/overlay.cpp:Compass — keep in sync.
+    // P22: duplicate of Orohal/SoD2InGameOverlay (src/overlay.cpp:Compass) — keep in sync.
     public static string CompassDirection(PointF p)
     {
         if (MathF.Abs(p.X) < 1f && MathF.Abs(p.Y) < 1f) return "–";
         double deg = Math.Atan2(p.Y, p.X) * 180.0 / Math.PI;
         if (deg < 0) deg += 360.0;
-        // AwayFromZero matches C++ std::lround in SOD2InGameOverlay/src/overlay.cpp.
+        // AwayFromZero matches C++ std::lround in Orohal/SoD2InGameOverlay/src/overlay.cpp.
         return CompassNames[(int)Math.Round(deg / 22.5, MidpointRounding.AwayFromZero) % 16];
     }
 }

@@ -16,6 +16,8 @@ Nativer Windows-Map-Viewer/-Editor für **State of Decay 2** (UE4) — C# / WinF
 
 Details: [Features](#features) · [Repo-Status / Versionshistorie](#repo-status--versionshistorie) · [QA-Bericht](docs/QA-2026-11-30.md)
 
+> **Seitenprojekt:** Das DX11-In-Game-Koordinaten-Overlay ([Orohal/SoD2InGameOverlay](https://github.com/Orohal/SoD2InGameOverlay)) ist ein eigenes Repository und nicht mehr Teil dieses Repos. Die Kompass-Logik ist dort und hier bewusst dupliziert (P22).
+
 ![Beschreibung des Bildes](https://github.com/Orohal/SoD2MapV/blob/main/nexus/sod2MY.jpg)
 ## Features
 
