@@ -151,6 +151,7 @@ internal static class Program
         MapDisplayHelpersChecks();
         EditHistoryServiceChecks();
         UmapEditPatchChecks();
+        SetMapServiceChecks();
     }
 
     private sealed class TileOffsets : IWorldTileOffsetSource
@@ -351,5 +352,104 @@ internal static class Program
             && failed.Failures.Count == 1 && failed.Failures[0].Contains("no transform", StringComparison.Ordinal),
             $"carried={applied.Carried} failures={applied.Failures.Count} warnings={applied.Warnings.Count} " +
             $"erased={erased} bad={failed.Failures.Count}");
+    }
+
+    // Services extracted from the SetMap/Pak code paths. PakExportPaths.Resolve needs a real
+    // DefaultFileProvider, so only its WinForms-free companions are pinned here (StripMount is
+    // already covered by the pak golden above).
+    private static void SetMapServiceChecks()
+    {
+        Console.WriteLine("SetMap/Pak services (pure semantics):");
+        var mapPath = "maps/faustite/faustite/faustite_x2_y3.umap";
+
+        var boxes = new[]
+        {
+            new TgcPatcher.SiteBox { Guid = "11112222", SiteType = "Zombie", Tile = "faustite_x2_y3" },
+            new TgcPatcher.SiteBox { Guid = "33334444", SiteType = "House", Tags = new[] { "Outpostable" }, Tile = "faustite_x4_y5" },
+            new TgcPatcher.SiteBox { Guid = "55556666", SiteType = "Ghost", Tile = "" },
+            new TgcPatcher.SiteBox { Guid = "77778888", SiteType = "Missing", Tile = "trumbull_x9_y9" },
+        };
+        var mapPaths = new[]
+        {
+            "/maps/faustite/faustite/faustite_x2_y3.umap",
+            "/maps/faustite/faustite/faustite_x4_y5.umap",
+            "/maps/trumbull/trumbull/trumbull_x1_y1.umap",
+        };
+        var region = SiteEntryBuilder.BuildForRegion(boxes, mapPaths);
+        var sorted = region.Count == 2 && string.Compare(
+            region[0].Label.StartsWith("OUT ", StringComparison.Ordinal) ? region[0].Label[4..] : region[0].Label,
+            region[1].Label.StartsWith("OUT ", StringComparison.Ordinal) ? region[1].Label[4..] : region[1].Label,
+            StringComparison.OrdinalIgnoreCase) < 0;
+        Check("SiteEntryBuilder.BuildForRegion tile path/label prefix/sort/skip",
+            sorted
+            && region[0].Label == "OUT House (33334444)  @ faustite_x4_y5"
+            && region[0].Tile == "/maps/faustite/faustite/faustite_x4_y5.umap" && region[0].Index == 1
+            && region[1].Label == "Zombie (11112222)  @ faustite_x2_y3"
+            && region[1].Tile == "/maps/faustite/faustite/faustite_x2_y3.umap" && region[1].Index == 0,
+            $"count={region.Count} labels={string.Join(" | ", region.Select(e => e.Label))}");
+
+        var siteIn = new TgcPatcher.SiteBox
+        {
+            Guid = "aabbccdd", SiteType = "House", Tags = new[] { "Outpostable" },
+            Tile = "faustite_x2_y3", X = 100000f, Y = 200000f, ExtentX = 5000f, ExtentY = 5000f,
+        };
+        var siteEmpty = new TgcPatcher.SiteBox
+        {
+            Guid = "eeff0011", SiteType = "Garage", Tile = "faustite_x2_y3",
+            X = 102000f, Y = 200000f, ExtentX = 10f, ExtentY = 10f,
+        };
+        var siteOtherTile = new TgcPatcher.SiteBox
+        {
+            Guid = "22334455", SiteType = "Tower", Tile = "faustite_x9_y9",
+            X = 100000f, Y = 200000f, ExtentX = 5000f, ExtentY = 5000f,
+        };
+        var tileObjects = new[]
+        {
+            new MapObject { Name = "Inside", HasTransform = true, X = 101000f, Y = 200000f },
+            new MapObject { Name = "NoTransform", X = 101000f, Y = 200000f },
+            new MapObject { Name = "Deleted", HasTransform = true, Deleted = true, X = 101000f, Y = 200000f },
+        };
+        var tile = SiteEntryBuilder.BuildForTile(
+            new[] { siteIn, siteEmpty, siteOtherTile }, tileObjects, "faustite_x2_y3", 0f, 0f);
+        Check("SiteEntryBuilder.BuildForTile label/count + empty box/other tile skip",
+            tile.Count == 1 && tile[0].Label == "OUT House (aabbccdd)  1 obj"
+            && tile[0].Index == 0 && tile[0].Tile == "",
+            $"count={tile.Count} labels={string.Join(" | ", tile.Select(e => e.Label))}");
+
+        var withoutBg = MapStatusBuilder.Build(new MapStatusInput(
+            mapPath, 12, 345, 2, 1234, "Faustite", "bg_faustite",
+            false, 0f, 0f, false, 0f, 0f, 0f, 0f, "boom"));
+        var withoutError = MapStatusBuilder.Build(new MapStatusInput(
+            mapPath, 12, 345, 2, 1234, "Faustite", "bg_faustite",
+            false, 0f, 0f, false, 0f, 0f, 0f, 0f, null));
+        Check("MapStatusBuilder.Build without bg map: objects/background/ERROR suffix",
+            withoutBg.StartsWith(
+                "map: faustite_x2_y3.umap  |  345 Objekte  |  Hintergrund: Faustite (bg_faustite)",
+                StringComparison.Ordinal)
+            && withoutBg.EndsWith("  |  ERROR: boom", StringComparison.Ordinal)
+            && !withoutBg.Contains("WorldRect", StringComparison.Ordinal)
+            && !withoutError.Contains("ERROR:", StringComparison.Ordinal),
+            $"withError={withoutBg} noError={withoutError}");
+
+        var withBg = MapStatusBuilder.Build(new MapStatusInput(
+            mapPath, 12, 42, -3, 42, "Faustite", "bg_faustite",
+            true, 12300f, -67800f, true, -100f, 200f, 300f, 400f, null));
+        Check("MapStatusBuilder.Build with bg map: WorldRect/offset/negative failure clamp",
+            withBg.Contains("exports: 12  objects: 42", StringComparison.Ordinal)
+            && withBg.Contains("without position: 0", StringComparison.Ordinal)
+            && withBg.Contains("WorldRect X -100..200 Y 300..400", StringComparison.Ordinal)
+            && withBg.Contains("Verankerung: automatisch (Tile-Offset 123,-678 m)", StringComparison.Ordinal)
+            && !withBg.Contains("ERROR:", StringComparison.Ordinal)
+            && !withBg.Contains("kein Kachel-Offset", StringComparison.Ordinal),
+            $"status={withBg}");
+
+        var noOffset = MapStatusBuilder.Build(new MapStatusInput(
+            mapPath, 12, 42, 0, 42, "Faustite", "bg_faustite",
+            false, 0f, 0f, true, -100f, 200f, 300f, 400f, null));
+        Check("MapStatusBuilder.Build bg map without tile offset: hint",
+            noOffset.Contains("Verankerung: automatisch", StringComparison.Ordinal)
+            && !noOffset.Contains("Tile-Offset", StringComparison.Ordinal)
+            && noOffset.Contains("kein Kachel-Offset (kein WorldTileInfo)", StringComparison.Ordinal),
+            $"status={noOffset}");
     }
 }
