@@ -1721,21 +1721,10 @@ public sealed class MainForm : Form
 
             // auto multi-map: moved site markers -> patch region site umap(s) into the same pak
             var siteMaps = await BuildSitesUmapPatches(tgcPatch?.Markers ?? new List<TgcPatcher.MarkerMove>());
-            foreach (var (sp, sd) in siteMaps)
-            {
-                try
-                {
-                    var spe = _loader.Provider[sp] as CUE4Parse.UE4.Pak.Objects.FPakEntry
-                        ?? throw new InvalidOperationException("site map is not inside a pak");
-                    var smp = ((CUE4Parse.UE4.Pak.PakFileReader)spe.Vfs).MountPoint;
-                    smp = smp.StartsWith("../") ? smp : "../../../" + smp;
-                    entries.Add(new PakWriter.Entry { Path = PakWriter.StripMount(sp, smp), Data = sd });
-                }
-                catch (Exception e)
-                {
-                    SetStatus($"site map patch skipped ({Path.GetFileName(sp)}): {e.Message}");
-                }
-            }
+            var sitePakEntries = SitePakEntryBuilder.Build(_loader.Provider, siteMaps);
+            foreach (var msg in sitePakEntries.StatusMessages)
+                SetStatus(msg);
+            entries.AddRange(sitePakEntries.Entries);
 
             PakWriter.Write(dlg.FileName, mountPoint, entries);
 
