@@ -1606,35 +1606,21 @@ public sealed class MainForm : Form
 
     /// <summary>
     /// Builds the patch for the cooked tag database (Tagged/Cooked/&lt;region&gt;_Tags.uasset).
-    /// The runtime loads this asset — not the Compiled JSON — so it must carry the same shifts
+    /// The runtime loads this asset - not the Compiled JSON - so it must carry the same shifts
     /// or claim terminals/doors/containers stay at the original position in game.
     /// Returns null when there is nothing to shift or the asset is absent.
     /// </summary>
     private (string Path, byte[] Data, int Patched, int Missing)? BuildCookedTagsPatch(List<TgcPatcher.PositionShift> shifts)
     {
-        if (_map == null || _map.Error != null) return null;
-        var tgcPath = TgcPatcher.FindTgcPath(_loader.Provider, _map.Path);
-        if (tgcPath == null) return null;
-        var cookedPath = TgcPatcher.FindCookedTagsPath(_loader.Provider, tgcPath);
-        if (cookedPath == null) return null;
-
-        try
-        {
-            var data = _loader.ReadMapBytes(cookedPath);
-            var (patched, missing) = TgcPatcher.PatchCookedTags(data, shifts);
-            if (patched == 0)
-            {
-                SetStatus($"cooked tag database patch skipped: no position matched ({missing} missing)");
-                return null;
-            }
-            if (missing > 0) SetStatus($"cooked tag database: {patched} position(s) patched, {missing} not found");
-            return (cookedPath, data, patched, missing);
-        }
-        catch (Exception e)
-        {
-            SetStatus($"cooked tag database patch skipped: {e.Message}");
-            return null;
-        }
+        var mapReady = !(_map == null || _map.Error != null);
+        var result = CookedTagsPatchService.Build(
+            mapReady,
+            _map?.Path,
+            mapReady ? _loader.Provider : null,
+            _loader.ReadMapBytes,
+            shifts);
+        if (result.Status != null) SetStatus(result.Status);
+        return result.Patch == null ? null : (result.Patch.Path, result.Patch.Data, result.Patch.Patched, result.Patch.Missing);
     }
 
     /// <summary>
