@@ -2055,15 +2055,12 @@ public sealed class MainForm : Form
         return CompassNames[(int)Math.Round(deg / 22.5, MidpointRounding.AwayFromZero) % 16];
     }
 
-    private string ObjectFavKey(MapObject o) => $"{_map?.Path}|{o.Name}";
+    private string ObjectFavKey(MapObject o) => FavoritesService.ObjectKey(_map?.Path, o.Name);
 
-    private bool IsFavoriteObject(MapObject o) => _session.FavoriteObjects.Contains(ObjectFavKey(o));
+    private bool IsFavoriteObject(MapObject o) => FavoritesService.IsObjectFavorite(_session.FavoriteObjects, _map?.Path, o.Name);
 
     private void SetFavoriteMap(string path, bool fav)
-    {
-        if (fav) { if (!_session.FavoriteMaps.Contains(path)) _session.FavoriteMaps.Add(path); }
-        else _session.FavoriteMaps.Remove(path);
-    }
+        => FavoritesService.SetMapFavorite(_session.FavoriteMaps, path, fav);
 
     private void SyncFavoriteMaps(TreeNodeCollection nodes, bool fav)
     {
@@ -2079,8 +2076,7 @@ public sealed class MainForm : Form
         {
             if (row.DataBoundItem is not MapObject o) continue;
             var key = ObjectFavKey(o);
-            if (fav) { if (!_session.FavoriteObjects.Contains(key)) _session.FavoriteObjects.Add(key); }
-            else _session.FavoriteObjects.Remove(key);
+            FavoritesService.SetObjectFavorite(_session.FavoriteObjects, key, fav);
             count++;
         }
         SaveSessionState();
@@ -2112,26 +2108,7 @@ public sealed class MainForm : Form
         try
         {
             _favList.Items.Clear();
-            var entries = new List<(string Display, string Key, int Kind)>();
-            foreach (var path in _session.FavoriteMaps.Distinct(StringComparer.OrdinalIgnoreCase))
-            {
-                if (string.IsNullOrWhiteSpace(path)) continue;
-                entries.Add(("🗺 " + Path.GetFileName(path), path, 0));
-            }
-            foreach (var key in _session.FavoriteObjects.Distinct(StringComparer.OrdinalIgnoreCase))
-            {
-                if (string.IsNullOrWhiteSpace(key)) continue;
-                var sep = key.IndexOf('|');
-                if (sep <= 0 || sep >= key.Length - 1) continue;
-                var mapPath = key[..sep];
-                var objName = key[(sep + 1)..];
-                entries.Add(("📍 " + objName + " (" + Path.GetFileName(mapPath) + ")", key, 1));
-            }
-            entries.Sort((a, b) =>
-            {
-                var c = string.Compare(a.Display, b.Display, StringComparison.CurrentCultureIgnoreCase);
-                return c != 0 ? c : string.Compare(a.Key, b.Key, StringComparison.OrdinalIgnoreCase);
-            });
+            var entries = FavoritesService.BuildEntries(_session.FavoriteMaps, _session.FavoriteObjects);
             foreach (var e in entries)
             {
                 _favList.Items.Add(e.Display);
