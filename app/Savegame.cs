@@ -1654,7 +1654,7 @@ public static class Savegame
             "StateOfDecay2", "Saved", "Steam");
         if (!Directory.Exists(baseDir)) return Array.Empty<FileInfo>();
         return Directory.EnumerateFiles(baseDir, "SaveGame_*.sav", SearchOption.AllDirectories)
-            .Where(f => f.Replace('/', '\\').Contains("\\Release\\"))
+            .Where(f => f.Replace('/', '\\').Contains("\\Release\\", StringComparison.OrdinalIgnoreCase))
             .Select(f => new FileInfo(f))
             .OrderByDescending(f => f.LastWriteTime)
             .ToArray();

@@ -53,5 +53,9 @@ public static class Calibration
         catch (Exception ex) { AppLog.Warn("Calibration.Load", ex); }
     }
 
-    private static string Norm(string p) => Path.GetFullPath(p).ToLowerInvariant();
+    private static string Norm(string p)
+    {
+        try { return Path.GetFullPath(p).ToLowerInvariant(); }
+        catch { return p.ToLowerInvariant(); }
+    }
 }

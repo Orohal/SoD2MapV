@@ -74,13 +74,24 @@ public static class UpdateChecker
             var parsed = ParseVersion(tag);
             if (parsed is null) return (null, $"Release-Tag nicht lesbar: {tag}");
             // Nur GitHub-URLs öffnen — kein fremder Link aus der API.
-            if (!url.StartsWith("https://github.com/Orohal/SoD2MapV/releases", StringComparison.OrdinalIgnoreCase))
-                url = "https://github.com/Orohal/SoD2MapV/releases";
+            if (!TryReleaseUrl(url, out var fixedUrl)) url = fixedUrl;
             return (new UpdateInfo(parsed.ToString(3), url, published), null);
         }
         catch (Exception ex)
         {
             return (null, ex.Message);
         }
+    }
+
+    private static bool TryReleaseUrl(string? url, out string fixedUrl)
+    {
+        fixedUrl = "https://github.com/Orohal/SoD2MapV/releases";
+        if (string.IsNullOrWhiteSpace(url)) return false;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
+        if (!string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase)) return false;
+        var path = uri.AbsolutePath;
+        if (!path.StartsWith("/Orohal/SoD2MapV/releases", StringComparison.OrdinalIgnoreCase)) return false;
+        fixedUrl = url;
+        return true;
     }
 }

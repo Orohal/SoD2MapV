@@ -17,7 +17,19 @@ internal static class AppLog
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(LogPath)!);
+            var dir = Path.GetDirectoryName(LogPath)!;
+            Directory.CreateDirectory(dir);
+            // Simple rotation: one generation, max ~1 MiB.
+            if (File.Exists(LogPath))
+            {
+                var info = new FileInfo(LogPath);
+                if (info.Length > 1024 * 1024)
+                {
+                    var old = LogPath + ".old";
+                    try { if (File.Exists(old)) File.Delete(old); } catch { }
+                    try { File.Move(LogPath, old); } catch { }
+                }
+            }
             File.AppendAllText(LogPath,
                 $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {context}: " +
                 $"{ex.GetType().Name}: {ex.Message}{Environment.NewLine}");

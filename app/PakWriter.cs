@@ -41,51 +41,66 @@ public static class PakWriter
     public static Result Write(string outputPath, string mountPoint, IEnumerable<Entry> files)
     {
         var res = new Result();
-        using var fs = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.None);
-        using var bw = new BinaryWriter(fs);
-
-        // --- data section: raw bytes, back to back (uncompressed, no inline headers) ---
-        foreach (var e in files)
+        var dir = Path.GetDirectoryName(Path.GetFullPath(outputPath))!;
+        Directory.CreateDirectory(dir);
+        // Atomic: build in a uniquely named staging file on the same volume, then swap in.
+        var staged = Path.Combine(dir, "." + Path.GetFileName(outputPath) + ".stage-" + Guid.NewGuid().ToString("N"));
+        try
         {
-            e.Offset = fs.Position;
-            bw.Write(e.Data);
-            res.Entries.Add(e);
-        }
+            using var fs = new FileStream(staged, FileMode.Create, FileAccess.Write, FileShare.None);
+            using var bw = new BinaryWriter(fs);
 
-        // --- index section (built in memory so we can hash exactly what we write) ---
-        var indexStart = fs.Position;
-        byte[] indexBytes;
-        using (var ms = new MemoryStream())
-        using (var iw = new BinaryWriter(ms))
-        {
-            WriteFString(iw, mountPoint);
-            iw.Write(res.Entries.Count);
-            foreach (var e in res.Entries)
+            // --- data section: raw bytes, back to back (uncompressed, no inline headers) ---
+            foreach (var e in files)
             {
-                WriteFString(iw, e.Path);
-                iw.Write(e.Offset);                       // Offset (data start; SoD2 StructSize=0 quirk)
-                iw.Write((long)e.Data.Length);            // CompressedSize
-                iw.Write((long)e.Data.Length);            // UncompressedSize
-                iw.Write(0);                              // ECompressionFlags: COMPRESS_None
-                iw.Write(Sha1(e.Data));                   // 20-byte entry hash
-                iw.Write((byte)0);                        // Flags: not encrypted, not deleted
-                iw.Write(0u);                             // CompressionBlockSize (unused for None)
+                e.Offset = fs.Position;
+                bw.Write(e.Data);
+                res.Entries.Add(e);
             }
-            iw.Flush();
-            indexBytes = ms.ToArray();
-        }
-        bw.Write(indexBytes);
-        res.IndexOffset = indexStart;
-        res.IndexSize = indexBytes.Length;
 
-        // --- FPakInfo tail (44 bytes, SoD2 layout) ---
-        bw.Write(PakMagic);
-        bw.Write(Sod2VersionWord);
-        bw.Write(res.IndexOffset);
-        bw.Write(res.IndexSize);
-        bw.Write(Sha1(indexBytes));
-        bw.Flush();
-        res.FileSize = fs.Position;
+            // --- index section (built in memory so we can hash exactly what we write) ---
+            var indexStart = fs.Position;
+            byte[] indexBytes;
+            using (var ms = new MemoryStream())
+            using (var iw = new BinaryWriter(ms))
+            {
+                WriteFString(iw, mountPoint);
+                iw.Write(res.Entries.Count);
+                foreach (var e in res.Entries)
+                {
+                    WriteFString(iw, e.Path);
+                    iw.Write(e.Offset);                       // Offset (data start; SoD2 StructSize=0 quirk)
+                    iw.Write((long)e.Data.Length);            // CompressedSize
+                    iw.Write((long)e.Data.Length);            // UncompressedSize
+                    iw.Write(0);                              // ECompressionFlags: COMPRESS_None
+                    iw.Write(Sha1(e.Data));                   // 20-byte entry hash
+                    iw.Write((byte)0);                        // Flags: not encrypted, not deleted
+                    iw.Write(0u);                             // CompressionBlockSize (unused for None)
+                }
+                iw.Flush();
+                indexBytes = ms.ToArray();
+            }
+            bw.Write(indexBytes);
+            res.IndexOffset = indexStart;
+            res.IndexSize = indexBytes.Length;
+
+            // --- FPakInfo tail (44 bytes, SoD2 layout) ---
+            bw.Write(PakMagic);
+            bw.Write(Sod2VersionWord);
+            bw.Write(res.IndexOffset);
+            bw.Write(res.IndexSize);
+            bw.Write(Sha1(indexBytes));
+            bw.Flush();
+            res.FileSize = fs.Position;
+        }
+        catch
+        {
+            try { if (File.Exists(staged)) File.Delete(staged); } catch { }
+            throw;
+        }
+        // Atomic swap (same volume → NTFS atomic).
+        try { File.Replace(staged, outputPath, null, ignoreMetadataErrors: true); }
+        finally { try { if (File.Exists(staged)) File.Delete(staged); } catch { } }
         return res;
     }
 
