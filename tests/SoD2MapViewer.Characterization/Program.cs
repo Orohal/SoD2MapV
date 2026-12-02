@@ -2,6 +2,7 @@
 // These are golden-master checks, not aspirational tests — do not "improve" them
 // during the extraction. Exit code 0 = all recorded behaviour still holds.
 using System.Drawing;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using SoD2MapViewer;
@@ -40,6 +41,7 @@ internal static class Program
         ExtractedServicesChecks();
         RemainingServiceChecks();
         MainFormExtractionChecks();
+        CharacterPositionExtractionChecks();
 
         Console.WriteLine();
         Console.WriteLine($"Ergebnis: {_passed} bestanden, {_failed} fehlgeschlagen");
@@ -867,5 +869,104 @@ internal static class Program
             && skipped.Status == "no editable objects in selection"
             && onlyDeleted.Z == 10f,
             $"changes={skipped.Changes.Count} status={skipped.Status}");
+    }
+
+    // Golden checks for P4: the save picker choice and the pure player-position
+    // calculation/status text, recorded against MainForm.ShowCharacterPosition.
+    private static void CharacterPositionExtractionChecks()
+    {
+        Console.WriteLine("Character position services (pure semantics):");
+        SaveCandidateSelectorChecks();
+        CharacterPositionResolverChecks();
+    }
+
+    private static void SaveCandidateSelectorChecks()
+    {
+        var first = (Path: Path.Combine(Path.GetTempPath(), "one.sav"), Directory: Path.GetTempPath());
+        var second = (Path: Path.Combine(Path.GetTempPath(), "two.sav"), Directory: Path.GetTempPath());
+
+        var dialogCalls = 0;
+        var none = SaveCandidateSelector.Choose(Array.Empty<(string, string?)>(), () => { dialogCalls++; return null; });
+        Check("SaveCandidateSelector 0 saves -> picker still called, no path/status",
+            none.Path is null && none.Status is null && dialogCalls == 1,
+            $"path={none.Path} status={none.Status} calls={dialogCalls}");
+
+        dialogCalls = 0;
+        var one = SaveCandidateSelector.Choose(new[] { first }, () => { dialogCalls++; return second.Path; });
+        Check("SaveCandidateSelector 1 save -> direct path, picker not called",
+            one.Path == first.Path && one.Status is null && dialogCalls == 0,
+            $"path={one.Path} status={one.Status} calls={dialogCalls}");
+
+        dialogCalls = 0;
+        var many = SaveCandidateSelector.Choose(new[] { first, second }, () => { dialogCalls++; return second.Path; });
+        Check("SaveCandidateSelector n saves -> picked path from dialog delegate",
+            many.Path == second.Path && many.Status is null && dialogCalls == 1,
+            $"path={many.Path} calls={dialogCalls}");
+
+        var cancelled = SaveCandidateSelector.Choose(new[] { first, second }, () => null);
+        Check("SaveCandidateSelector cancel -> no path, no status (caller just returns)",
+            cancelled.Path is null && cancelled.Status is null,
+            $"path={cancelled.Path} status={cancelled.Status}");
+    }
+
+    private static void CharacterPositionResolverChecks()
+    {
+        // The original interpolates with the current culture's 0.# format.
+        var culture = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        try
+        {
+            var alpha = Path.Combine(Path.GetTempPath(), "Alpha.sav");
+            var noCal = CharacterPositionResolver.Resolve(
+                (1234f, -500f, 2500f, "Foot"), alpha, null,
+                "/maps/a.umap", "/MAPS/A.UMAP");
+            Check("CharacterPositionResolver calibration null -> zero shift, calibration note, case-insensitive map match",
+                noCal.WorldX == 1234f && noCal.WorldY == -500f && noCal.WorldZ == 2500f
+                && !noCal.HasCalibration
+                && noCal.Status == "Character: save(12.3, -5, 25) m, world(12.3, -5, 25) m, map=Foot, save=Alpha.sav (keine Kalibrierung — evtl. versetzt; wie bei Fahrzeug-Injektion kalibrieren)",
+                noCal.Status);
+
+            var positive = CharacterPositionResolver.Resolve(
+                (1000f, 2000f, 3000f, "Zombie"), Path.Combine(Path.GetTempPath(), "Bravo.sav"),
+                (100d, 200d, -300d), "/maps/b.umap", "/maps/b.umap");
+            Check("CharacterPositionResolver positive shift -> world = save - shift",
+                positive.WorldX == 900f && positive.WorldY == 1800f && positive.WorldZ == 3300f
+                && positive.HasCalibration
+                && positive.Status == "Character: save(10, 20, 30) m, world(9, 18, 33) m, map=Zombie, save=Bravo.sav",
+                positive.Status);
+
+            var negative = CharacterPositionResolver.Resolve(
+                (1000f, 2000f, 3000f, "Zombie"), Path.Combine(Path.GetTempPath(), "Charlie.sav"),
+                (-100d, -250d, 150d), "/maps/b.umap", "/maps/b.umap");
+            Check("CharacterPositionResolver negative shift -> world = save - (-shift)",
+                negative.WorldX == 1100f && negative.WorldY == 2250f && negative.WorldZ == 2850f
+                && negative.Status == "Character: save(10, 20, 30) m, world(11, 22.5, 28.5) m, map=Zombie, save=Charlie.sav",
+                negative.Status);
+
+            var ambiguous = CharacterPositionResolver.Resolve(
+                (0f, 0f, 0f, "Unknown"), Path.Combine(Path.GetTempPath(), "Delta.sav"),
+                (0d, 0d, 0d), null, null);
+            Check("CharacterPositionResolver bestMap null -> ambiguous-map hint, no calibration note",
+                ambiguous.BestMap is null
+                && ambiguous.Status == "Character: save(0, 0, 0) m, world(0, 0, 0) m, map=Unknown, save=Delta.sav (passende Karte nicht eindeutig gefunden)",
+                ambiguous.Status);
+
+            var otherMap = CharacterPositionResolver.Resolve(
+                (500f, 500f, 500f, "Survivor"), Path.Combine(Path.GetTempPath(), "Echo.sav"),
+                (50d, 50d, 50d), "/maps/old.umap", "/maps/new.umap");
+            Check("CharacterPositionResolver bestMap != current map -> no hint (caller auto-loads it)",
+                otherMap.BestMap == "/maps/new.umap"
+                && otherMap.Status == "Character: save(5, 5, 5) m, world(4.5, 4.5, 4.5) m, map=Survivor, save=Echo.sav",
+                otherMap.Status);
+
+            var formats = CharacterPositionResolver.Resolve(
+                (1234f, -1234f, 999f, "Vehicle_C"), Path.Combine(Path.GetTempPath(), "Foxtrot.sav"),
+                (34d, 0d, 0d), "/maps/x.umap", "/maps/x.umap");
+            Check("CharacterPositionResolver 0.# formats + filename + archetype",
+                formats.WorldX == 1200f
+                && formats.Status == "Character: save(12.3, -12.3, 10) m, world(12, -12.3, 10) m, map=Vehicle_C, save=Foxtrot.sav",
+                formats.Status);
+        }
+        finally { CultureInfo.CurrentCulture = culture; }
     }
 }

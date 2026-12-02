@@ -1289,12 +1289,10 @@ public sealed class MainForm : Form
                 return;
             }
             var saves = Savegame.FindSavegames();
-            string? savPath = null;
-            if (saves.Length == 1)
-            {
-                savPath = saves[0].FullName;
-            }
-            else
+            var candidates = saves
+                .Select(s => (Path: s.FullName, Directory: Path.GetDirectoryName(s.FullName)))
+                .ToArray();
+            var choice = SaveCandidateSelector.Choose(candidates, () =>
             {
                 using var dlg = new OpenFileDialog
                 {
@@ -1303,10 +1301,11 @@ public sealed class MainForm : Form
                     CheckFileExists = true,
                 };
                 if (saves.Length > 0)
-                    dlg.InitialDirectory = Path.GetDirectoryName(saves[0].FullName);
-                if (dlg.ShowDialog(this) != DialogResult.OK) return;
-                savPath = dlg.FileName;
-            }
+                    dlg.InitialDirectory = candidates[0].Directory;
+                return dlg.ShowDialog(this) == DialogResult.OK ? dlg.FileName : null;
+            });
+            if (choice.Path == null) return; // cancelled picker: original returned without a status
+            var savPath = choice.Path;
 
             var pos = Savegame.GetPlayerPosition(savPath);
             if (pos == null)
@@ -1325,12 +1324,14 @@ public sealed class MainForm : Form
                 SelectTreeNodeForMapPath(bestMap);
             }
 
-            var (sx, sy, sz, arch) = pos.Value; // save coords, cm
             var cal = Calibration.Get(savPath);
-            double dx = cal?.ShiftX ?? 0, dy = cal?.ShiftY ?? 0, dz = cal?.ShiftZ ?? 0; // shift cm: save = world + shift => world = save - shift
-            var wx = (float)(sx - dx);
-            var wy = (float)(sy - dy);
-            var wz = (float)(sz - dz);
+            var resolved = CharacterPositionResolver.Resolve(
+                pos.Value, savPath,
+                cal == null ? null : (cal.ShiftX, cal.ShiftY, cal.ShiftZ),
+                _map?.Path, bestMap);
+            var wx = resolved.WorldX;
+            var wy = resolved.WorldY;
+            var wz = resolved.WorldZ;
             _canvas.PlayerWorldPos = new System.Drawing.PointF(wx, wy);
             _canvas.PlayerWorldZCm = wz;
             _canvas.PlayerLabel = "Player";
@@ -1338,9 +1339,7 @@ public sealed class MainForm : Form
             // canvas centers/edits in tile-local coords for tiled maps (world = local + offset)
             _canvas.CenterOn(wx - _canvas.MapWorldOffsetX, wy - _canvas.MapWorldOffsetY);
             _canvas.Invalidate();
-            var calNote = cal == null ? " (keine Kalibrierung — evtl. versetzt; wie bei Fahrzeug-Injektion kalibrieren)" : "";
-            var mapNote = bestMap != null && string.Equals(_map?.Path, bestMap, StringComparison.OrdinalIgnoreCase) ? "" : (bestMap == null ? " (passende Karte nicht eindeutig gefunden)" : "");
-            SetStatus($"Character: save({sx / 100:0.#}, {sy / 100:0.#}, {sz / 100:0.#}) m, world({wx / 100:0.#}, {wy / 100:0.#}, {wz / 100:0.#}) m, map={arch}, save={Path.GetFileName(savPath)}{calNote}{mapNote}");
+            SetStatus(resolved.Status);
         }
         catch (Exception ex)
         {
