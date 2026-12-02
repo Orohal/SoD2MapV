@@ -1634,19 +1634,14 @@ public sealed class MainForm : Form
         _syncingSelection = true;
         try
         {
-            var indices = new List<int>(selected.Count);
-            foreach (var o in selected)
-            {
-                var idx = _visible.IndexOf(o);
-                if (idx >= 0) indices.Add(idx);
-            }
-            _canvas.SetSelectionIndices(indices);
+            var mapped = SelectionIndexMapper.FromObjects(selected, _visible);
+            _canvas.SetSelectionIndices(mapped.Indices);
             _grid.ClearSelection();
-            foreach (var idx in indices)
+            foreach (var idx in mapped.Indices)
             {
                 if (idx >= _grid.Rows.Count) continue;
                 _grid.Rows[idx].Selected = true;
-                if (idx == indices[0])
+                if (idx == mapped.PrimaryIndex)
                 {
                     _grid.FirstDisplayedScrollingRowIndex = Math.Max(0, idx - 8);
                     var nameCol = _grid.Columns["X"] ?? _grid.Columns[0];
@@ -1663,17 +1658,16 @@ public sealed class MainForm : Form
     private void GridSelection(object? sender, EventArgs e)
     {
         if (_syncingSelection) return;
-        var selected = _grid.SelectedRows
+        var rows = _grid.SelectedRows
             .Cast<DataGridViewRow>()
             .Where(r => r.Index >= 0 && r.Index < _visible.Count)
-            .Select(r => r.DataBoundItem as MapObject)
-            .Where(o => o is not null)
-            .Select(o => o!)
+            .Select(r => (Index: r.Index, Obj: r.DataBoundItem as MapObject))
             .ToList();
-        var primary = _grid.CurrentRow is { } row && row.Index < _visible.Count
-            ? row.DataBoundItem as MapObject
-            : selected.FirstOrDefault();
-        _controller.SetSelection(selected, primary);
+        (int Index, MapObject? Obj)? currentRow = _grid.CurrentRow is { } row && row.Index < _visible.Count
+            ? (row.Index, row.DataBoundItem as MapObject)
+            : null;
+        var mapped = SelectionIndexMapper.FromGrid(rows, currentRow, _visible);
+        _controller.SetSelection(mapped.Selected, mapped.Primary);
     }
 
     private void SetStatus(string text)

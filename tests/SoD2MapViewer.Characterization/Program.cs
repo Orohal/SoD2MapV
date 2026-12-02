@@ -762,6 +762,69 @@ internal static class Program
         EventLogBufferChecks();
         SelectionRestoreResolverChecks();
         HeightEditPlannerChecks();
+        SelectionIndexMapperChecks();
+    }
+
+    private static void SelectionIndexMapperChecks()
+    {
+        var a = new MapObject { Name = "A" };
+        var b = new MapObject { Name = "B" };
+        var c = new MapObject { Name = "C" };
+        var visible = new[] { a, b, c };
+
+        var mapped = SelectionIndexMapper.FromObjects(new[] { c, a }, visible);
+        Check("SelectionIndexMapper.FromObjects keeps selection order",
+            mapped.Indices.SequenceEqual(new[] { 2, 0 }),
+            $"indices={string.Join(",", mapped.Indices)}");
+
+        var twin = new MapObject { Name = "A" }; // same name, different reference
+        var skipped = SelectionIndexMapper.FromObjects(new[] { twin, b }, visible);
+        Check("SelectionIndexMapper.FromObjects uses reference identity and skips non-visible objects",
+            skipped.Indices.SequenceEqual(new[] { 1 }) && skipped.PrimaryIndex == 1,
+            $"indices={string.Join(",", skipped.Indices)} primary={skipped.PrimaryIndex}");
+
+        var empty = SelectionIndexMapper.FromObjects(Array.Empty<MapObject>(), visible);
+        Check("SelectionIndexMapper.FromObjects empty selection -> no indices, no primary",
+            empty.Indices.Count == 0 && empty.PrimaryIndex is null);
+
+        var primaryFirst = SelectionIndexMapper.FromObjects(new[] { b, c, a }, visible);
+        Check("SelectionIndexMapper.FromObjects primary is the first surviving index",
+            primaryFirst.Indices.SequenceEqual(new[] { 1, 2, 0 }) && primaryFirst.PrimaryIndex == 1,
+            $"primary={primaryFirst.PrimaryIndex}");
+
+        (int Index, MapObject? Obj)[] rows = { (2, c), (0, a) };
+        var grid = SelectionIndexMapper.FromGrid(rows, null, visible);
+        Check("SelectionIndexMapper.FromGrid rows -> objects in grid row order",
+            grid.Selected.SequenceEqual(new[] { c, a }),
+            $"count={grid.Selected.Count}");
+
+        var currentPrimary = SelectionIndexMapper.FromGrid(rows, (0, a), visible);
+        Check("SelectionIndexMapper.FromGrid current row -> primary even when not first selected",
+            ReferenceEquals(currentPrimary.Primary, a),
+            $"primary={currentPrimary.Primary?.Name}");
+
+        var fallback = SelectionIndexMapper.FromGrid(rows, (3, c), visible);
+        Check("SelectionIndexMapper.FromGrid invalid current row -> FirstOrDefault fallback",
+            ReferenceEquals(fallback.Primary, c),
+            $"primary={fallback.Primary?.Name}");
+
+        var emptyGrid = SelectionIndexMapper.FromGrid(
+            Array.Empty<(int Index, MapObject? Obj)>(), null, visible);
+        Check("SelectionIndexMapper.FromGrid empty selection -> no objects, no primary",
+            emptyGrid.Selected.Count == 0 && emptyGrid.Primary is null);
+
+        var bounded = SelectionIndexMapper.FromGrid(
+            new[]
+            {
+                (Index: 3, Obj: (MapObject?)c),
+                (Index: -1, Obj: (MapObject?)b),
+                (Index: 1, Obj: (MapObject?)b),
+            },
+            null, visible);
+        Check("SelectionIndexMapper.FromGrid defensively skips out-of-range rows",
+            bounded.Selected.Count == 1 && ReferenceEquals(bounded.Selected[0], b)
+            && ReferenceEquals(bounded.Primary, b),
+            $"count={bounded.Selected.Count}");
     }
 
     private static void EventLogBufferChecks()
