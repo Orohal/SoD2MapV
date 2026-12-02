@@ -42,6 +42,7 @@ internal static class Program
         RemainingServiceChecks();
         MainFormExtractionChecks();
         CharacterPositionExtractionChecks();
+        ExportExtractionChecks();
 
         Console.WriteLine();
         Console.WriteLine($"Ergebnis: {_passed} bestanden, {_failed} fehlgeschlagen");
@@ -968,5 +969,62 @@ internal static class Program
                 formats.Status);
         }
         finally { CultureInfo.CurrentCulture = culture; }
+    }
+
+    // Golden checks for P5a: the two pure slices of MainForm.ExportModPakAsync. The dialog
+    // itself is WinForms, so its spec and the status string are pinned at the service seam.
+    private static void ExportExtractionChecks()
+    {
+        Console.WriteLine("Export extraction services (pure semantics):");
+        ExportSaveSpecChecks();
+        ExportStatusBuilderChecks();
+    }
+
+    private static void ExportSaveSpecChecks()
+    {
+        var chunkPath = "/maps/faustite/faustite/faustite_x2_y3.umap";
+        var chunk = ExportSaveSpecBuilder.Build(chunkPath);
+        Check("ExportSaveSpecBuilder.Build chunk path -> exact pakchunk filename + dialog strings",
+            chunk.FileName == "pakchunk004600-WindowsNoEditor_P.pak"
+            && chunk.FileName == MapChunk.GetChunkPakFileName(chunkPath)
+            && chunk.Title == "Save mod pak"
+            && chunk.Filter == "PAK archive (*.pak)|*.pak"
+            && chunk.IsChunkPatch,
+            $"file={chunk.FileName} title={chunk.Title} filter={chunk.Filter} chunk={chunk.IsChunkPatch}");
+
+        var normal = ExportSaveSpecBuilder.Build(@"D:\mods\my_map.umap");
+        Check("ExportSaveSpecBuilder.Build non-chunk path -> mod_<name>_P.pak, IsChunkPatch false",
+            normal.FileName == "mod_my_map_P.pak"
+            && !normal.IsChunkPatch
+            && normal.Title == "Save mod pak"
+            && normal.Filter == "PAK archive (*.pak)|*.pak",
+            $"file={normal.FileName} chunk={normal.IsChunkPatch}");
+    }
+
+    private static void ExportStatusBuilderChecks()
+    {
+        var plain = ExportStatusBuilder.Build(new ExportStatusInput("out_P.pak", 3, 1, null, null, null, 0));
+        Check("ExportStatusBuilder.Build without tgc/sites -> exported n/m + filename",
+            plain == "exported 2/3 object(s) -> out_P.pak", plain);
+
+        var tgcOnly = ExportStatusBuilder.Build(new ExportStatusInput("out_P.pak", 5, 0, "tgc_P.pak", null, 4, 0));
+        Check("ExportStatusBuilder.Build tgc without cooked -> JSON+cooked, CookedMissing unused",
+            tgcOnly == "exported 5/5 object(s) -> out_P.pak + tag database (JSON+cooked) -> tgc_P.pak",
+            tgcOnly);
+
+        var cooked = ExportStatusBuilder.Build(new ExportStatusInput("out_P.pak", 5, 0, "tgc_P.pak", 3, 2, 0));
+        Check("ExportStatusBuilder.Build tgc + cooked -> position(s), CookedMissing unused",
+            cooked == "exported 5/5 object(s) -> out_P.pak + tag database (JSON+cooked, 3 position(s)) -> tgc_P.pak",
+            cooked);
+
+        var sites = ExportStatusBuilder.Build(new ExportStatusInput("out_P.pak", 5, 0, null, null, null, 2));
+        Check("ExportStatusBuilder.Build sites only -> auto multi-map suffix",
+            sites == "exported 5/5 object(s) -> out_P.pak + 2 site map(s) (auto multi-map)", sites);
+
+        var all = ExportStatusBuilder.Build(new ExportStatusInput("out_P.pak", 1234, 5, "tgc_P.pak", 3, 2, 2));
+        Check("ExportStatusBuilder.Build combination + N0 format on edited count",
+            all == $"exported 1229/{1234:N0} object(s) -> out_P.pak" +
+                   " + tag database (JSON+cooked, 3 position(s)) -> tgc_P.pak" +
+                   " + 2 site map(s) (auto multi-map)", all);
     }
 }

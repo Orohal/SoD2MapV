@@ -1544,14 +1544,13 @@ public sealed class MainForm : Form
             return;
         }
 
-        var mapName = Path.GetFileNameWithoutExtension(_map.Path);
-        var chunkPak = MapChunk.GetChunkPakFileName(_map.Path);
-        var isChunkPatch = chunkPak != null;
+        var spec = ExportSaveSpecBuilder.Build(_map.Path);
+        var isChunkPatch = spec.IsChunkPatch;
         using var dlg = new SaveFileDialog
         {
-            Title = "Save mod pak",
-            Filter = "PAK archive (*.pak)|*.pak",
-            FileName = chunkPak ?? $"mod_{mapName}_P.pak",
+            Title = spec.Title,
+            Filter = spec.Filter,
+            FileName = spec.FileName,
         };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
 
@@ -1594,9 +1593,8 @@ public sealed class MainForm : Form
             // establish a new export baseline; dirty state is derived from this point onward
             _controller.SetExportBaseline();
 
-            SetStatus($"exported {edited.Count - failures.Count}/{edited.Count:N0} object(s) -> {dlg.FileName}" +
-                      (tgcPakPath != null ? $" + tag database (JSON+cooked{(cookedPatched != null ? $", {cookedPatched} position(s)" : "")}) -> {tgcPakPath}" : "") +
-                      (siteMaps.Count > 0 ? $" + {siteMaps.Count} site map(s) (auto multi-map)" : ""));
+            SetStatus(ExportStatusBuilder.Build(new ExportStatusInput(
+                dlg.FileName, edited.Count, failures.Count, tgcPakPath, cookedPatched, cookedMissing, siteMaps.Count)));
             var summary = ExportSummaryBuilder.Build(new ExportSummaryInput(
                 dlg.FileName, isChunkPatch, tgcPakPath, cookedPatched, cookedMissing,
                 siteMaps, edited.Count, failures.Count, failures, carried));
