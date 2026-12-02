@@ -15,7 +15,7 @@ oder `Control`-Typen und sind dadurch headless testbar.
 Die Grenze ist bewusst pragmatisch: Es wurde Behavior **nicht** verändert. Die
 Characterization-Tests sind Golden-Master-Checks, keine Wunschtests.
 
-## Inventar der 29 extrahierten Bausteine
+## Inventar der 30 extrahierten Bausteine
 
 Alle Dateien liegen direkt in `app/`; Mapper/Planner teilen sich die Datei mit
 ihrem DTO.
@@ -25,15 +25,16 @@ ihrem DTO.
 | **Domäne / Kartenlogik** (7) | `PlayerMapLocator`, `ObjectFilterQuery`, `FavoritesService`, `MapTreeGrouping`, `UmapEditPatchService`, `EditHistoryService`, `SelectionNameCollector` | Spieler→Kachel-Zuordnung, Filter/Favoriten, Baum-Gruppierung, Edit-Patch, History, Auswahlnamen |
 | **Session** (4) | `SessionCapture`, `SessionCaptureMapper`, `SessionRestore` (+ `SessionRestoreMapper`), `SessionRestorePlan` (+ `SessionRestorePlanner`) | Persistenz-Abbildung und Start-Restore als DTOs statt Control-Zugriff |
 | **Export / Patch** (9) | `CookedTagsPatchService`, `TgcPatchService`, `SitesUmapPatchService`, `SitePakEntryBuilder`, `PakExportPaths`, `ExportSummaryBuilder`, `ExportIssueReporter`, `ExportSaveSpec`, `ExportStatusBuilder` | Cooked-Tags/tgc/Sites-Patches, PAK-Einträge und -Pfade, Export-Ergebnis/Status/Dialog-Vorgaben als Records |
+| **Lade-Steuerung** (1) | `MapLoadCoordinator` | CTS/Sequenz-Guard, Stale/Cancel/Exception/Disposed, UI-Re-Enable |
 | **SetMap-View** (4) | `SiteEntryBuilder`, `MapStatusBuilder`, `LegendBuilder`, `MapDisplayHelpers` | Site-/Regions-Einträge, Statuszeile, Legende, Kompass/Tile/Site-Labels |
 | **UI-State** (3) | `EventLogBuffer`, `SelectionRestoreResolver`, `HeightEditPlanner` | Status-Ringpuffer, Auswahl-Restore-Matches, Höhen-Änderungsplan |
 | **Character-Position** (2) | `SaveCandidateSelector`, `CharacterPositionResolver` | Savegame-Auswahl per Delegate, reine `world = save - shift`-Berechnung inkl. Statuszeile |
 
-Jede der 29 Service-Klassen hat eine eigene Datei `app/<Name>.cs`. Die rein
+Jede der 30 Service-Klassen hat eine eigene Datei `app/<Name>.cs`. Die rein
 internen Mapper/Planner (`SessionCaptureMapper`, `SessionRestoreMapper`,
 `SessionRestorePlanner`) sind weitere Einheiten in denselben Dateien.
 
-## Golden-Test-Mapping — 66 Characterization-Checks
+## Golden-Test-Mapping — 83 Characterization-Checks
 
 `tests/SoD2MapViewer.Characterization` prüft die **12 bestehenden Goldens** und
 **47 extrahierte Service-Semantiken**:
@@ -68,8 +69,9 @@ internen Mapper/Planner (`SessionCaptureMapper`, `SessionRestoreMapper`,
 | CharacterPositionResolver | 6 | Kalibrierungs-Vorzeichen, `0.#`-Formate, `calNote`/`mapNote`, Case-Insensitive-Map-Match |
 | ExportSaveSpec | 2 | Chunk-Dateiname vs. `mod_<name>_P.pak`, Title/Filter |
 | ExportStatusBuilder | 5 | ohne TGC/Sites, TGC±cooked, Sites, Kombination, `N0`-Format |
+| MapLoadCoordinator | 17 | Erfolg, Stale-Result verworfen, Cancel, Exception-Status, Disposed-Guard, finally-Re-Enable |
 
-Summe dieser Baseline: 12 + 54 = **66**. Das Gate prüft `>= 66` als Minimum —
+Summe dieser Baseline: 12 + 71 = **83**. Das Gate prüft `>= 83` als Minimum —
 die Zahl ist bewusst kein Exact-Match, damit neue Checks den Gate nicht brechen.
 `PakExportPaths.Resolve` ist nicht direkt charakterisiert (benötigt echten
 `DefaultFileProvider`); `PakWriter.StripMount` ist über den Golden abgedeckt.
@@ -84,8 +86,8 @@ damit die Assertions **immer** laufen und verständliche Fehlermeldungen liefern
 | Assertion | Bedingung | Zweck |
 |---|---|---|
 | SelfTest | Ergebnis-Zeile vorhanden, Exit 0, `>= 49 bestanden, 0 fehlgeschlagen` | Bestehendes Verhalten bleibt intakt |
-| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 66 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
-| WinForms-Freiheit | 26 explizit gelistete Service-Dateien ohne `System.Windows.Forms` / `Control` | Kein Rückfall in UI-abhängige Services |
+| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 83 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
+| WinForms-Freiheit | 27 explizit gelistete Service-Dateien ohne `System.Windows.Forms` / `Control` | Kein Rückfall in UI-abhängige Services |
 | MainForm-Größe | `(Get-Content app/MainForm.cs).Count -le 1962` | Wächter gegen erneutes Aufblähen (Baseline nach PR #1) |
 
 Der optionale Karten-Smoke (`--smoke-all`) bleibt manuell, weil CI-Runner das

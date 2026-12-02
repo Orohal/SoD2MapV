@@ -28,7 +28,7 @@ internal static class Program
         catch { return false; }
     }
 
-    private static int Main()
+    private static async Task<int> Main()
     {
         Console.WriteLine("SoD2MapV Characterization");
         Console.WriteLine();
@@ -43,6 +43,7 @@ internal static class Program
         MainFormExtractionChecks();
         CharacterPositionExtractionChecks();
         ExportExtractionChecks();
+        await MapLoadExtractionChecks();
 
         Console.WriteLine();
         Console.WriteLine($"Ergebnis: {_passed} bestanden, {_failed} fehlgeschlagen");
@@ -1026,5 +1027,160 @@ internal static class Program
             all == $"exported 1229/{1234:N0} object(s) -> out_P.pak" +
                    " + tag database (JSON+cooked, 3 position(s)) -> tgc_P.pak" +
                    " + 2 site map(s) (auto multi-map)", all);
+    }
+
+    // P6 golden: the MainForm.LoadMapPathAsync state machine is pinned at the service seam.
+    // TaskCompletionSource keeps overlapping loads deterministic — no timers, no real I/O.
+    private sealed class MapLoadProbe
+    {
+        public MapLoadCoordinator Coordinator { get; } = new();
+        public List<string> Statuses { get; } = new();
+        public List<MapModel> Published { get; } = new();
+        public List<bool> Controls { get; } = new();
+        public List<(string Path, CancellationToken Token)> Loads { get; } = new();
+        public Func<bool> IsDisposed { get; set; } = () => false;
+        public Func<string, CancellationToken, Task<MapModel>> Load { get; set; }
+            = (_, _) => throw new InvalidOperationException("load not configured");
+
+        public Task<MapLoadOutcome> Run(string path)
+            => Coordinator.RunAsync(path, Load, () => IsDisposed(), Statuses.Add, Published.Add, Controls.Add);
+    }
+
+    private static TaskCompletionSource<MapModel> NewMapTcs()
+        => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private static async Task MapLoadExtractionChecks()
+    {
+        Console.WriteLine("MapLoadCoordinator (P6 concurrency golden):");
+
+        // 1. Erfolg: Model publiziert, Status exakt, Controls false -> true.
+        var ok = new MapLoadProbe();
+        var okTcs = NewMapTcs();
+        ok.Load = (p, ct) => { ok.Loads.Add((p, ct)); return okTcs.Task; };
+        var okModel = new MapModel { Path = "a.umap" };
+        var okRun = ok.Run("/maps/a.umap");
+        await Task.Yield();
+        okTcs.SetResult(okModel);
+        var okOutcome = await okRun;
+        Check("MapLoadCoordinator success -> Published, no Cancelled/Failed/Error",
+            okOutcome is { Published: true, Cancelled: false, Failed: false, Error: null }, okOutcome.ToString());
+        Check("MapLoadCoordinator success -> exact parsing status",
+            ok.Statuses.SequenceEqual(new[] { "parsing a.umap ..." }), string.Join(" | ", ok.Statuses));
+        Check("MapLoadCoordinator success -> controls false then true",
+            ok.Controls.SequenceEqual(new[] { false, true }), string.Join(",", ok.Controls));
+        Check("MapLoadCoordinator success -> load receives path + cancellable token",
+            ok.Loads.Count == 1 && ok.Loads[0].Path == "/maps/a.umap" && ok.Loads[0].Token.CanBeCanceled,
+            ok.Loads.Count == 1 ? ok.Loads[0].Path : $"calls={ok.Loads.Count}");
+        Check("MapLoadCoordinator success -> load CTS disposed in finally",
+            Throws<ObjectDisposedException>(() => { _ = ok.Loads[0].Token.WaitHandle; }));
+        var okAgain = await ok.Run("/maps/next.umap");
+        Check("MapLoadCoordinator reusable after completed run (no disposed-CTS Cancel)",
+            okAgain.Published && ReferenceEquals(ok.Published[^1], okModel), okAgain.ToString());
+
+        // 2. Stale: älteres Result kommt nach neuerem -> nur das neueste zählt.
+        var stale = new MapLoadProbe();
+        var oldTcs = NewMapTcs();
+        var newTcs = NewMapTcs();
+        CancellationToken staleFirstToken = default;
+        stale.Load = (p, ct) =>
+        {
+            if (p.EndsWith("old.umap", StringComparison.Ordinal)) staleFirstToken = ct;
+            return p.EndsWith("old.umap", StringComparison.Ordinal) ? oldTcs.Task : newTcs.Task;
+        };
+        var oldRun = stale.Run("/maps/old.umap");
+        await Task.Yield();
+        var newRun = stale.Run("/maps/new.umap");
+        await Task.Yield();
+        var newModel = new MapModel { Path = "new.umap" };
+        newTcs.SetResult(newModel);
+        var newOutcome = await newRun;
+        oldTcs.SetResult(new MapModel { Path = "old.umap" });
+        var oldOutcome = await oldRun;
+        Check("MapLoadCoordinator stale -> older discarded, newest published",
+            newOutcome.Published && !oldOutcome.Published
+            && stale.Published.Count == 1 && ReferenceEquals(stale.Published[0], newModel),
+            $"old={oldOutcome} new={newOutcome} published={stale.Published.Count}");
+        Check("MapLoadCoordinator stale -> successor cancelled the older token",
+            oldOutcome.Cancelled && staleFirstToken.IsCancellationRequested
+            && stale.Statuses.SequenceEqual(new[] { "parsing old.umap ...", "parsing new.umap ..." }),
+            $"old={oldOutcome} statuses={string.Join(" | ", stale.Statuses)}");
+        Check("MapLoadCoordinator stale -> older run emits no error status and no late enable",
+            stale.Controls.SequenceEqual(new[] { false, false, true }), string.Join(",", stale.Controls));
+
+        // 3. Cancel: zweiter Run bricht den ersten ab; OCE wird geschluckt.
+        var cancel = new MapLoadProbe();
+        var cancelTcs = NewMapTcs();
+        CancellationToken firstToken = default;
+        cancel.Load = (_, ct) => { firstToken = ct; return cancelTcs.Task; };
+        var firstRun = cancel.Run("/maps/a.umap");
+        await Task.Yield();
+        var cancelModel = new MapModel { Path = "b.umap" };
+        cancel.Load = (_, _) => Task.FromResult(cancelModel);
+        var cancelSecondOutcome = await cancel.Run("/maps/b.umap");
+        cancelTcs.SetCanceled();
+        var cancelFirstOutcome = await firstRun;
+        Check("MapLoadCoordinator cancel -> first swallowed OCE, no publish, no error status",
+            cancelFirstOutcome.Cancelled && !cancelFirstOutcome.Published && !cancelFirstOutcome.Failed
+            && cancelFirstOutcome.Error is null
+            && cancel.Published.Count == 1 && ReferenceEquals(cancel.Published[0], cancelModel)
+            && cancelSecondOutcome.Published
+            && cancel.Statuses.SequenceEqual(new[] { "parsing a.umap ...", "parsing b.umap ..." }),
+            $"first={cancelFirstOutcome} second={cancelSecondOutcome} statuses={string.Join(" | ", cancel.Statuses)}");
+        Check("MapLoadCoordinator cancel -> token cancelled, no late control enable",
+            firstToken.IsCancellationRequested && cancel.Controls.SequenceEqual(new[] { false, false, true }),
+            string.Join(",", cancel.Controls));
+
+        // 4. Exception: Fehler-Status exakt, aber nur für den aktuellen Lauf.
+        var fail = new MapLoadProbe();
+        fail.Load = (_, _) => Task.FromException<MapModel>(new InvalidOperationException("boom"));
+        var failOutcome = await fail.Run("/maps/bad.umap");
+        Check("MapLoadCoordinator exception -> Failed + exact error string",
+            failOutcome is { Published: false, Cancelled: false, Failed: true, Error: "Karte konnte nicht geladen werden: boom" },
+            failOutcome.ToString());
+        Check("MapLoadCoordinator exception -> parsing + error status, controls restored",
+            fail.Statuses.SequenceEqual(new[]
+                { "parsing bad.umap ...", "Karte konnte nicht geladen werden: boom" })
+            && fail.Controls.SequenceEqual(new[] { false, true }),
+            string.Join(" | ", fail.Statuses) + " / " + string.Join(",", fail.Controls));
+
+        var staleFail = new MapLoadProbe();
+        var lateTcs = NewMapTcs();
+        staleFail.Load = (p, _) => p.EndsWith("old.umap", StringComparison.Ordinal)
+            ? lateTcs.Task
+            : Task.FromResult(new MapModel { Path = "new.umap" });
+        var lateRun = staleFail.Run("/maps/old.umap");
+        await Task.Yield();
+        var staleFailSecond = await staleFail.Run("/maps/new.umap");
+        lateTcs.SetException(new InvalidOperationException("late boom"));
+        var staleFailFirst = await lateRun;
+        Check("MapLoadCoordinator stale exception -> no error status, no late enable",
+            staleFailSecond.Published && !staleFailFirst.Published
+            && staleFail.Statuses.SequenceEqual(new[] { "parsing old.umap ...", "parsing new.umap ..." })
+            && staleFail.Controls.SequenceEqual(new[] { false, false, true }),
+            string.Join(" | ", staleFail.Statuses) + " / " + string.Join(",", staleFail.Controls));
+
+        // 5. Disposed: kein Publish und kein Fehler-Status, Controls werden trotzdem freigegeben.
+        var disposed = new MapLoadProbe();
+        var disposedTcs = NewMapTcs();
+        disposed.Load = (_, _) => disposedTcs.Task;
+        var disposedRun = disposed.Run("/maps/a.umap");
+        await Task.Yield();
+        disposed.IsDisposed = () => true;
+        disposedTcs.SetResult(new MapModel { Path = "a.umap" });
+        var disposedOutcome = await disposedRun;
+        Check("MapLoadCoordinator disposed -> no publish, no error status",
+            !disposedOutcome.Published && disposed.Published.Count == 0
+            && disposed.Statuses.SequenceEqual(new[] { "parsing a.umap ..." }),
+            $"{disposedOutcome} statuses={string.Join(" | ", disposed.Statuses)}");
+        Check("MapLoadCoordinator disposed -> finally still re-enables controls",
+            disposed.Controls.SequenceEqual(new[] { false, true }), string.Join(",", disposed.Controls));
+
+        var disposedFail = new MapLoadProbe { IsDisposed = () => true };
+        disposedFail.Load = (_, _) => Task.FromException<MapModel>(new InvalidOperationException("boom"));
+        var disposedFailOutcome = await disposedFail.Run("/maps/bad.umap");
+        Check("MapLoadCoordinator disposed on failure -> no error status",
+            disposedFail.Statuses.SequenceEqual(new[] { "parsing bad.umap ..." })
+            && disposedFail.Controls.SequenceEqual(new[] { false, true }),
+            $"{disposedFailOutcome} statuses={string.Join(" | ", disposedFail.Statuses)}");
     }
 }

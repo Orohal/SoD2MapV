@@ -43,8 +43,7 @@ public sealed class MainForm : Form
     private readonly List<string> _favEntryKeys = new();
 
     private MapModel? _map;
-    private CancellationTokenSource? _mapLoadCts;
-    private int _mapLoadSequence;
+    private readonly MapLoadCoordinator _mapLoadCoordinator = new();
     private readonly BindingSource _source = new();
     private List<MapObject> _visible = new();
     private readonly TextBox _mapFilter = null!;
@@ -916,35 +915,19 @@ public sealed class MainForm : Form
     {
         // Only the most recent selection may win: rapid tree/site clicks must not
         // publish models out of order from overlapping parse tasks.
-        _mapLoadCts?.Cancel();
-        var cts = new CancellationTokenSource();
-        _mapLoadCts = cts;
-        var sequence = ++_mapLoadSequence;
-        _mapTree.Enabled = false;
-        _cmbSites.Enabled = false;
-        try
-        {
-            SetStatus($"parsing {Path.GetFileName(path)} ...");
-            var model = await _loader.LoadMapAsync(path);
-            if (cts.IsCancellationRequested || sequence != _mapLoadSequence || IsDisposed) return;
-            SetMap(model);
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex)
-        {
-            if (sequence == _mapLoadSequence && !IsDisposed)
-                SetStatus($"Karte konnte nicht geladen werden: {ex.Message}");
-        }
-        finally
-        {
-            if (sequence == _mapLoadSequence)
+        // The state machine (CTS, sequence guard, cancel/dispose/finally semantics)
+        // lives in MapLoadCoordinator; this wrapper only adapts WinForms callbacks.
+        await _mapLoadCoordinator.RunAsync(
+            path,
+            (p, _) => _loader.LoadMapAsync(p),  // loader has no token: cancellation is checked after the await
+            () => IsDisposed,
+            SetStatus,
+            SetMap,
+            enabled =>
             {
-                _mapTree.Enabled = true;
-                _cmbSites.Enabled = true;
-                if (ReferenceEquals(_mapLoadCts, cts)) _mapLoadCts = null;
-            }
-            cts.Dispose();
-        }
+                _mapTree.Enabled = enabled;
+                _cmbSites.Enabled = enabled;
+            });
     }
 
     private void SelectTreeNodeForMapPath(string path)
