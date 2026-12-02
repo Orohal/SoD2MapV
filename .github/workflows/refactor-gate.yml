@@ -91,10 +91,10 @@ jobs:
           $passed = [int]$match.Groups[1].Value
           $failed = [int]$match.Groups[2].Value
           # Minimum, not an exact count: further characterization checks are being added.
-          if ($failed -ne 0 -or $passed -lt 40) {
-            throw "Characterization: $passed bestanden, $failed fehlgeschlagen (erwartet: >= 40 bestanden, 0 fehlgeschlagen)."
+          if ($failed -ne 0 -or $passed -lt 49) {
+            throw "Characterization: $passed bestanden, $failed fehlgeschlagen (erwartet: >= 49 bestanden, 0 fehlgeschlagen)."
           }
-          Write-Host "Characterization OK: $passed bestanden, 0 fehlgeschlagen (>= 40)."
+          Write-Host "Characterization OK: $passed bestanden, 0 fehlgeschlagen (>= 49)."
 
       - name: Assert extracted services are WinForms-free
         shell: pwsh
@@ -106,7 +106,8 @@ jobs:
             'SessionCapture', 'SessionRestore', 'CookedTagsPatchService',
             'TgcPatchService', 'SitesUmapPatchService', 'SiteEntryBuilder',
             'SitePakEntryBuilder', 'PakExportPaths', 'ExportSummaryBuilder',
-            'ExportIssueReporter'
+            'ExportIssueReporter', 'EventLogBuffer', 'SelectionRestoreResolver',
+            'HeightEditPlanner'
           )
           $hits = @()
           foreach ($name in $services) {

@@ -39,6 +39,7 @@ internal static class Program
         UpdateGolden();
         ExtractedServicesChecks();
         RemainingServiceChecks();
+        MainFormExtractionChecks();
 
         Console.WriteLine();
         Console.WriteLine($"Ergebnis: {_passed} bestanden, {_failed} fehlgeschlagen");
@@ -747,5 +748,124 @@ internal static class Program
             && status[0].StartsWith("site map patch skipped (faustite_site_01.umap): ", StringComparison.Ordinal)
             && status[0].Contains("site map is not inside a pak", StringComparison.Ordinal),
             $"entries={entries.Count} status={string.Join(" | ", status)}");
+    }
+
+    // Golden checks for the MainForm slices extracted after the baseline. They pin the
+    // WinForms-free service semantics that the call sites in MainForm rely on.
+    private static void MainFormExtractionChecks()
+    {
+        Console.WriteLine("MainForm extraction services (pure semantics):");
+        EventLogBufferChecks();
+        SelectionRestoreResolverChecks();
+        HeightEditPlannerChecks();
+    }
+
+    private static void EventLogBufferChecks()
+    {
+        var now = new DateTime(2026, 12, 1, 13, 5, 7);
+        var first = EventLogBuffer.Append("", "hello", now);
+        var second = EventLogBuffer.Append(first, "world", now.AddSeconds(1));
+        Check("EventLogBuffer.Append HH:mm:ss prefix + first line without leading newline",
+            first == "[13:05:07] hello"
+            && second == "[13:05:07] hello" + Environment.NewLine + "[13:05:08] world",
+            $"first={first} second={second.Replace(Environment.NewLine, " / ")}");
+
+        var seeded = string.Join(Environment.NewLine,
+            Enumerable.Range(0, 200).Select(i => $"[12:00:00] old{i}"));
+        var capped = EventLogBuffer.Append(seeded, "new", now);
+        var cappedLines = capped.Split(new[] { Environment.NewLine }, StringSplitOptions.None);
+        Check("EventLogBuffer.Append cap 200 with stable order (newest entry last)",
+            cappedLines.Length == 200
+            && cappedLines[0] == "[12:00:00] old1"
+            && cappedLines[198] == "[12:00:00] old199"
+            && cappedLines[199] == "[13:05:07] new",
+            $"count={cappedLines.Length} first={cappedLines[0]} last={cappedLines[^1]}");
+    }
+
+    private static void SelectionRestoreResolverChecks()
+    {
+        var zombie = new MapObject { Name = "Zombie" };
+        var crate = new MapObject { Name = "Crate" };
+        var other = new MapObject { Name = "Other" };
+        var visible = new[] { zombie, crate, other };
+
+        var insensitive = SelectionRestoreResolver.Resolve(
+            new[] { "zombie", "ZOMBIE" }, null, visible);
+        Check("SelectionRestoreResolver case-insensitive names, no duplicate objects",
+            insensitive.Found && insensitive.Objects.Count == 1
+            && ReferenceEquals(insensitive.Objects[0], zombie)
+            && ReferenceEquals(insensitive.Primary, zombie),
+            $"count={insensitive.Objects.Count}");
+
+        var withPrimary = SelectionRestoreResolver.Resolve(
+            new[] { "Zombie", "Crate" }, "CRATE", visible);
+        Check("SelectionRestoreResolver primary wins, visible order preserved",
+            withPrimary.Found
+            && withPrimary.Objects.SequenceEqual(new[] { zombie, crate })
+            && ReferenceEquals(withPrimary.Primary, crate),
+            $"count={withPrimary.Objects.Count} primary={withPrimary.Primary?.Name}");
+
+        // The inline MainForm code used idxs.FirstOrDefault(...) over int: a missing primary
+        // yields 0, i.e. visible[0] becomes primary even when it was not matched.
+        var reordered = new[] { other, zombie, crate };
+        var missingPrimary = SelectionRestoreResolver.Resolve(
+            new[] { "Zombie" }, "Ghost", reordered);
+        Check("SelectionRestoreResolver missing primary keeps old visible[0] fallback",
+            missingPrimary.Found
+            && missingPrimary.Objects.Count == 1
+            && ReferenceEquals(missingPrimary.Objects[0], zombie)
+            && ReferenceEquals(missingPrimary.Primary, other),
+            $"primary={missingPrimary.Primary?.Name}");
+
+        var empty = SelectionRestoreResolver.Resolve(Array.Empty<string>(), null, visible);
+        var noMatch = SelectionRestoreResolver.Resolve(new[] { "Ghost" }, "", visible);
+        Check("SelectionRestoreResolver empty names/no match -> not found",
+            !empty.Found && empty.Objects.Count == 0 && empty.Primary is null
+            && !noMatch.Found && noMatch.Objects.Count == 0 && noMatch.Primary is null,
+            $"empty={empty.Found} noMatch={noMatch.Found}");
+    }
+
+    private static void HeightEditPlannerChecks()
+    {
+        var unchangedOwner = new MapObject { Name = "Owner", Z = 100f };
+        var zero = HeightEditPlanner.Build(new[] { 0 }, _ => Array.Empty<int>(),
+            new[] { unchangedOwner }, 0f);
+        Check("HeightEditPlanner delta 0 -> no changes, no mutation, unchanged status",
+            zero.Changes.Count == 0
+            && zero.Status == "height unchanged (delta 0)"
+            && unchangedOwner.Z == 100f,
+            $"changes={zero.Changes.Count} status={zero.Status}");
+
+        var owner = new MapObject { Name = "Owner", Z = 100f };
+        var follower = new MapObject { Name = "Follower", Z = 200f };
+        var deleted = new MapObject { Name = "Deleted", Z = 300f, Deleted = true };
+        var untouched = new MapObject { Name = "Untouched", Z = 400f };
+        var objects = new[] { owner, follower, deleted, untouched };
+        var linkedCalls = new List<int>();
+        IReadOnlyList<int> Linked(int idx)
+        {
+            linkedCalls.Add(idx);
+            return idx == 0 ? new[] { 1, 2, 99, 0 } : Array.Empty<int>();
+        }
+        var plan = HeightEditPlanner.Build(new[] { 0, 2, 99 }, Linked, objects, 50f);
+        Check("HeightEditPlanner deleted/invalid filter, owner-linked once, dedupe, stable order + Z mutation",
+            plan.DeltaCm == 50f && plan.Status == ""
+            && plan.Changes.Count == 2
+            && ReferenceEquals(plan.Changes[0].Obj, owner) && plan.Changes[0].OldZ == 100f
+            && ReferenceEquals(plan.Changes[1].Obj, follower) && plan.Changes[1].OldZ == 200f
+            && owner.Z == 150f && follower.Z == 250f
+            && deleted.Z == 300f && untouched.Z == 400f
+            && linkedCalls.SequenceEqual(new[] { 0 }),
+            $"changes={plan.Changes.Count} linkedCalls={string.Join(",", linkedCalls)} " +
+            $"z={owner.Z}/{follower.Z}/{deleted.Z}");
+
+        var onlyDeleted = new MapObject { Name = "Deleted", Z = 10f, Deleted = true };
+        var skipped = HeightEditPlanner.Build(new[] { 0 }, _ => Array.Empty<int>(),
+            new[] { onlyDeleted }, 25f);
+        Check("HeightEditPlanner no editable objects -> empty plan + status",
+            skipped.Changes.Count == 0
+            && skipped.Status == "no editable objects in selection"
+            && onlyDeleted.Z == 10f,
+            $"changes={skipped.Changes.Count} status={skipped.Status}");
     }
 }

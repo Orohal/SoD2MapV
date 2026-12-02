@@ -861,28 +861,13 @@ public sealed class MainForm : Form
         _pendingRestorePrimaryName = null;
         if (names.Count == 0 && string.IsNullOrEmpty(primary)) return;
 
-        // try to select primary; if multiple, select group via multi-select logic
-        int primaryIdx = -1;
-        var idxs = new List<int>();
-        for (int i = 0; i < _visible.Count; i++)
-        {
-            if (names.Contains(_visible[i].Name, StringComparer.OrdinalIgnoreCase) ||
-                (!string.IsNullOrEmpty(primary) && string.Equals(_visible[i].Name, primary, StringComparison.OrdinalIgnoreCase)))
-            {
-                idxs.Add(i);
-            }
-        }
-        if (idxs.Count == 0) return;
-        if (!string.IsNullOrEmpty(primary))
-            primaryIdx = idxs.FirstOrDefault(i => string.Equals(_visible[i].Name, primary, StringComparison.OrdinalIgnoreCase));
-        if (primaryIdx < 0) primaryIdx = idxs[0];
+        var restored = SelectionRestoreResolver.Resolve(names, primary, _visible);
+        if (!restored.Found || restored.Primary is not { } primaryObj) return;
 
         // select through the shared controller; the views are synced by its event
-        var objects = idxs.Select(i => _visible[i]).ToList();
-        var primaryObj = _visible[primaryIdx];
-        _controller.SetSelection(objects, primaryObj);
+        _controller.SetSelection(restored.Objects, primaryObj);
         _canvas.CenterOn(primaryObj.X, primaryObj.Y);
-        SetStatus($"restored selection: {idxs.Count} object(s)");
+        SetStatus($"restored selection: {restored.Objects.Count} object(s)");
     }
 
     private void PickGameDir()
@@ -1422,37 +1407,14 @@ public sealed class MainForm : Form
             return;
         }
         var dzCm = dzM * 100f;
-        if (Math.Abs(dzCm) < 0.0001f)
+        var plan = HeightEditPlanner.Build(
+            sel, idx => _canvas.FindOwnerLinked(idx), _visible, dzCm);
+        if (plan.Changes.Count == 0)
         {
-            SetStatus("height unchanged (delta 0)");
+            SetStatus(plan.Status);
             return;
         }
-
-        var changes = new List<(MapObject Obj, float OldZ)>();
-        var touched = new HashSet<int>(sel);
-        foreach (var idx in sel)
-        {
-            if (!IsVisibleIndex(idx)) continue;
-            var o = _visible[idx];
-            if (o.Deleted) continue;
-            changes.Add((o, o.Z));
-            o.Z += dzCm;
-            // owner-linked function actors (outpost/homesite interactables) follow the height
-            foreach (var li in _canvas.FindOwnerLinked(idx))
-            {
-                if (!IsVisibleIndex(li)) continue;
-                if (!touched.Add(li)) continue;
-                var lo = _visible[li];
-                if (lo.Deleted) continue;
-                changes.Add((lo, lo.Z));
-                lo.Z += dzCm;
-            }
-        }
-        if (changes.Count == 0)
-        {
-            SetStatus("no editable objects in selection");
-            return;
-        }
+        var changes = plan.Changes.Select(c => (Obj: c.Obj, OldZ: c.OldZ)).ToList();
         var result = _controller.CommitHeight(changes, dzCm);
         MarkCurrentMapModified();
         var sign = dzCm >= 0 ? "+" : "";
@@ -1734,23 +1696,10 @@ public sealed class MainForm : Form
         _controller.SetSelection(selected, primary);
     }
 
-    private const int LogMaxLines = 200;
-
     private void SetStatus(string text)
     {
         if (IsDisposed || _status.IsDisposed) return;
-        var line = $"[{DateTime.Now:HH:mm:ss}] {text}";
-        var lines = _status.Lines;
-        if (lines.Length >= LogMaxLines)
-        {
-            var keep = lines.Skip(lines.Length - LogMaxLines + 1).ToList();
-            keep.Add(line);
-            _status.Lines = keep.ToArray();
-        }
-        else
-        {
-            _status.AppendText((_status.TextLength > 0 ? Environment.NewLine : "") + line);
-        }
+        _status.Text = EventLogBuffer.Append(_status.Text, text, DateTime.Now);
         _status.SelectionStart = _status.TextLength;
         _status.ScrollToCaret();
     }
