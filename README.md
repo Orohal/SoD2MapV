@@ -83,7 +83,13 @@ auch manuell prüfen und die Release-Seite im Browser öffnen.
 ## CI / Releases (GitHub Actions)
 
 - **`.github/workflows/ci.yml`** — bei Push/PR auf `main` sowie manuell: Build in Release
-  und SelfTest (44 Checks). Fehlschlag blockiert den Merge.
+  und SelfTest (49 Checks). Fehlschlag blockiert den Merge.
+- **`.github/workflows/refactor-gate.yml`** — bei PRs mit Änderungen an `app/*.cs`,
+  `app/SoD2MapViewer.csproj`, den Testprojekten oder den Workflows (sowie manuell):
+  Build, SelfTest (49 Checks) und die 40 Characterization-Checks. Zusätzlich wird
+  geprüft, dass die extrahierten Services WinForms-frei bleiben und `MainForm.cs`
+  die Baseline von 1962 Zeilen nicht überschreitet. Siehe
+  [Architecture-Refactor.md](docs/Architecture-Refactor.md).
 - **`.github/workflows/release.yml`** — bei Tag `vX.Y.Z` (oder manuell mit Tag-Input):
   derselbe Build+Test, dann Prüfung **csproj-Version == Tag**, ZIP ohne `.pdb` und
   `SHA256SUMS.txt`. Danach `gh release create` mit automatischen Release-Notes.

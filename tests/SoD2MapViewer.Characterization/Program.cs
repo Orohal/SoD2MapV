@@ -38,6 +38,7 @@ internal static class Program
         SessionGolden();
         UpdateGolden();
         ExtractedServicesChecks();
+        RemainingServiceChecks();
 
         Console.WriteLine();
         Console.WriteLine($"Ergebnis: {_passed} bestanden, {_failed} fehlgeschlagen");
@@ -478,5 +479,273 @@ internal static class Program
             && !noOffset.Contains("Tile-Offset", StringComparison.Ordinal)
             && noOffset.Contains("kein Kachel-Offset (kein WorldTileInfo)", StringComparison.Ordinal),
             $"status={noOffset}");
+    }
+
+    // Services extracted after phase 2. PakExportPaths.Resolve needs a real DefaultFileProvider
+    // (PakWriter.StripMount is already pinned by the pak golden), so it is deliberately not
+    // characterized here. All checks below are WinForms-free and need no game installation.
+    private static void RemainingServiceChecks()
+    {
+        Console.WriteLine("Remaining extracted services (pure semantics):");
+        MapTreeGroupingChecks();
+        SessionMapperChecks();
+        SelectionNameCollectorChecks();
+        ExportIssueReporterChecks();
+        ExportSummaryBuilderChecks();
+        PatchServiceNoOpChecks();
+        SitesUmapPatchServiceChecks();
+        SitePakEntryBuilderChecks();
+    }
+
+    private static void MapTreeGroupingChecks()
+    {
+        var paths = new[]
+        {
+            "/maps/faustite/f/faustite_x2_y3.umap",    // Trumbull Valley
+            "/maps/unknown/f/unknown_x9_y9.umap",      // Other fallback
+            "/maps/basalt/b/basalt_x1_y1.umap",        // Drucker County
+            "/maps/copper/c/copper_x1_y1.umap",        // Meagher Valley
+        };
+        var groups = MapTreeGrouping.Build(paths, null);
+        var keys = string.Join(",", groups.Select(g => g.Key));
+        Check("MapTreeGrouping.Build region order/Other fallback/no empty groups",
+            keys == "trumbull-valley,drucker-county,meagher-valley,__other__"
+            && groups.All(g => g.Maps.Count > 0)
+            && groups[0].Maps.Single() == paths[0]
+            && groups[3].IsOther && groups[3].Label == "Other"
+            && groups[3].Maps.Single() == paths[1],
+            $"keys={keys}");
+
+        var filtered = MapTreeGrouping.Build(paths, " BASALT ");
+        var noMatch = MapTreeGrouping.Build(paths, "does-not-exist");
+        Check("MapTreeGrouping.Build trim/case-insensitive filter + no match",
+            filtered.Count == 1 && filtered[0].Key == "drucker-county"
+            && filtered[0].Maps.Single() == paths[2] && noMatch.Count == 0,
+            $"filtered={string.Join(",", filtered.Select(g => g.Key))} noMatch={noMatch.Count}");
+    }
+
+    private static void SessionMapperChecks()
+    {
+        var session = new SessionStateData
+        {
+            BottomSplitHeight = 200, FavSplitDistance = 80, LastMapPath = "old.umap",
+            SelectedNames = new List<string> { "old-selection" },
+        };
+        var modified = new List<string> { "a.umap" };
+        var selected = new List<string> { "Zombie", "Crate" };
+        SessionCaptureMapper.Apply(session, new SessionCapture(
+            "C:\\game", "zombie", "faustite", modified, 345, null, null, selected, "Zombie"));
+
+        var applied = !ReferenceEquals(session.ModifiedMaps, modified)
+            && !ReferenceEquals(session.SelectedNames, selected)
+            && session.LastGameDir == "C:\\game" && session.LastObjectFilter == "zombie"
+            && session.LastMapFilter == "faustite"
+            && session.ModifiedMaps.SequenceEqual(new[] { "a.umap" })
+            && session.SelectedNames.SequenceEqual(new[] { "Zombie", "Crate" })
+            && session.PrimarySelectedName == "Zombie"
+            && session.BottomSplitHeight == 345 && session.FavSplitDistance == 80
+            && session.LastMapPath == "old.umap";
+        modified.Add("late.umap");
+        selected.Clear();
+        var isolated = session.ModifiedMaps.Count == 1 && session.SelectedNames.Count == 2;
+        Check("SessionCaptureMapper.Apply nullable split/map fields + fresh list copies",
+            applied && isolated,
+            $"bottom={session.BottomSplitHeight} fav={session.FavSplitDistance} map={session.LastMapPath}");
+
+        session.SelectedNames = null!; // JSON null, normalised by SessionState.Load
+        var restored = SessionRestoreMapper.From(session);
+        var nullListOk = restored.SelectedNames is { Count: 0 }
+            && restored.LastGameDir == "C:\\game" && restored.LastMapFilter == "faustite"
+            && restored.LastMapPath == "old.umap" && restored.PrimarySelectedName == "Zombie";
+        session.SelectedNames = new List<string> { "x" };
+        Check("SessionRestoreMapper.From null list -> empty + snapshot copy",
+            nullListOk && restored.SelectedNames.Count == 0,
+            $"selected={restored.SelectedNames.Count}");
+    }
+
+    private static void SelectionNameCollectorChecks()
+    {
+        var names = SelectionNameCollector.Collect(
+            new MapObject?[]
+            {
+                new MapObject { Name = "Zombie" },
+                null,
+                new MapObject { Name = "Crate" },
+                new MapObject { Name = "Zombie" },
+            },
+            new[]
+            {
+                "/maps/faustite/f/faustite_x2_y3.umap",
+                "",
+                "/maps/faustite/f/faustite_x1_y1.umap",
+                "/maps/faustite/f/faustite_x2_y3.umap",
+            });
+        var expected = new[] { "Zombie", "Crate", "faustite_x2_y3.umap", "faustite_x1_y1.umap" };
+        var text = SelectionNameCollector.ToClipboardText(names);
+        var empty = SelectionNameCollector.Collect(Array.Empty<MapObject?>(), Array.Empty<string>());
+        Check("SelectionNameCollector.Collect distinct/order/filename + NewLine clipboard",
+            names.SequenceEqual(expected)
+            && text == string.Join(Environment.NewLine, expected)
+            && empty.Count == 0 && SelectionNameCollector.ToClipboardText(empty) == "",
+            $"names={string.Join(" | ", names)}");
+    }
+
+    private static void ExportIssueReporterChecks()
+    {
+        var warnings = Enumerable.Range(1, 10).Select(i => $"w{i}").ToList();
+        var failures = Enumerable.Range(1, 14).Select(i => $"f{i}").ToList();
+        var report = ExportIssueReporter.Build(warnings, failures);
+        var warningOk = report.WarningStatusLines.Count == 9
+            && report.WarningStatusLines[0] == "WARN w1"
+            && report.WarningStatusLines[7] == "WARN w8"
+            && report.WarningStatusLines[8] == "… und 2 weitere Warnungen";
+        var dialog = report.FailureDialogMessage ?? "";
+        var failureOk = dialog.StartsWith("14 Objekt(e) konnten nicht gepatcht werden:", StringComparison.Ordinal)
+            && dialog.Contains("f12", StringComparison.Ordinal)
+            && dialog.Contains("… und 2 weitere", StringComparison.Ordinal)
+            && !dialog.Contains("f13", StringComparison.Ordinal)
+            && dialog.EndsWith("Trotzdem ein unvollständiges Mod-.pak exportieren?", StringComparison.Ordinal)
+            && report.FailureStatusMessage == "export: 14 object(s) unpatched — proceeding by user request";
+        var empty = ExportIssueReporter.Build(Array.Empty<string>(), Array.Empty<string>());
+        Check("ExportIssueReporter.Build warning/failure truncation + status line",
+            warningOk && failureOk && empty.WarningStatusLines.Count == 0
+            && empty.FailureDialogMessage is null && empty.FailureStatusMessage is null,
+            $"warnings={report.WarningStatusLines.Count} status={report.FailureStatusMessage}");
+    }
+
+    private static void ExportSummaryBuilderChecks()
+    {
+        var failures = Enumerable.Range(1, 9).Select(i => $"obj{i}").ToList();
+        var chunk = ExportSummaryBuilder.Build(new ExportSummaryInput(
+            "out_P.pak", true, "tgc_P.pak", 3, 1,
+            new[] { ("site_a.umap", new byte[] { 1 }) }, 12, 9, failures, 2));
+        var m = chunk.Message;
+        var chunkOk = m.Contains("Content\\Paks folder as a chunk patch", StringComparison.Ordinal)
+            && m.Contains("Copy BOTH files: the map patch AND '"
+                + MapChunk.GetTgcChunkPakFileName() + "'", StringComparison.Ordinal)
+            && m.Contains("cooked asset: 3 position(s) shifted, 1 not found (check status bar)", StringComparison.Ordinal)
+            && m.Contains("Auto multi-map: 1 region site map(s) patched", StringComparison.Ordinal)
+            && m.Contains("site_a.umap", StringComparison.Ordinal)
+            && m.Contains("Objects modified: 3 / 12", StringComparison.Ordinal)
+            && m.Contains("Attached child actor(s) left to follow their building (doors/terminals/containers): 2", StringComparison.Ordinal)
+            && m.Contains("obj8", StringComparison.Ordinal) && !m.Contains("obj9", StringComparison.Ordinal)
+            && m.Contains("... and 1 more", StringComparison.Ordinal)
+            && chunk.Title == "Export complete (with warnings)" && chunk.HasWarnings;
+        Check("ExportSummaryBuilder.Build chunk hint/cooked/site/carried/failures>8",
+            chunkOk, $"title={chunk.Title} hasWarnings={chunk.HasWarnings}");
+
+        var normal = ExportSummaryBuilder.Build(new ExportSummaryInput(
+            "out_P.pak", false, null, null, 0,
+            Array.Empty<(string, byte[])>(), 5, 0, Array.Empty<string>(), 0));
+        var n = normal.Message;
+        Check("ExportSummaryBuilder.Build normal install hint + warning-free title",
+            n.Contains("copy the file to:\n%LocalAppData%\\StateOfDecay2\\Saved\\Paks", StringComparison.Ordinal)
+            && n.Contains("Objects modified: 5 / 5", StringComparison.Ordinal)
+            && !n.Contains("chunk patch", StringComparison.Ordinal)
+            && !n.Contains("cooked asset:", StringComparison.Ordinal)
+            && !n.Contains("Auto multi-map:", StringComparison.Ordinal)
+            && !n.Contains("Attached child actor(s)", StringComparison.Ordinal)
+            && normal.Title == "Export complete" && !normal.HasWarnings,
+            $"title={normal.Title} hasWarnings={normal.HasWarnings}");
+    }
+
+    private static void PatchServiceNoOpChecks()
+    {
+        Func<string, byte[]> read = _ => Array.Empty<byte>();
+        var mapPath = "/maps/faustite/f/faustite_x2_y3.umap";
+        var objects = new[] { new MapObject { Edited = true } };
+        var tgcNoMap = TgcPatchService.Build(false, mapPath, null, read, objects);
+        var tgcNullProvider = TgcPatchService.Build(true, mapPath, null, read, objects);
+        Check("TgcPatchService.Build no-op without mapReady/provider",
+            tgcNoMap.Patch is null && tgcNoMap.Status is null
+            && tgcNullProvider.Patch is null && tgcNullProvider.Status is null,
+            $"noMap={tgcNoMap.Status ?? "<null>"} nullProvider={tgcNullProvider.Status ?? "<null>"}");
+
+        var shifts = new[] { new TgcPatcher.PositionShift(1f, 2f, 3f, 10f, 20f, 30f) };
+        var cookedNoMap = CookedTagsPatchService.Build(false, mapPath, null, read, shifts);
+        var cookedNullProvider = CookedTagsPatchService.Build(true, mapPath, null, read, shifts);
+        Check("CookedTagsPatchService.Build no-op without mapReady/provider",
+            cookedNoMap.Patch is null && cookedNoMap.Status is null
+            && cookedNullProvider.Patch is null && cookedNullProvider.Status is null,
+            $"noMap={cookedNoMap.Status ?? "<null>"} nullProvider={cookedNullProvider.Status ?? "<null>"}");
+    }
+
+    private static void SitesUmapPatchServiceChecks()
+    {
+        var mapPath = "/maps/faustite/f/faustite_x2_y3.umap";
+        var near = "/maps/faustite/f/faustite_site_01.umap";
+        var far = "/maps/faustite/f/faustite_site_02.umap";
+        var paths = new[]
+        {
+            near,
+            "/maps/faustite/f/faustite_site_03_LOD1.umap", // LOD skipped
+            "/maps/basalt/b/basalt_site_04.umap",         // wrong region skipped
+            "/maps/faustite/f/faustite_garage_01.umap",   // no "site" skipped
+            far,
+        };
+        var loaded = new List<string>();
+        var move = new TgcPatcher.MarkerMove(1500f, 2600f, 3000f, 100f, 200f, 0f);
+
+        var empty = SitesUmapPatchService.Build(true, mapPath,
+            Array.Empty<TgcPatcher.MarkerMove>(), paths,
+            c => { loaded.Add(c); return Task.FromResult(new MapModel()); },
+            _ => Array.Empty<byte>()).GetAwaiter().GetResult();
+        Check("SitesUmapPatchService.Build empty markers -> no patches, no loads",
+            empty.Patches.Count == 0 && empty.StatusMessages.Count == 0 && loaded.Count == 0,
+            $"patches={empty.Patches.Count} loads={loaded.Count}");
+
+        var dataNear = new byte[64];
+        BitConverter.GetBytes(1000f).CopyTo(dataNear, 8);
+        BitConverter.GetBytes(2000f).CopyTo(dataNear, 12);
+        BitConverter.GetBytes(3000f).CopyTo(dataNear, 16);
+        var dataFar = (byte[])dataNear.Clone();
+        // World position = local + tile offset. Near model matches the move exactly; far model
+        // stays at (1000, 2000), i.e. >200 cm away in both axes and must not be patched.
+        var nearModel = new MapModel
+        {
+            HasWorldTileOffset = true, WorldTileOffsetX = 500, WorldTileOffsetY = 600,
+            Objects = { new MapObject
+            {
+                Name = "TaggedSitePrimaryBuildingMarker_C_0", HasTransform = true,
+                X = 1000f, Y = 2000f, Z = 3000f,
+                OrigX = 1000f, OrigY = 2000f, OrigZ = 3000f,
+                ComponentSerialOffset = 4, ComponentSerialSize = 32,
+            } },
+        };
+        var farModel = new MapModel
+        {
+            Objects = { new MapObject
+            {
+                Name = "TaggedSitePrimaryBuildingMarker_C_0", HasTransform = true,
+                X = 1000f, Y = 2000f, Z = 3000f,
+                OrigX = 1000f, OrigY = 2000f, OrigZ = 3000f,
+                ComponentSerialOffset = 4, ComponentSerialSize = 32,
+            } },
+        };
+        loaded.Clear();
+        var result = SitesUmapPatchService.Build(true, mapPath, new[] { move }, paths,
+            c => { loaded.Add(c); return Task.FromResult(c == near ? nearModel : farModel); },
+            c => c == near ? dataNear : dataFar).GetAwaiter().GetResult();
+
+        var filtered = loaded.SequenceEqual(new[] { near, far }); // sorted candidates only
+        var patched = result.Patches.Count == 1 && result.Patches[0].Path == near
+            && BitConverter.ToSingle(result.Patches[0].Data, 8) == 1100f
+            && BitConverter.ToSingle(result.Patches[0].Data, 12) == 2200f
+            && BitConverter.ToSingle(dataFar, 8) == 1000f;
+        Check("SitesUmapPatchService.Build candidate filter + ±200f marker match",
+            filtered && patched && result.StatusMessages.Count == 0,
+            $"loaded={string.Join(" | ", loaded)} patches={result.Patches.Count} " +
+            $"status={string.Join(" | ", result.StatusMessages)}");
+    }
+
+    private static void SitePakEntryBuilderChecks()
+    {
+        var (entries, status) = SitePakEntryBuilder.Build(null,
+            new[] { ("/maps/faustite/f/faustite_site_01.umap", new byte[] { 1, 2, 3 }) });
+        Check("SitePakEntryBuilder.Build without provider -> no entries + status",
+            entries.Count == 0 && status.Count == 1
+            && status[0].StartsWith("site map patch skipped (faustite_site_01.umap): ", StringComparison.Ordinal)
+            && status[0].Contains("site map is not inside a pak", StringComparison.Ordinal),
+            $"entries={entries.Count} status={string.Join(" | ", status)}");
     }
 }
