@@ -44,7 +44,7 @@ public enum ExportOutcomeKind
 public sealed record ExportOutcome(ExportOutcomeKind Kind);
 
 /// <summary>
-/// WinForms-free export orchestration. Mirrors MainForm.ExportModPakAsync control flow:
+/// WinForms-free export orchestration. Mirrors MainForm.ExportModPakAsync flow:
 /// guards, read/patch, P02 failure confirmation, path resolve, save dialog, pak writes,
 /// baseline, status, and summary. UI and file-system side effects are injected as ports.
 /// </summary>
