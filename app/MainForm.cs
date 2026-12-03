@@ -992,25 +992,18 @@ public sealed class MainForm : Form
         var bgRegion = _canvas.MapRegion ?? MapRegions.TrumbullValley;
         var bgAsset = BgMaps.AssetFor(bgRegion, model.Path) ?? "-";
         _canvas.BackgroundInfo = $"Hintergrund: {bgRegion.Display} | Asset: {bgAsset} | Verankerung: automatisch (Tile-Offset)";
-        // tgc site/outpostable overlay data
-        try
-        {
-            var tgcPath = TgcPatcher.FindTgcPath(_loader.Provider, model.Path);
-            if (tgcPath != null)
-                _canvas.Sites = TgcPatcher.GetSiteBoxes(TgcPatcher.Parse(_loader.ReadMapBytes(tgcPath)));
-            else
-                _canvas.Sites = Array.Empty<TgcPatcher.SiteBox>();
-        }
-        catch { _canvas.Sites = Array.Empty<TgcPatcher.SiteBox>(); }
+        var sitesPlan = SetMapSitesPlanner.Compute(
+            model.Path,
+            p => TgcPatcher.FindTgcPath(_loader.Provider, p),
+            p => TgcPatcher.GetSiteBoxes(TgcPatcher.Parse(_loader.ReadMapBytes(p))),
+            model.Objects, _canvas.MapWorldOffsetX, _canvas.MapWorldOffsetY);
+        _canvas.Sites = sitesPlan.Sites;
 
         // site-name dropdown: sites whose box lies within the tile's object bounds (+200 m margin)
         _siteComboUpdating = true;
         _cmbSites.Items.Clear();
         _siteEntries.Clear();
-        var currentTile = MapDisplayHelpers.TileNameFromPath(model.Path);
-        var entries = SiteEntryBuilder.BuildForTile(_canvas.Sites, model.Objects, currentTile,
-            _canvas.MapWorldOffsetX, _canvas.MapWorldOffsetY);
-        foreach (var en in entries)
+        foreach (var en in sitesPlan.Entries)
         {
             _siteEntries.Add((en.Label, en.Index, en.Tile));
             _cmbSites.Items.Add(en.Label);

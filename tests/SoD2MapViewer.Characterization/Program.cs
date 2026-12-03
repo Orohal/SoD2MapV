@@ -773,6 +773,7 @@ internal static class Program
         SelectionIndexMapperChecks();
         RegionSitesPlannerChecks();
         EditStatusFormatterChecks();
+        SetMapSitesPlannerChecks();
     }
 
     private static void SelectionIndexMapperChecks()
@@ -912,6 +913,42 @@ internal static class Program
         Check("EditStatusFormatter.Undo/Redo exact strings",
             EditStatusFormatter.Undo(2, 5, 1) == "undo: 2 object(s) restored   |   undo: 5, redo: 1  (Ctrl+Y)"
             && EditStatusFormatter.Redo(2, 6, 0) == "redo: 2 object(s) reapplied   |   undo: 6, redo: 0");
+    }
+
+    private static void SetMapSitesPlannerChecks()
+    {
+        Console.WriteLine("SetMapSitesPlanner (pure semantics):");
+        var mapPath = "/Game/Maps/Faustite/F/Faustite_X2_Y3.umap";
+        var objects = new[] { new MapObject { Name = "Obj", X = 10, Y = 20, Z = 0 } };
+
+        var noTgc = SetMapSitesPlanner.Compute(mapPath, _ => null, _ => throw new InvalidOperationException("should not read"), objects, 0, 0);
+        Check("SetMapSitesPlanner.Compute no tgc -> empty sites, empty tile entries",
+            noTgc.Sites.Count == 0 && noTgc.Entries.Count == 0);
+
+        var boxes = new[]
+        {
+            new TgcPatcher.SiteBox { SiteType = "HomeSite", Tile = "Faustite_X2_Y3", Path = "Faustite_X2_Y3:Site", X = 10, Y = 20, ExtentX = 500, ExtentY = 500 },
+        };
+        string? seenFind = null, seenRead = null;
+        var ok = SetMapSitesPlanner.Compute(mapPath,
+            p => { seenFind = p; return "faustite.tgc"; },
+            p => { seenRead = p; return boxes; },
+            objects, 100, 200);
+        var expectedEntries = SiteEntryBuilder.BuildForTile(boxes, objects, MapDisplayHelpers.TileNameFromPath(mapPath), 100, 200);
+        Check("SetMapSitesPlanner.Compute success -> passes paths/offsets, entries match BuildForTile",
+            seenFind == mapPath && seenRead == "faustite.tgc"
+            && ok.Sites.Count == 1
+            && ok.Entries.Count == expectedEntries.Count
+            && ok.Entries.Zip(expectedEntries, (a, b) => a.Label == b.Label && a.Index == b.Index && a.Tile == b.Tile).All(x => x),
+            $"find={seenFind} read={seenRead} entries={ok.Entries.Count}");
+
+        var readThrows = SetMapSitesPlanner.Compute(mapPath, _ => "tgc", _ => throw new InvalidOperationException("boom"), objects, 0, 0);
+        Check("SetMapSitesPlanner.Compute readBoxes throws -> empty sites fallback",
+            readThrows.Sites.Count == 0 && readThrows.Entries.Count == 0);
+
+        var findThrows = SetMapSitesPlanner.Compute(mapPath, _ => throw new InvalidOperationException("boom"), _ => boxes, objects, 0, 0);
+        Check("SetMapSitesPlanner.Compute findTgcPath throws -> empty sites fallback",
+            findThrows.Sites.Count == 0 && findThrows.Entries.Count == 0);
     }
 
     private static void EventLogBufferChecks()
