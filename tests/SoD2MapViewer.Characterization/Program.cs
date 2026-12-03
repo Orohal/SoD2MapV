@@ -763,6 +763,7 @@ internal static class Program
         SelectionRestoreResolverChecks();
         HeightEditPlannerChecks();
         SelectionIndexMapperChecks();
+        RegionSitesPlannerChecks();
     }
 
     private static void SelectionIndexMapperChecks()
@@ -825,6 +826,55 @@ internal static class Program
             bounded.Selected.Count == 1 && ReferenceEquals(bounded.Selected[0], b)
             && ReferenceEquals(bounded.Primary, b),
             $"count={bounded.Selected.Count}");
+    }
+
+    private static void RegionSitesPlannerChecks()
+    {
+        Console.WriteLine("RegionSitesPlanner (pure semantics):");
+        var mapPaths = new[]
+        {
+            "/Game/Maps/Faustite/F/Faustite_X2_Y3.umap",
+            "/Game/Maps/Faustite/F/Faustite_X2_Y2.umap",
+        };
+        var regionKey = MapRegions.FromMapPath(mapPaths[0])!.Key; // "trumbull-valley"
+
+        var noTile = RegionSitesPlanner.Plan("missing_region", mapPaths, _ => "tgc", _ => Array.Empty<TgcPatcher.SiteBox>());
+        Check("RegionSitesPlanner.Plan no tile map -> Ok=false, exact status, empty entries",
+            !noTile.Ok && noTile.Entries.Count == 0
+            && noTile.Status == "region 'missing_region': no tile maps found.",
+            $"ok={noTile.Ok} entries={noTile.Entries.Count} status={noTile.Status}");
+
+        var noTgc = RegionSitesPlanner.Plan(regionKey, mapPaths, _ => null, _ => Array.Empty<TgcPatcher.SiteBox>());
+        Check("RegionSitesPlanner.Plan no tgc -> Ok=false, exact status",
+            !noTgc.Ok && noTgc.Entries.Count == 0
+            && noTgc.Status == $"region '{regionKey}': no .tgc tag database found.",
+            $"ok={noTgc.Ok} status={noTgc.Status}");
+
+        var parseFail = RegionSitesPlanner.Plan(regionKey, mapPaths, _ => "tgc", _ => throw new InvalidOperationException("boom"));
+        Check("RegionSitesPlanner.Plan parse exception -> Ok=false, status preserves message",
+            !parseFail.Ok && parseFail.Entries.Count == 0
+            && parseFail.Status == $"region '{regionKey}': tgc parse failed: boom",
+            $"ok={parseFail.Ok} status={parseFail.Status}");
+
+        var boxes = new[]
+        {
+            new TgcPatcher.SiteBox { SiteType = "Base", Tile = "Faustite_X2_Y3", Path = "Faustite_X2_Y3:PersistentLevel.Site" },
+        };
+        string? seenTgc = null;
+        var ok = RegionSitesPlanner.Plan(regionKey, mapPaths, _ => "faustite.tgc", p => { seenTgc = p; return boxes; });
+        var regionDisplay = MapRegions.FromMapPath(mapPaths[0])?.Display ?? regionKey;
+        var expectedStatus = $"region '{regionDisplay}': {ok.Entries.Count} site(s) across all tiles. " +
+                             "Selecting a site loads its tile automatically and jumps to it.";
+        Check("RegionSitesPlanner.Plan success -> Ok=true, exact status, entries built, tgc path passed through",
+            ok.Ok && seenTgc == "faustite.tgc" && ok.Status == expectedStatus,
+            $"ok={ok.Ok} seenTgc={seenTgc} entries={ok.Entries.Count} status={ok.Status}");
+
+        // ensure entries come from SiteEntryBuilder.BuildForRegion (same result)
+        var expectedEntries = SiteEntryBuilder.BuildForRegion(boxes, mapPaths);
+        Check("RegionSitesPlanner.Plan success entries match SiteEntryBuilder.BuildForRegion",
+            ok.Entries.Count == expectedEntries.Count
+            && ok.Entries.Zip(expectedEntries, (a, b) => a.Label == b.Label && a.Index == b.Index && a.Tile == b.Tile).All(x => x),
+            $"entries={ok.Entries.Count} expected={expectedEntries.Count}");
     }
 
     private static void EventLogBufferChecks()

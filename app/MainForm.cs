@@ -950,23 +950,21 @@ public sealed class MainForm : Form
     /// <summary>Populates the Site dropdown with all sites of a region (from the region tgc), across all tiles.</summary>
     private Task PopulateRegionSites(string regionKey)
     {
-        // any tile umap of this region provides the tgc path
-        var anyMap = _loader.MapPaths.FirstOrDefault(m =>
-            m.EndsWith(".umap", StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(MapRegions.FromMapPath(m)?.Key, regionKey, StringComparison.OrdinalIgnoreCase));
-        if (anyMap == null) { SetStatus($"region '{regionKey}': no tile maps found."); return Task.CompletedTask; }
-        var tgcPath = TgcPatcher.FindTgcPath(_loader.Provider, anyMap);
-        if (tgcPath == null) { SetStatus($"region '{regionKey}': no .tgc tag database found."); return Task.CompletedTask; }
-
-        List<TgcPatcher.SiteBox> boxes;
-        try { boxes = TgcPatcher.GetSiteBoxes(TgcPatcher.Parse(_loader.ReadMapBytes(tgcPath))); }
-        catch (Exception ex) { SetStatus($"region '{regionKey}': tgc parse failed: {ex.Message}"); return Task.CompletedTask; }
+        var plan = RegionSitesPlanner.Plan(
+            regionKey,
+            _loader.MapPaths,
+            m => TgcPatcher.FindTgcPath(_loader.Provider, m),
+            p => TgcPatcher.GetSiteBoxes(TgcPatcher.Parse(_loader.ReadMapBytes(p))));
+        if (!plan.Ok)
+        {
+            SetStatus(plan.Status);
+            return Task.CompletedTask;
+        }
 
         _siteComboUpdating = true;
         _cmbSites.Items.Clear();
         _siteEntries.Clear();
-        var entries = SiteEntryBuilder.BuildForRegion(boxes, _loader.MapPaths);
-        foreach (var en in entries)
+        foreach (var en in plan.Entries)
         {
             _siteEntries.Add((en.Label, en.Index, en.Tile));
             _cmbSites.Items.Add(en.Label);
@@ -974,8 +972,7 @@ public sealed class MainForm : Form
         if (_cmbSites.Items.Count > 0) _cmbSites.SelectedIndex = 0;
         _cmbSites.Enabled = _cmbSites.Items.Count > 0;
         _siteComboUpdating = false;
-        SetStatus($"region '{MapRegions.FromMapPath(anyMap)?.Display ?? regionKey}': {entries.Count} site(s) across all tiles. " +
-                  "Selecting a site loads its tile automatically and jumps to it.");
+        SetStatus(plan.Status);
         return Task.CompletedTask;
     }
 
