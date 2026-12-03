@@ -1010,29 +1010,17 @@ public sealed class MainForm : Form
         }
         _cmbSites.Enabled = _cmbSites.Items.Count > 0;
         _siteComboUpdating = false;
+        var bgMap = BgMaps.Get(_loader.Provider, bgRegion, 1800, model.Path);
+        var viewPlan = SetMapViewPlanner.Plan(
+            model, bgRegion, bgAsset, _pendingSiteIndex, _canvas.Sites.Count,
+            new BgMapInfo(bgMap != null, bgMap?.WorldX0 ?? 0f, bgMap?.WorldX1 ?? 0f, bgMap?.WorldY0 ?? 0f, bgMap?.WorldY1 ?? 0f));
         // a region-wide site selection that triggered this tile load: select + center now
-        if (_pendingSiteIndex >= 0 && _pendingSiteIndex < _canvas.Sites.Count)
+        if (viewPlan.PendingSiteSelectIndex is { } idx)
         {
-            var idx = _pendingSiteIndex;
             _pendingSiteIndex = -1;
             SelectSiteByIndex(idx);
         }
-        var bgMap = BgMaps.Get(_loader.Provider, bgRegion, 1800, model.Path);
-        var statusInput = new MapStatusInput(
-            model.Path,
-            model.TotalExports,
-            model.Objects.Count,
-            model.FailedExports,
-            model.LoadMs,
-            bgRegion.Display,
-            bgAsset,
-            model.HasWorldTileOffset,
-            model.WorldTileOffsetX,
-            model.WorldTileOffsetY,
-            bgMap != null,
-            bgMap?.WorldX0 ?? 0f, bgMap?.WorldX1 ?? 0f, bgMap?.WorldY0 ?? 0f, bgMap?.WorldY1 ?? 0f,
-            model.Error);
-        SetStatus(MapStatusBuilder.Build(statusInput));
+        SetStatus(viewPlan.Status);
         ApplyFilter();
         RenderLegend();
         RestorePendingSelection();

@@ -774,6 +774,7 @@ internal static class Program
         RegionSitesPlannerChecks();
         EditStatusFormatterChecks();
         SetMapSitesPlannerChecks();
+        SetMapViewPlannerChecks();
     }
 
     private static void SelectionIndexMapperChecks()
@@ -949,6 +950,51 @@ internal static class Program
         var findThrows = SetMapSitesPlanner.Compute(mapPath, _ => throw new InvalidOperationException("boom"), _ => boxes, objects, 0, 0);
         Check("SetMapSitesPlanner.Compute findTgcPath throws -> empty sites fallback",
             findThrows.Sites.Count == 0 && findThrows.Entries.Count == 0);
+    }
+
+    private static void SetMapViewPlannerChecks()
+    {
+        Console.WriteLine("SetMapViewPlanner (pure semantics):");
+        var model = new MapModel
+        {
+            Path = "/Game/Maps/Faustite/F/Faustite_X2_Y3.umap",
+            TotalExports = 10, FailedExports = 1, LoadMs = 42,
+            HasWorldTileOffset = true, WorldTileOffsetX = 100, WorldTileOffsetY = 200,
+            Objects = new List<MapObject> { new() { Name = "A" } },
+        };
+        var bgRegion = MapRegions.FromMapPath(model.Path)!;
+        var bgAsset = BgMaps.AssetFor(bgRegion, model.Path) ?? "-";
+        var bgMap = new BgMapInfo(true, 1, 2, 3, 4);
+        var plan = SetMapViewPlanner.Plan(model, bgRegion, bgAsset, pendingSiteIndex: 2, siteCount: 5, bgMap);
+
+        var expectedBgInfo = $"Hintergrund: {bgRegion.Display} | Asset: {bgAsset} | Verankerung: automatisch (Tile-Offset)";
+        var expectedStatus = MapStatusBuilder.Build(new MapStatusInput(
+            model.Path, 10, 1, 1, 42, bgRegion.Display, bgAsset,
+            true, 100, 200, true, 1, 2, 3, 4, null));
+
+        Check("SetMapViewPlanner.Plan bg info + status exact, valid pending selected",
+            plan.BackgroundInfo == expectedBgInfo
+            && plan.PendingSiteSelectIndex == 2
+            && plan.Status == expectedStatus,
+            $"pending={plan.PendingSiteSelectIndex} bg={plan.BackgroundInfo}");
+
+        var noPending = SetMapViewPlanner.Plan(model, bgRegion, bgAsset, pendingSiteIndex: -1, siteCount: 5, bgMap);
+        Check("SetMapViewPlanner.Plan no pending -> PendingSiteSelectIndex null",
+            noPending.PendingSiteSelectIndex is null);
+
+        var outOfRange = SetMapViewPlanner.Plan(model, bgRegion, bgAsset, pendingSiteIndex: 5, siteCount: 5, bgMap);
+        Check("SetMapViewPlanner.Plan out-of-range pending -> null (MainForm keeps pending unchanged)",
+            outOfRange.PendingSiteSelectIndex is null);
+
+        var fallbackRegion = MapRegions.TrumbullValley;
+        var fallbackAsset = "-";
+        var fallback = SetMapViewPlanner.Plan(
+            new MapModel { Path = "/Game/Maps/Unknown/X.umap", Objects = new List<MapObject>() },
+            fallbackRegion, fallbackAsset, -1, 0, new BgMapInfo(false, 0, 0, 0, 0));
+        Check("SetMapViewPlanner.Plan formats given region/asset background info + status",
+            fallback.BackgroundInfo == $"Hintergrund: {fallbackRegion.Display} | Asset: {fallbackAsset} | Verankerung: automatisch (Tile-Offset)"
+            && fallback.Status.Contains(fallbackRegion.Display, StringComparison.Ordinal),
+            $"info={fallback.BackgroundInfo}");
     }
 
     private static void EventLogBufferChecks()

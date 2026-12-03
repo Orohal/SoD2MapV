@@ -15,7 +15,7 @@ oder `Control`-Typen und sind dadurch headless testbar.
 Die Grenze ist bewusst pragmatisch: Es wurde Behavior **nicht** verändert. Die
 Characterization-Tests sind Golden-Master-Checks, keine Wunschtests.
 
-## Inventar der 35 extrahierten Bausteine
+## Inventar der 36 extrahierten Bausteine
 
 Alle Dateien liegen direkt in `app/`; Mapper/Planner teilen sich die Datei mit
 ihrem DTO.
@@ -26,15 +26,15 @@ ihrem DTO.
 | **Session** (4) | `SessionCapture`, `SessionCaptureMapper`, `SessionRestore` (+ `SessionRestoreMapper`), `SessionRestorePlan` (+ `SessionRestorePlanner`) | Persistenz-Abbildung und Start-Restore als DTOs statt Control-Zugriff |
 | **Export / Patch** (10) | `CookedTagsPatchService`, `TgcPatchService`, `SitesUmapPatchService`, `SitePakEntryBuilder`, `PakExportPaths`, `ExportSummaryBuilder`, `ExportIssueReporter`, `ExportSaveSpec`, `ExportStatusBuilder`, `ExportOrchestrator` | Cooked-Tags/tgc/Sites-Patches, PAK-Einträge/-Pfade, Export-Status/Summary/Spec, Orchestrierung mit injizierten Ports |
 | **Lade-Steuerung** (1) | `MapLoadCoordinator` | CTS/Sequenz-Guard, Stale/Cancel/Exception/Disposed, UI-Re-Enable |
-| **SetMap-View** (6) | `SiteEntryBuilder`, `RegionSitesPlanner`, `SetMapSitesPlanner`, `MapStatusBuilder`, `LegendBuilder`, `MapDisplayHelpers` | Site-/Regions-Einträge, Region-/SetMap-Sites-Plan, Statuszeile, Legende, Kompass/Tile/Site-Labels |
+| **SetMap-View** (7) | `SiteEntryBuilder`, `RegionSitesPlanner`, `SetMapSitesPlanner`, `SetMapViewPlanner`, `MapStatusBuilder`, `LegendBuilder`, `MapDisplayHelpers` | Site-/Regions-Einträge, Region-/SetMap-Sites-Plan, Background/Status/Pending-Plan, Statuszeile, Legende, Kompass/Tile/Site-Labels |
 | **UI-State** (5) | `EventLogBuffer`, `SelectionRestoreResolver`, `HeightEditPlanner`, `SelectionIndexMapper`, `EditStatusFormatter` | Status-Ringpuffer, Auswahl-Restore-Matches, Höhen-Änderungsplan, Auswahl-Indizes/Primary, Edit-Aktions-Statuszeilen |
 | **Character-Position** (2) | `SaveCandidateSelector`, `CharacterPositionResolver` | Savegame-Auswahl per Delegate, reine `world = save - shift`-Berechnung inkl. Statuszeile |
 
-Jede der 35 Service-Klassen hat eine eigene Datei `app/<Name>.cs`. Die rein
+Jede der 36 Service-Klassen hat eine eigene Datei `app/<Name>.cs`. Die rein
 internen Mapper/Planner (`SessionCaptureMapper`, `SessionRestoreMapper`,
 `SessionRestorePlanner`) sind weitere Einheiten in denselben Dateien.
 
-## Golden-Test-Mapping — 118 Characterization-Checks
+## Golden-Test-Mapping — 122 Characterization-Checks
 
 `tests/SoD2MapViewer.Characterization` prüft die **12 bestehenden Goldens** und
 die extrahierten Service-Semantiken (inkl. der 9 neuen `SelectionIndexMapper`-
@@ -55,6 +55,7 @@ Checks):
 | SiteEntryBuilder | 2 | `BuildForRegion`, `BuildForTile` (Label/Count/Skip) |
 | RegionSitesPlanner | 5 | No-Tile/No-TGC/Parse-Fehler/Erfolg, exakte Status-Strings, Entries=BuildForRegion |
 | SetMapSitesPlanner | 4 | No-TGC, Erfolg mit Pfad/Offset-Durchreichung, read/find throws -> leere Sites-Fallback |
+| SetMapViewPlanner | 4 | Background-Info + Status exakt, Pending gültig/null/out-of-range, Region/Asset format |
 | MapStatusBuilder | 3 | ohne BG, mit BG/WorldRect, BG ohne Tile-Offset |
 | LegendBuilder | 2 | Gruppierung absteigend, leere Eingabe |
 | MapTreeGrouping | 2 | Region-Reihenfolge, Other-Fallback, Filter |
@@ -77,7 +78,7 @@ Checks):
 | ExportStatusBuilder | 5 | ohne TGC/Sites, TGC±cooked, Sites, Kombination, `N0`-Format |
 | MapLoadCoordinator | 17 | Erfolg, Stale-Result verworfen, Cancel, Exception-Status, Disposed-Guard, finally-Re-Enable |
 
-Summe dieser Baseline: 12 + 106 = **118**. Das Gate prüft `>= 118` als Minimum —
+Summe dieser Baseline: 12 + 110 = **122**. Das Gate prüft `>= 122` als Minimum —
 die Zahl ist bewusst kein Exact-Match, damit neue Checks den Gate nicht brechen.
 `PakExportPaths.Resolve` ist nicht direkt charakterisiert (benötigt echten
 `DefaultFileProvider`); `PakWriter.StripMount` ist über den Golden abgedeckt.
@@ -92,8 +93,8 @@ damit die Assertions **immer** laufen und verständliche Fehlermeldungen liefern
 | Assertion | Bedingung | Zweck |
 |---|---|---|
 | SelfTest | Ergebnis-Zeile vorhanden, Exit 0, `>= 49 bestanden, 0 fehlgeschlagen` | Bestehendes Verhalten bleibt intakt |
-| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 118 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
-| WinForms-Freiheit | 32 explizit gelistete Service-Dateien ohne `System.Windows.Forms` / `Control` | Kein Rückfall in UI-abhängige Services |
+| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 122 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
+| WinForms-Freiheit | 33 explizit gelistete Service-Dateien ohne `System.Windows.Forms` / `Control` | Kein Rückfall in UI-abhängige Services |
 | MainForm-Größe | `(Get-Content app/MainForm.cs).Count -le 1962` | Wächter gegen erneutes Aufblähen (Baseline nach PR #1) |
 
 Der optionale Karten-Smoke (`--smoke-all`) bleibt manuell, weil CI-Runner das
