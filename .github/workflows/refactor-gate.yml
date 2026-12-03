@@ -10,6 +10,18 @@ on:
         description: 'Optional game dir for --smoke-all (local runner only)'
         required: false
         type: string
+  push:
+    branches: [main]
+    paths:
+      - 'app/MainForm.cs'
+      - 'app/*.cs'
+      - 'app/SoD2MapViewer.csproj'
+      - 'app/AssemblyInfo.cs'
+      - 'app/SessionState.cs'
+      - 'tests/SoD2MapViewer.Characterization/**'
+      - 'tests/SoD2MapViewer.SelfTest/**'
+      - '.github/workflows/refactor-gate.yml'
+      - '.github/workflows/ci.yml'
   pull_request:
     paths:
       - 'app/MainForm.cs'
