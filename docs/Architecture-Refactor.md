@@ -85,8 +85,9 @@ die Zahl ist bewusst kein Exact-Match, damit neue Checks den Gate nicht brechen.
 
 ## Gate: `.github/workflows/refactor-gate.yml`
 
-Läuft bei PRs auf `app/*.cs`, `app/SoD2MapViewer.csproj`, den Testprojekten,
-`ci.yml` und dem Gate selbst sowie manuell (`workflow_dispatch`). Der Build
+Läuft bei Pushes auf `main`, bei PRs auf `app/*.cs`, `app/SoD2MapViewer.csproj`,
+den Testprojekten, `ci.yml` und dem Gate selbst sowie manuell
+(`workflow_dispatch`). Der Build
 bleibt unverändert; die Testläufe schreiben Ausgabe und Exit-Code in Dateien,
 damit die Assertions **immer** laufen und verständliche Fehlermeldungen liefern.
 
@@ -104,11 +105,11 @@ Spiel nicht installiert haben. Actions sind auf gepinnte SHAs festgelegt.
 
 | Block | Grund |
 |---|---|
-| `MainForm`-Konstruktor | Dichte UI-Wiring (Controls, Events, Toolbar) — Extraktion hätte hohen Rewire-Aufwand ohne Testgewinn |
-| `LoadMapPathAsync` | Async-Ladekette mit Progress/Status-Callbacks direkt in Controls |
-| `ExportModPakAsync` | Langer Export-Flow mit Dialogen und vielen Patch-Schritten; zuerst die Patch-Services isoliert |
-| `SetMap`-UI | Tree-/Canvas-Aktualisierung bleibt WinForms-nah; reine Berechnung ist bereits in `SiteEntryBuilder`/`MapStatusBuilder` |
-| Selection-Sync (2D/3D/Grid) | Drei Views teilen mutable Auswahl; Trennung wäre ein eigenes Refactor mit eigenem Golden-Test |
+| `MainForm`-Konstruktor | Dichte UI-Wiring (Controls, Events, Toolbar) - Extraktion hätte hohen Rewire-Aufwand ohne Testgewinn |
+| `SetMap`-UI-Glue | Canvas/Combo-Zuweisungen, `SelectSiteByIndex`, `ApplyFilter`/`RenderLegend`/Restore/Refresh/Save bleiben WinForms-nah; reine Planung ist in `SetMapSitesPlanner`/`SetMapViewPlanner`/`MapStatusBuilder` |
+| `ExportModPakAsync`-Adapter | Dialog-/Datei-I/O-Ports bleiben in MainForm; Ablaufentscheidung ist in `ExportOrchestrator` extrahiert |
+| `LoadMapPathAsync`-Wrapper | CTS/Sequenz-Guard ist in `MapLoadCoordinator`; MainForm verdrahtet nur UI-Callbacks |
+| Selection-Sync (2D/3D/Grid) | Reentranz und View-Mutation bleiben WinForms-nah; Index-/Primary-Mapping ist in `SelectionIndexMapper` |
 
 ## Lesson Learned: `881ad81`
 
@@ -122,3 +123,17 @@ auf `PlayerMapLocator`, `ObjectFilterQuery`, `FavoritesService` (und
 **Daraus:** Nach jeder Extraktion prüfen, dass die Call-Sites wirklich den
 Service aufrufen. Die Characterization deckt Semantik ab, der WinForms-Check
 die Dateien — die Verdrahtung selbst bleibt eine manuelle Review-Pflicht.
+
+## Baseline-Akzeptanz (03.12.2026)
+
+Der Refactor-Stand wurde als neuer main-Baseline akzeptiert.
+
+- **Commit:**  1015fa (ci: run refactor-gate on push to main)
+- **CI:** grün (47105778869)
+- **Refactor-Gate:** grün auf Push (47105778601), zusätzlich manuell verifiziert
+- **Gates:** Build 0 Fehler, 49/49 SelfTest, 122/122 Characterization
+- **Gate-Regeln:** >=122 Characterization, 33 WinForms-freie Services, MainForm.cs <= 1962 (aktuell 1770)
+- **Manueller Smoke-Test:** bestanden (Start/Laden, MapLoad-Race, Sites/Region, 2D-Edit/Undo, Export inkl. No-Edits/Cancel/Normalpfad, 3D/Mesh/Character, Session-Restore)
+- **Nicht Teil der Baseline:** .vscode/settings.json, rtefakte.JPG (lokal/untracked, unverändert)
+
+**Bekannte Restrisiken:** keine volle WinForms-UI-Integrationstestung; Export-Datei-I/O im Orchestrator-Test über Ports gemockt; 890-Map-Smoke nur opt-in mit lokalem Spieleverzeichnis; Refactor-Gate WinForms-Check ist regex-basiert.
