@@ -1466,124 +1466,33 @@ public sealed class MainForm : Form
 
     private async Task ExportModPakAsync()
     {
-        if (_map == null || _map.Error != null)
-        {
-            MessageBox.Show(this, "Load a map first.", "Export", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-        var edited = _map.Objects.Where(o => o.Edited || o.EditedRotation || o.EditedScale || o.Deleted).ToList();
-        if (edited.Count == 0)
-        {
-            MessageBox.Show(this, "No objects were moved, rotated, scaled, or deleted. Enable editing, modify an object, then export.",
-                "Export", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
+        var request = new ExportRequest(
+            MapPath: _map?.Path,
+            MapError: _map?.Error,
+            Objects: (IReadOnlyList<MapObject>?)_map?.Objects ?? Array.Empty<MapObject>(),
+            Provider: _loader.Provider,
+            ReadMapBytes: _loader.ReadMapBytes,
+            ResolveExportPath: p => PakExportPaths.Resolve(_loader.Provider, p),
+            BuildTgcPatch: BuildTgcPatch,
+            BuildSitesUmapPatches: async markers => (IReadOnlyList<(string Path, byte[] Data)>)await BuildSitesUmapPatches(markers.ToList()),
+            BuildCookedTagsPatch: shifts => BuildCookedTagsPatch(shifts.ToList()),
+            WritePak: (path, mount, entries) => { PakWriter.Write(path, mount, entries); },
+            WriteTgcPak: WriteTgcPakFor);
 
-        byte[] data;
-        try
-        {
-            data = _loader.ReadMapBytes(_map.Path);
-        }
-        catch (Exception e)
-        {
-            MessageBox.Show(this, "Failed to read map bytes:\n" + e.Message, "Export", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            return;
-        }
-
-        var patchResult = UmapEditPatchService.ApplyEdits(data, edited, _map.Objects);
-        var failures = patchResult.Failures;
-        var warnings = patchResult.Warnings;
-        var carried = patchResult.Carried;
-
-        var issues = ExportIssueReporter.Build(warnings, failures);
-        foreach (var line in issues.WarningStatusLines) SetStatus(line);
-
-        if (issues.FailureDialogMessage != null)
-        {
-            // P02: never write a silently incomplete mod pak
-            var answer = MessageBox.Show(this,
-                issues.FailureDialogMessage,
-                "Export – Patch-Fehler", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
-                MessageBoxDefaultButton.Button2);
-            if (answer != DialogResult.Yes) return;
-            SetStatus(issues.FailureStatusMessage!);
-        }
-
-        string mountPoint, rel;
-        try
-        {
-            var exportPath = PakExportPaths.Resolve(_loader.Provider, _map.Path);
-            mountPoint = exportPath.MountPoint;
-            rel = exportPath.RelativePath;
-        }
-        catch (Exception e)
-        {
-            MessageBox.Show(this, "Failed to resolve pak mount point:\n" + e.Message, "Export", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            return;
-        }
-
-        var spec = ExportSaveSpecBuilder.Build(_map.Path);
-        var isChunkPatch = spec.IsChunkPatch;
-        using var dlg = new SaveFileDialog
-        {
-            Title = spec.Title,
-            Filter = spec.Filter,
-            FileName = spec.FileName,
-        };
-        if (dlg.ShowDialog(this) != DialogResult.OK) return;
-
-        try
-        {
-            // Site-aware tag database patch (outposts/bases follow their building)
-            var tgcPatch = BuildTgcPatch();
-
-            var entries = new List<PakWriter.Entry> { new() { Path = rel, Data = data } };
-
-            // auto multi-map: moved site markers -> patch region site umap(s) into the same pak
-            var siteMaps = await BuildSitesUmapPatches(tgcPatch?.Markers ?? new List<TgcPatcher.MarkerMove>());
-            var sitePakEntries = SitePakEntryBuilder.Build(_loader.Provider, siteMaps);
-            foreach (var msg in sitePakEntries.StatusMessages)
-                SetStatus(msg);
-            entries.AddRange(sitePakEntries.Entries);
-
-            PakWriter.Write(dlg.FileName, mountPoint, entries);
-
-            string? tgcPakPath = null;
-            int? cookedPatched = null, cookedMissing = null;
-            if (tgcPatch != null)
+        var ui = new ExportUiPorts(
+            ShowInfo: (msg, title) => MessageBox.Show(this, msg, title, MessageBoxButtons.OK, MessageBoxIcon.Information),
+            ShowError: (msg, title) => MessageBox.Show(this, msg, title, MessageBoxButtons.OK, MessageBoxIcon.Error),
+            ConfirmPatchFailures: (msg, title) => MessageBox.Show(this, msg, title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes,
+            PickSavePath: spec =>
             {
-                var dir = Path.GetDirectoryName(dlg.FileName) ?? ".";
-                var tgcEntries = new List<(string Path, byte[] Data)> { (tgcPatch.Value.Path, tgcPatch.Value.Data) };
+                using var dlg = new SaveFileDialog { Title = spec.Title, Filter = spec.Filter, FileName = spec.FileName };
+                return dlg.ShowDialog(this) == DialogResult.OK ? dlg.FileName : null;
+            },
+            SetStatus: SetStatus,
+            SetExportBaseline: () => _controller.SetExportBaseline(),
+            ShowSummary: (msg, title, warn) => MessageBox.Show(this, msg, title, MessageBoxButtons.OK, warn ? MessageBoxIcon.Warning : MessageBoxIcon.Information));
 
-                // cooked tag database: what the runtime actually loads — must carry the same shifts
-                var cooked = BuildCookedTagsPatch(tgcPatch.Value.Shifts);
-                if (cooked != null)
-                {
-                    tgcEntries.Add((cooked.Value.Path, cooked.Value.Data));
-                    cookedPatched = cooked.Value.Patched;
-                    cookedMissing = cooked.Value.Missing;
-                }
-
-                tgcPakPath = Path.Combine(dir, MapChunk.GetTgcChunkPakFileName());
-                WriteTgcPakFor(dir, tgcEntries, mountPoint);
-            }
-
-            // establish a new export baseline; dirty state is derived from this point onward
-            _controller.SetExportBaseline();
-
-            SetStatus(ExportStatusBuilder.Build(new ExportStatusInput(
-                dlg.FileName, edited.Count, failures.Count, tgcPakPath, cookedPatched, cookedMissing, siteMaps.Count)));
-            var summary = ExportSummaryBuilder.Build(new ExportSummaryInput(
-                dlg.FileName, isChunkPatch, tgcPakPath, cookedPatched, cookedMissing,
-                siteMaps, edited.Count, failures.Count, failures, carried));
-            MessageBox.Show(this, summary.Message, summary.Title, MessageBoxButtons.OK,
-                summary.HasWarnings ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
-        }
-        catch (Exception e)
-        {
-            MessageBox.Show(this, "Failed to write pak:\n" + e.Message, "Export", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            return;
-        }
+        await ExportOrchestrator.RunAsync(request, ui);
     }
 
     private void UndoLastMove()

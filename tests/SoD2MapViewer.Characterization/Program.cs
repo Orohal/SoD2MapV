@@ -43,6 +43,7 @@ internal static class Program
         MainFormExtractionChecks();
         CharacterPositionExtractionChecks();
         ExportExtractionChecks();
+        await ExportOrchestratorChecks();
         await MapLoadExtractionChecks();
 
         Console.WriteLine();
@@ -1176,6 +1177,215 @@ internal static class Program
             all == $"exported 1229/{1234:N0} object(s) -> out_P.pak" +
                    " + tag database (JSON+cooked, 3 position(s)) -> tgc_P.pak" +
                    " + 2 site map(s) (auto multi-map)", all);
+    }
+
+    private static async Task ExportOrchestratorChecks()
+    {
+        Console.WriteLine("ExportOrchestrator (P7 export flow golden):");
+
+        static (byte[] Data, MapObject Obj) Patchable(string name = "A")
+        {
+            var data = new byte[40];
+            BitConverter.GetBytes(1f).CopyTo(data, 4);
+            BitConverter.GetBytes(2f).CopyTo(data, 8);
+            BitConverter.GetBytes(3f).CopyTo(data, 12);
+            var obj = new MapObject
+            {
+                Name = name, HasTransform = true,
+                OrigX = 1f, OrigY = 2f, OrigZ = 3f,
+                ComponentSerialOffset = 4, ComponentSerialSize = 12,
+                X = 10f, Y = 20f, Z = 30f, Edited = true,
+            };
+            return (data, obj);
+        }
+
+        static ExportUiPorts Ports(List<string> trace, bool confirmFailures = false, string? savePath = "out_P.pak")
+            => new ExportUiPorts(
+                ShowInfo: (msg, title) => trace.Add($"info:{title}:{msg}"),
+                ShowError: (msg, title) => trace.Add($"error:{title}:{msg}"),
+                ConfirmPatchFailures: (msg, title) => { trace.Add($"confirm:{title}:{msg}"); return confirmFailures; },
+                PickSavePath: spec => { trace.Add($"pick:{spec.FileName}:{spec.IsChunkPatch}"); return savePath; },
+                SetStatus: msg => trace.Add($"status:{msg}"),
+                SetExportBaseline: () => trace.Add("baseline"),
+                ShowSummary: (msg, title, warn) => trace.Add($"summary:{title}:{warn}:{msg}"));
+
+        // 1. No map
+        {
+            var trace = new List<string>();
+            var req = new ExportRequest(null, null, Array.Empty<MapObject>(), null,
+                _ => Array.Empty<byte>(), _ => new PakExportPath("", ""),
+                () => null, _ => Task.FromResult<IReadOnlyList<(string, byte[])>>(Array.Empty<(string, byte[])>()),
+                _ => null, (_, _, _) => { }, (_, _, _) => { });
+            var outcome = await ExportOrchestrator.RunAsync(req, Ports(trace));
+            Check("ExportOrchestrator no map -> NoMap + exact info, no I/O",
+                outcome.Kind == ExportOutcomeKind.NoMap
+                && trace.Count == 1 && trace[0] == "info:Export:Load a map first.",
+                string.Join(" | ", trace));
+        }
+
+        // 2. No edits
+        {
+            var trace = new List<string>();
+            var obj = new MapObject { Name = "A" }; // not edited
+            var req = new ExportRequest("m.umap", null, new[] { obj }, null,
+                _ => { trace.Add("read"); return Array.Empty<byte>(); }, _ => new PakExportPath("", ""),
+                () => null, _ => Task.FromResult<IReadOnlyList<(string, byte[])>>(Array.Empty<(string, byte[])>()),
+                _ => null, (_, _, _) => { }, (_, _, _) => { });
+            var outcome = await ExportOrchestrator.RunAsync(req, Ports(trace));
+            Check("ExportOrchestrator no edits -> NoEdits + exact info, no read",
+                outcome.Kind == ExportOutcomeKind.NoEdits
+                && trace.Count == 1
+                && trace[0] == "info:Export:No objects were moved, rotated, scaled, or deleted. Enable editing, modify an object, then export.",
+                string.Join(" | ", trace));
+        }
+
+        // 3. Read fails
+        {
+            var trace = new List<string>();
+            var (_, obj) = Patchable();
+            var req = new ExportRequest("m.umap", null, new[] { obj }, null,
+                _ => throw new IOException("disk"), _ => new PakExportPath("", ""),
+                () => null, _ => Task.FromResult<IReadOnlyList<(string, byte[])>>(Array.Empty<(string, byte[])>()),
+                _ => null, (_, _, _) => { }, (_, _, _) => { });
+            var outcome = await ExportOrchestrator.RunAsync(req, Ports(trace));
+            Check("ExportOrchestrator read throws -> ReadFailed + exact error",
+                outcome.Kind == ExportOutcomeKind.ReadFailed
+                && trace.Count == 1 && trace[0] == "error:Export:Failed to read map bytes:\ndisk",
+                string.Join(" | ", trace));
+        }
+
+        // 4. P02 failures rejected
+        {
+            var trace = new List<string>();
+            var bad = new MapObject { Name = "Bad", Edited = true }; // no transform -> ApplyEdits failure
+            var req = new ExportRequest("m.umap", null, new[] { bad }, null,
+                _ => new byte[16], _ => new PakExportPath("", ""),
+                () => null, _ => Task.FromResult<IReadOnlyList<(string, byte[])>>(Array.Empty<(string, byte[])>()),
+                _ => null, (_, _, _) => trace.Add("write"), (_, _, _) => trace.Add("writeTgc"));
+            var outcome = await ExportOrchestrator.RunAsync(req, Ports(trace, confirmFailures: false));
+            var hasConfirm = trace.Any(t => t.StartsWith("confirm:Export – Patch-Fehler:", StringComparison.Ordinal));
+            Check("ExportOrchestrator P02 No -> FailuresRejected, no save/write/baseline",
+                outcome.Kind == ExportOutcomeKind.FailuresRejected
+                && hasConfirm
+                && !trace.Any(t => t.StartsWith("pick:", StringComparison.Ordinal))
+                && !trace.Contains("write") && !trace.Contains("writeTgc") && !trace.Contains("baseline"),
+                string.Join(" | ", trace));
+        }
+
+        // 5. P02 failures accepted continues
+        {
+            var trace = new List<string>();
+            var bad = new MapObject { Name = "Bad", Edited = true };
+            var req = new ExportRequest("/maps/faustite/f/faustite_x2_y3.umap", null, new[] { bad }, null,
+                _ => new byte[16], _ => new PakExportPath("../../../StateOfDecay2/Content/", "Maps/Faustite/F/Faustite_X2_Y3.umap"),
+                () => null, _ => Task.FromResult<IReadOnlyList<(string, byte[])>>(Array.Empty<(string, byte[])>()),
+                _ => null, (path, _, _) => trace.Add($"write:{Path.GetFileName(path)}"), (_, _, _) => trace.Add("writeTgc"));
+            var outcome = await ExportOrchestrator.RunAsync(req, Ports(trace, confirmFailures: true, savePath: "C:\\mods\\out_P.pak"));
+            Check("ExportOrchestrator P02 Yes -> failure status set, export continues to success",
+                outcome.Kind == ExportOutcomeKind.Success
+                && trace.Any(t => t.Contains("export: 1 object(s) unpatched — proceeding by user request", StringComparison.Ordinal))
+                && trace.Contains("baseline")
+                && trace.Any(t => t.StartsWith("summary:Export complete (with warnings):True:", StringComparison.Ordinal)),
+                string.Join(" | ", trace));
+        }
+
+        // 6. Path resolve fails
+        {
+            var trace = new List<string>();
+            var (data, obj) = Patchable();
+            var req = new ExportRequest("m.umap", null, new[] { obj }, null,
+                _ => data, _ => throw new InvalidOperationException("no pak"),
+                () => null, _ => Task.FromResult<IReadOnlyList<(string, byte[])>>(Array.Empty<(string, byte[])>()),
+                _ => null, (_, _, _) => { }, (_, _, _) => { });
+            var outcome = await ExportOrchestrator.RunAsync(req, Ports(trace));
+            Check("ExportOrchestrator resolve throws -> PathFailed + exact error, no pick",
+                outcome.Kind == ExportOutcomeKind.PathFailed
+                && trace.Count == 1
+                && trace[0] == "error:Export:Failed to resolve pak mount point:\nno pak",
+                string.Join(" | ", trace));
+        }
+
+        // 7. Save cancelled
+        {
+            var trace = new List<string>();
+            var (data, obj) = Patchable();
+            var req = new ExportRequest("m.umap", null, new[] { obj }, null,
+                _ => data, _ => new PakExportPath("../../../x/", "m.umap"),
+                () => null, _ => Task.FromResult<IReadOnlyList<(string, byte[])>>(Array.Empty<(string, byte[])>()),
+                _ => null, (_, _, _) => trace.Add("write"), (_, _, _) => trace.Add("writeTgc"));
+            var outcome = await ExportOrchestrator.RunAsync(req, Ports(trace, savePath: null));
+            Check("ExportOrchestrator save cancelled -> SaveCancelled, no write/baseline/summary",
+                outcome.Kind == ExportOutcomeKind.SaveCancelled
+                && trace.Any(t => t.StartsWith("pick:", StringComparison.Ordinal))
+                && !trace.Contains("write") && !trace.Contains("writeTgc") && !trace.Contains("baseline")
+                && !trace.Any(t => t.StartsWith("summary:", StringComparison.Ordinal)),
+                string.Join(" | ", trace));
+        }
+
+        // 8. Success without TGC
+        {
+            var trace = new List<string>();
+            var (data, obj) = Patchable();
+            IReadOnlyList<PakWriter.Entry>? written = null;
+            var req = new ExportRequest("/maps/faustite/f/faustite_x2_y3.umap", null, new[] { obj }, null,
+                _ => data, _ => new PakExportPath("../../../StateOfDecay2/Content/", "Maps/Faustite/F/Faustite_X2_Y3.umap"),
+                () => null, _ => Task.FromResult<IReadOnlyList<(string, byte[])>>(Array.Empty<(string, byte[])>()),
+                _ => null,
+                (path, mount, entries) => { trace.Add($"write:{Path.GetFileName(path)}:{mount}"); written = entries.ToList(); },
+                (_, _, _) => trace.Add("writeTgc"));
+            var outcome = await ExportOrchestrator.RunAsync(req, Ports(trace, savePath: "C:\\mods\\out_P.pak"));
+            Check("ExportOrchestrator success no TGC -> write, baseline, status, summary in order",
+                outcome.Kind == ExportOutcomeKind.Success
+                && written != null && written.Count == 1 && written[0].Path == "Maps/Faustite/F/Faustite_X2_Y3.umap"
+                && trace.IndexOf("write:out_P.pak:../../../StateOfDecay2/Content/") >= 0
+                && trace.IndexOf("baseline") > trace.IndexOf("write:out_P.pak:../../../StateOfDecay2/Content/")
+                && trace.Any(t => t.StartsWith("status:exported 1/1 object(s) -> C:\\mods\\out_P.pak", StringComparison.Ordinal))
+                && trace.Any(t => t.StartsWith("summary:Export complete:False:", StringComparison.Ordinal))
+                && !trace.Contains("writeTgc"),
+                string.Join(" | ", trace));
+        }
+
+        // 9. Success with TGC + cooked
+        {
+            var trace = new List<string>();
+            var (data, obj) = Patchable();
+            var markers = new List<TgcPatcher.MarkerMove> { new(1, 2, 3, 4, 5, 6) };
+            var shifts = new List<TgcPatcher.PositionShift> { new(1, 2, 3, 4, 5, 6) };
+            var req = new ExportRequest("m.umap", null, new[] { obj }, null,
+                _ => data, _ => new PakExportPath("../../../x/", "m.umap"),
+                () => ("tgc.json", new byte[] { 1 }, markers, shifts),
+                ms => { trace.Add($"sites:{ms.Count}"); return Task.FromResult<IReadOnlyList<(string, byte[])>>(Array.Empty<(string, byte[])>()); },
+                sh => { trace.Add($"cooked:{sh.Count}"); return ("cooked.uasset", new byte[] { 2 }, 3, 1); },
+                (_, _, _) => trace.Add("write"),
+                (dir, entries, mount) => trace.Add($"writeTgc:{entries.Count}:{mount}:{Path.GetFileName(dir)}"));
+            var outcome = await ExportOrchestrator.RunAsync(req, Ports(trace, savePath: "C:\\mods\\out_P.pak"));
+            Check("ExportOrchestrator success with TGC+cooked -> sites get markers, cooked gets shifts, tgc pak written",
+                outcome.Kind == ExportOutcomeKind.Success
+                && trace.Contains("sites:1") && trace.Contains("cooked:1")
+                && trace.Contains("writeTgc:2:../../../x/:mods")
+                && trace.Any(t => t.Contains("tag database (JSON+cooked, 3 position(s))", StringComparison.Ordinal))
+                && trace.Contains("baseline"),
+                string.Join(" | ", trace));
+        }
+
+        // 10. Write throws
+        {
+            var trace = new List<string>();
+            var (data, obj) = Patchable();
+            var req = new ExportRequest("m.umap", null, new[] { obj }, null,
+                _ => data, _ => new PakExportPath("../../../x/", "m.umap"),
+                () => null, _ => Task.FromResult<IReadOnlyList<(string, byte[])>>(Array.Empty<(string, byte[])>()),
+                _ => null,
+                (_, _, _) => throw new IOException("disk full"),
+                (_, _, _) => trace.Add("writeTgc"));
+            var outcome = await ExportOrchestrator.RunAsync(req, Ports(trace, savePath: "C:\\mods\\out_P.pak"));
+            Check("ExportOrchestrator write throws -> WriteFailed + exact error, no baseline/summary",
+                outcome.Kind == ExportOutcomeKind.WriteFailed
+                && trace.Any(t => t == "error:Export:Failed to write pak:\ndisk full")
+                && !trace.Contains("baseline")
+                && !trace.Any(t => t.StartsWith("summary:", StringComparison.Ordinal)),
+                string.Join(" | ", trace));
+        }
     }
 
     // P6 golden: the MainForm.LoadMapPathAsync state machine is pinned at the service seam.

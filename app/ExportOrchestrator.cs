@@ -1,0 +1,168 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using CUE4Parse.FileProvider;
+
+namespace SoD2MapViewer;
+
+public sealed record ExportRequest(
+    string? MapPath,
+    string? MapError,
+    IReadOnlyList<MapObject> Objects,
+    DefaultFileProvider? Provider,
+    Func<string, byte[]> ReadMapBytes,
+    Func<string, PakExportPath> ResolveExportPath,
+    Func<(string Path, byte[] Data, List<TgcPatcher.MarkerMove> Markers, List<TgcPatcher.PositionShift> Shifts)?> BuildTgcPatch,
+    Func<IReadOnlyList<TgcPatcher.MarkerMove>, Task<IReadOnlyList<(string Path, byte[] Data)>>> BuildSitesUmapPatches,
+    Func<IReadOnlyList<TgcPatcher.PositionShift>, (string Path, byte[] Data, int Patched, int Missing)?> BuildCookedTagsPatch,
+    Action<string, string, IEnumerable<PakWriter.Entry>> WritePak,
+    Action<string, IReadOnlyList<(string Path, byte[] Data)>, string> WriteTgcPak);
+
+public sealed record ExportUiPorts(
+    Action<string, string> ShowInfo,
+    Action<string, string> ShowError,
+    Func<string, string, bool> ConfirmPatchFailures,
+    Func<ExportSaveSpec, string?> PickSavePath,
+    Action<string> SetStatus,
+    Action SetExportBaseline,
+    Action<string, string, bool> ShowSummary);
+
+public enum ExportOutcomeKind
+{
+    NoMap,
+    NoEdits,
+    ReadFailed,
+    FailuresRejected,
+    PathFailed,
+    SaveCancelled,
+    WriteFailed,
+    Success,
+}
+
+public sealed record ExportOutcome(ExportOutcomeKind Kind);
+
+/// <summary>
+/// WinForms-free export orchestration. Mirrors MainForm.ExportModPakAsync control flow:
+/// guards, read/patch, P02 failure confirmation, path resolve, save dialog, pak writes,
+/// baseline, status, and summary. UI and file-system side effects are injected as ports.
+/// </summary>
+public static class ExportOrchestrator
+{
+    public static async Task<ExportOutcome> RunAsync(ExportRequest request, ExportUiPorts ui)
+    {
+        if (request.MapPath == null || request.MapError != null)
+        {
+            ui.ShowInfo("Load a map first.", "Export");
+            return new ExportOutcome(ExportOutcomeKind.NoMap);
+        }
+
+        var edited = request.Objects.Where(o => o.Edited || o.EditedRotation || o.EditedScale || o.Deleted).ToList();
+        if (edited.Count == 0)
+        {
+            ui.ShowInfo(
+                "No objects were moved, rotated, scaled, or deleted. Enable editing, modify an object, then export.",
+                "Export");
+            return new ExportOutcome(ExportOutcomeKind.NoEdits);
+        }
+
+        byte[] data;
+        try
+        {
+            data = request.ReadMapBytes(request.MapPath);
+        }
+        catch (Exception e)
+        {
+            ui.ShowError("Failed to read map bytes:\n" + e.Message, "Export");
+            return new ExportOutcome(ExportOutcomeKind.ReadFailed);
+        }
+
+        var patchResult = UmapEditPatchService.ApplyEdits(data, edited, request.Objects);
+        var failures = patchResult.Failures;
+        var warnings = patchResult.Warnings;
+        var carried = patchResult.Carried;
+
+        var issues = ExportIssueReporter.Build(warnings, failures);
+        foreach (var line in issues.WarningStatusLines) ui.SetStatus(line);
+
+        if (issues.FailureDialogMessage != null)
+        {
+            // P02: never write a silently incomplete mod pak
+            var answer = ui.ConfirmPatchFailures(issues.FailureDialogMessage, "Export – Patch-Fehler");
+            if (!answer) return new ExportOutcome(ExportOutcomeKind.FailuresRejected);
+            ui.SetStatus(issues.FailureStatusMessage!);
+        }
+
+        string mountPoint, rel;
+        try
+        {
+            var exportPath = request.ResolveExportPath(request.MapPath);
+            mountPoint = exportPath.MountPoint;
+            rel = exportPath.RelativePath;
+        }
+        catch (Exception e)
+        {
+            ui.ShowError("Failed to resolve pak mount point:\n" + e.Message, "Export");
+            return new ExportOutcome(ExportOutcomeKind.PathFailed);
+        }
+
+        var spec = ExportSaveSpecBuilder.Build(request.MapPath);
+        var isChunkPatch = spec.IsChunkPatch;
+        var savePath = ui.PickSavePath(spec);
+        if (savePath == null) return new ExportOutcome(ExportOutcomeKind.SaveCancelled);
+
+        try
+        {
+            // Site-aware tag database patch (outposts/bases follow their building)
+            var tgcPatch = request.BuildTgcPatch();
+
+            var entries = new List<PakWriter.Entry> { new() { Path = rel, Data = data } };
+
+            // auto multi-map: moved site markers -> patch region site umap(s) into the same pak
+            var siteMaps = await request.BuildSitesUmapPatches(tgcPatch?.Markers ?? new List<TgcPatcher.MarkerMove>());
+            var sitePakEntries = SitePakEntryBuilder.Build(request.Provider, siteMaps);
+            foreach (var msg in sitePakEntries.StatusMessages)
+                ui.SetStatus(msg);
+            entries.AddRange(sitePakEntries.Entries);
+
+            request.WritePak(savePath, mountPoint, entries);
+
+            string? tgcPakPath = null;
+            int? cookedPatched = null, cookedMissing = null;
+            if (tgcPatch != null)
+            {
+                var dir = Path.GetDirectoryName(savePath) ?? ".";
+                var tgcEntries = new List<(string Path, byte[] Data)> { (tgcPatch.Value.Path, tgcPatch.Value.Data) };
+
+                // cooked tag database: what the runtime actually loads — must carry the same shifts
+                var cooked = request.BuildCookedTagsPatch(tgcPatch.Value.Shifts);
+                if (cooked != null)
+                {
+                    tgcEntries.Add((cooked.Value.Path, cooked.Value.Data));
+                    cookedPatched = cooked.Value.Patched;
+                    cookedMissing = cooked.Value.Missing;
+                }
+
+                tgcPakPath = Path.Combine(dir, MapChunk.GetTgcChunkPakFileName());
+                request.WriteTgcPak(dir, tgcEntries, mountPoint);
+            }
+
+            // establish a new export baseline; dirty state is derived from this point onward
+            ui.SetExportBaseline();
+
+            ui.SetStatus(ExportStatusBuilder.Build(new ExportStatusInput(
+                savePath, edited.Count, failures.Count, tgcPakPath, cookedPatched, cookedMissing, siteMaps.Count)));
+            var summary = ExportSummaryBuilder.Build(new ExportSummaryInput(
+                savePath, isChunkPatch, tgcPakPath, cookedPatched, cookedMissing,
+                siteMaps, edited.Count, failures.Count, failures, carried));
+            ui.ShowSummary(summary.Message, summary.Title, summary.HasWarnings);
+            return new ExportOutcome(ExportOutcomeKind.Success);
+        }
+        catch (Exception e)
+        {
+            ui.ShowError("Failed to write pak:\n" + e.Message, "Export");
+            return new ExportOutcome(ExportOutcomeKind.WriteFailed);
+        }
+    }
+}
