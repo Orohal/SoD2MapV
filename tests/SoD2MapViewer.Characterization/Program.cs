@@ -771,6 +771,7 @@ internal static class Program
         HeightEditPlannerChecks();
         SelectionIndexMapperChecks();
         RegionSitesPlannerChecks();
+        EditStatusFormatterChecks();
     }
 
     private static void SelectionIndexMapperChecks()
@@ -882,6 +883,34 @@ internal static class Program
             ok.Entries.Count == expectedEntries.Count
             && ok.Entries.Zip(expectedEntries, (a, b) => a.Label == b.Label && a.Index == b.Index && a.Tile == b.Tile).All(x => x),
             $"entries={ok.Entries.Count} expected={expectedEntries.Count}");
+    }
+
+    private static void EditStatusFormatterChecks()
+    {
+        Check("EditStatusFormatter.NothingToUndo/Redo exact strings",
+            EditStatusFormatter.NothingToUndo() == "nothing to undo"
+            && EditStatusFormatter.NothingToRedo() == "nothing to redo");
+
+        Check("EditStatusFormatter.Moved/MovedTogether exact strings",
+            EditStatusFormatter.Moved("crate (1.0, 2.0)", 3) == "moved crate (1.0, 2.0)   |   undo: 3  (Ctrl+Z)"
+            && EditStatusFormatter.MovedTogether(5, 7) == "moved 5 objects together   |   undo: 7  (Ctrl+Z)");
+
+        Check("EditStatusFormatter.Rotated/Scaled exact strings",
+            EditStatusFormatter.Rotated("door (yaw 90)", 2) == "rotated door (yaw 90)   |   undo: 2  (Ctrl+Z)"
+            && EditStatusFormatter.Scaled("wall (1.5x)", 4) == "scaled wall (1.5x)   |   undo: 4  (Ctrl+Z)");
+
+        Check("EditStatusFormatter.Deleted/DeletedSelection exact strings",
+            EditStatusFormatter.Deleted("crate", 1) == "deleted crate (component data will be zeroed on export)   |   undo: 1  (Ctrl+Z)"
+            && EditStatusFormatter.DeletedSelection(9, 6) == "deleted 9 objects (selection)   |   undo: 6  (Ctrl+Z)");
+
+        Check("EditStatusFormatter.HeightAdjusted sign/format exact",
+            EditStatusFormatter.HeightAdjusted(2, 150f, 1.5f, 3) == $"height adjusted: 2 object(s) by +{1.5f:0.###} m   |   undo: 3  (Ctrl+Z)"
+            && EditStatusFormatter.HeightAdjusted(1, -25f, -0.25f, 1) == $"height adjusted: 1 object(s) by -{0.25f:0.###} m   |   undo: 1  (Ctrl+Z)",
+            EditStatusFormatter.HeightAdjusted(2, 150f, 1.5f, 3));
+
+        Check("EditStatusFormatter.Undo/Redo exact strings",
+            EditStatusFormatter.Undo(2, 5, 1) == "undo: 2 object(s) restored   |   undo: 5, redo: 1  (Ctrl+Y)"
+            && EditStatusFormatter.Redo(2, 6, 0) == "redo: 2 object(s) reapplied   |   undo: 6, redo: 0");
     }
 
     private static void EventLogBufferChecks()

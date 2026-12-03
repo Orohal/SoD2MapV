@@ -1174,7 +1174,7 @@ public sealed class MainForm : Form
         if (!IsVisibleIndex(idx)) return;
         var result = _controller.CommitMove(new[] { (_visible[idx], oldX, oldY) });
         MarkCurrentMapModified();
-        SetStatus($"moved {result.Detail}   |   undo: {_controller.UndoDepth}  (Ctrl+Z)");
+        SetStatus(EditStatusFormatter.Moved(result.Detail, _controller.UndoDepth));
     }
 
     private void CanvasObjectsMovedTogether(IReadOnlyList<(int Idx, float OldX, float OldY)> moves)
@@ -1185,7 +1185,7 @@ public sealed class MainForm : Form
         var result = _controller.CommitMove(changes);
         if (result.Count == 0) return;
         MarkCurrentMapModified();
-        SetStatus($"moved {result.Count} objects together   |   undo: {_controller.UndoDepth}  (Ctrl+Z)");
+        SetStatus(EditStatusFormatter.MovedTogether(result.Count, _controller.UndoDepth));
     }
 
     private void CanvasObjectRotated(int idx, float oldQX, float oldQY, float oldQZ, float oldQW)
@@ -1193,7 +1193,7 @@ public sealed class MainForm : Form
         if (!IsVisibleIndex(idx)) return;
         var result = _controller.CommitRotate(_visible[idx], oldQX, oldQY, oldQZ, oldQW);
         MarkCurrentMapModified();
-        SetStatus($"rotated {result.Detail}   |   undo: {_controller.UndoDepth}  (Ctrl+Z)");
+        SetStatus(EditStatusFormatter.Rotated(result.Detail, _controller.UndoDepth));
     }
 
     private void CanvasObjectScaled(int idx, float oldSX, float oldSY, float oldSZ)
@@ -1201,7 +1201,7 @@ public sealed class MainForm : Form
         if (!IsVisibleIndex(idx)) return;
         var result = _controller.CommitScale(_visible[idx], oldSX, oldSY, oldSZ);
         MarkCurrentMapModified();
-        SetStatus($"scaled {result.Detail}   |   undo: {_controller.UndoDepth}  (Ctrl+Z)");
+        SetStatus(EditStatusFormatter.Scaled(result.Detail, _controller.UndoDepth));
     }
 
     private void CanvasObjectDeleted(int idx)
@@ -1209,7 +1209,7 @@ public sealed class MainForm : Form
         if (!IsVisibleIndex(idx)) return;
         var result = _controller.CommitDelete(new[] { _visible[idx] });
         MarkCurrentMapModified();
-        SetStatus($"deleted {result.Detail} (component data will be zeroed on export)   |   undo: {_controller.UndoDepth}  (Ctrl+Z)");
+        SetStatus(EditStatusFormatter.Deleted(result.Detail, _controller.UndoDepth));
     }
 
     private void CanvasObjectsDeleted(IReadOnlyList<int> idxs)
@@ -1218,7 +1218,7 @@ public sealed class MainForm : Form
         var result = _controller.CommitDelete(objects);
         if (result.Count == 0) return;
         MarkCurrentMapModified();
-        SetStatus($"deleted {result.Count} objects (selection)   |   undo: {_controller.UndoDepth}  (Ctrl+Z)");
+        SetStatus(EditStatusFormatter.DeletedSelection(result.Count, _controller.UndoDepth));
     }
 
     private void OpenInjectDialog(System.Drawing.PointF? worldCm, float? zCm = null, float yawDeg = 0f, string? hint = null) =>
@@ -1395,8 +1395,7 @@ public sealed class MainForm : Form
         var changes = plan.Changes.Select(c => (Obj: c.Obj, OldZ: c.OldZ)).ToList();
         var result = _controller.CommitHeight(changes, dzCm);
         MarkCurrentMapModified();
-        var sign = dzCm >= 0 ? "+" : "";
-        SetStatus($"height adjusted: {result.Count} object(s) by {sign}{dzM:0.###} m   |   undo: {_controller.UndoDepth}  (Ctrl+Z)");
+        SetStatus(EditStatusFormatter.HeightAdjusted(result.Count, dzCm, dzM, _controller.UndoDepth));
     }
 
     /// <summary>
@@ -1592,11 +1591,11 @@ public sealed class MainForm : Form
         var result = _controller.Undo();
         if (result is null)
         {
-            SetStatus("nothing to undo");
+            SetStatus(EditStatusFormatter.NothingToUndo());
             return;
         }
         MarkCurrentMapModified();
-        SetStatus($"undo: {result.Count} object(s) restored   |   undo: {_controller.UndoDepth}, redo: {_controller.RedoDepth}  (Ctrl+Y)");
+        SetStatus(EditStatusFormatter.Undo(result.Count, _controller.UndoDepth, _controller.RedoDepth));
     }
 
     private void RedoLastMove()
@@ -1604,11 +1603,11 @@ public sealed class MainForm : Form
         var result = _controller.Redo();
         if (result is null)
         {
-            SetStatus("nothing to redo");
+            SetStatus(EditStatusFormatter.NothingToRedo());
             return;
         }
         MarkCurrentMapModified();
-        SetStatus($"redo: {result.Count} object(s) reapplied   |   undo: {_controller.UndoDepth}, redo: {_controller.RedoDepth}");
+        SetStatus(EditStatusFormatter.Redo(result.Count, _controller.UndoDepth, _controller.RedoDepth));
     }
 
     /// <summary>Canvas-originated selection: mirror index selection into the shared controller.</summary>
