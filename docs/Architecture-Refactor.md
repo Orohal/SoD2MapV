@@ -34,7 +34,7 @@ Jede der 32 Service-Klassen hat eine eigene Datei `app/<Name>.cs`. Die rein
 internen Mapper/Planner (`SessionCaptureMapper`, `SessionRestoreMapper`,
 `SessionRestorePlanner`) sind weitere Einheiten in denselben Dateien.
 
-## Golden-Test-Mapping — 97 Characterization-Checks
+## Golden-Test-Mapping — 98 Characterization-Checks
 
 `tests/SoD2MapViewer.Characterization` prüft die **12 bestehenden Goldens** und
 die extrahierten Service-Semantiken (inkl. der 9 neuen `SelectionIndexMapper`-
@@ -49,7 +49,7 @@ Checks):
 | PlayerMapLocator | 1 | direkter Namensmatch + Regions-Inferenz via Tile-Offsets |
 | ObjectFilterQuery | 2 | Textfilter, FavoritesOnly + House-Fallback |
 | FavoritesService | 2 | Key-Format/Add-Remove, `BuildEntries` (distinct/sort/display) |
-| MapDisplayHelpers | 1 | Kompass-Grenzen, LOD-Tilename, Site-Label |
+| MapDisplayHelpers | 2 | Kompass-Grenzen, LOD-Tilename, Site-Label, Site-Auswahl-Status |
 | EditHistoryService | 1 | Format + Cap 200 (`RemoveAt(0)`) |
 | UmapEditPatchService | 1 | Edit/Delete-Patch + Failure-Meldung |
 | SiteEntryBuilder | 2 | `BuildForRegion`, `BuildForTile` (Label/Count/Skip) |
@@ -74,7 +74,7 @@ Checks):
 | ExportStatusBuilder | 5 | ohne TGC/Sites, TGC±cooked, Sites, Kombination, `N0`-Format |
 | MapLoadCoordinator | 17 | Erfolg, Stale-Result verworfen, Cancel, Exception-Status, Disposed-Guard, finally-Re-Enable |
 
-Summe dieser Baseline: 12 + 85 = **97**. Das Gate prüft `>= 97` als Minimum —
+Summe dieser Baseline: 12 + 86 = **98**. Das Gate prüft `>= 98` als Minimum —
 die Zahl ist bewusst kein Exact-Match, damit neue Checks den Gate nicht brechen.
 `PakExportPaths.Resolve` ist nicht direkt charakterisiert (benötigt echten
 `DefaultFileProvider`); `PakWriter.StripMount` ist über den Golden abgedeckt.
@@ -89,7 +89,7 @@ damit die Assertions **immer** laufen und verständliche Fehlermeldungen liefern
 | Assertion | Bedingung | Zweck |
 |---|---|---|
 | SelfTest | Ergebnis-Zeile vorhanden, Exit 0, `>= 49 bestanden, 0 fehlgeschlagen` | Bestehendes Verhalten bleibt intakt |
-| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 97 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
+| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 98 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
 | WinForms-Freiheit | 29 explizit gelistete Service-Dateien ohne `System.Windows.Forms` / `Control` | Kein Rückfall in UI-abhängige Services |
 | MainForm-Größe | `(Get-Content app/MainForm.cs).Count -le 1962` | Wächter gegen erneutes Aufblähen (Baseline nach PR #1) |
 

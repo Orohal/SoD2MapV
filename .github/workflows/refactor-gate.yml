@@ -91,10 +91,10 @@ jobs:
           $passed = [int]$match.Groups[1].Value
           $failed = [int]$match.Groups[2].Value
           # Minimum, not an exact count: further characterization checks are being added.
-          if ($failed -ne 0 -or $passed -lt 97) {
-            throw "Characterization: $passed bestanden, $failed fehlgeschlagen (erwartet: >= 97 bestanden, 0 fehlgeschlagen)."
+          if ($failed -ne 0 -or $passed -lt 98) {
+            throw "Characterization: $passed bestanden, $failed fehlgeschlagen (erwartet: >= 98 bestanden, 0 fehlgeschlagen)."
           }
-          Write-Host "Characterization OK: $passed bestanden, 0 fehlgeschlagen (>= 97)."
+          Write-Host "Characterization OK: $passed bestanden, 0 fehlgeschlagen (>= 98)."
 
       - name: Assert extracted services are WinForms-free
         shell: pwsh

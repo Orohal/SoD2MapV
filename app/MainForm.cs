@@ -891,9 +891,8 @@ public sealed class MainForm : Form
         var sb = _canvas.Sites[idx];
         int count = _canvas.SelectSite(idx);
         _canvas.CenterOn(sb.X - _canvas.MapWorldOffsetX, sb.Y - _canvas.MapWorldOffsetY);
-        var tag = sb.Tags != null && sb.Tags.Contains("Outpostable") ? " (outpostable)" : "";
-        SetStatus($"site {sb.SiteType}{tag} selected: {count} object(s) in the tile. " +
-                  "Drag in Move mode to relocate; 'Export mod .pak' writes map + tgc patch so the claim follows.");
+        var outpostable = sb.Tags != null && sb.Tags.Contains("Outpostable");
+        SetStatus(MapDisplayHelpers.SiteSelectionStatus(sb.SiteType, outpostable, count));
     }
 
 

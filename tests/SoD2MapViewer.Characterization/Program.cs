@@ -337,6 +337,13 @@ internal static class Program
             $"tile={tile} site={MapDisplayHelpers.SiteLabelCore(site)} " +
             $"22.5={MapDisplayHelpers.CompassDirection(new PointF(1f, (float)Math.Tan(22.5 * Math.PI / 180.0)))} " +
             $"11.25+={MapDisplayHelpers.CompassDirection(new PointF(1f, MathF.BitIncrement((float)Math.Tan(11.25 * Math.PI / 180.0))))}");
+
+        Check("MapDisplayHelpers.SiteSelectionStatus outpostable tag + exact format",
+            MapDisplayHelpers.SiteSelectionStatus("HomeSite", true, 12)
+            == "site HomeSite (outpostable) selected: 12 object(s) in the tile. Drag in Move mode to relocate; 'Export mod .pak' writes map + tgc patch so the claim follows."
+            && MapDisplayHelpers.SiteSelectionStatus("CellTower", false, 0)
+            == "site CellTower selected: 0 object(s) in the tile. Drag in Move mode to relocate; 'Export mod .pak' writes map + tgc patch so the claim follows.",
+            MapDisplayHelpers.SiteSelectionStatus("HomeSite", true, 12));
     }
 
     private static void EditHistoryServiceChecks()

@@ -35,6 +35,13 @@ public static class MapDisplayHelpers
         });
     }
 
+    public static string SiteSelectionStatus(string? siteType, bool outpostable, int count)
+    {
+        var tag = outpostable ? " (outpostable)" : "";
+        return $"site {siteType}{tag} selected: {count} object(s) in the tile. " +
+               "Drag in Move mode to relocate; 'Export mod .pak' writes map + tgc patch so the claim follows.";
+    }
+
     private static readonly string[] CompassNames =
     {
         "N", "NNO", "NO", "ONO", "O", "OSO", "SO", "SSO",
