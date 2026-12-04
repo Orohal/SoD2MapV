@@ -36,6 +36,10 @@ public sealed class MapViewport3D : GLControl
     private readonly HashSet<MapObject> _sceneRequested = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<MapObject, RenderSceneAsset> _sceneAssets = new(ReferenceEqualityComparer.Instance);
     private int _loadedAssetCount;
+    private SceneBuildMode _sceneMode = SceneBuildMode.VisibleOnly;
+    private SceneBuildPlan? _lastPlan;
+
+    public SceneBuildMode SceneMode => _sceneMode;
 
     public event Action<string>? StatusChanged;
 
@@ -88,6 +92,24 @@ public sealed class MapViewport3D : GLControl
         _sceneAssets.Clear();
         _loadedAssetCount = 0;
         RebuildScene();
+    }
+
+    public void SetSceneMode(SceneBuildMode mode)
+    {
+        if (_sceneMode == mode) return;
+        _sceneMode = mode;
+        RebuildScene();
+        if (mode == SceneBuildMode.WholeMap)
+            FitAll();
+        if (_lastPlan is not null)
+        {
+            var s = _lastPlan.Stats;
+            var pending = s.Total - s.SkippedNoTransform - s.SkippedNonVisual - s.SkippedNoMesh - s.SkippedRejected - s.MeshInstances;
+            if (mode == SceneBuildMode.WholeMap)
+                StatusChanged?.Invoke($"3D whole map: {s.MeshInstances} mesh object(s), {pending} pending; bodyless actors stay in 2D.");
+            else
+                StatusChanged?.Invoke($"3D visible only: {s.MeshInstances} mesh object(s), {pending} pending.");
+        }
     }
 
     protected override void OnLoad(EventArgs e)
@@ -363,7 +385,13 @@ public sealed class MapViewport3D : GLControl
         if (e.Button == MouseButtons.Left && _leftDown && !_moved)
         {
             var hit = Pick(e.Location);
-            if (hit is not null) _controller.SetSelection(new[] { hit }, hit);
+            if (hit is not null)
+            {
+                if (ScenePickGuard.CanSelect(hit, _sceneMode, _controller.Visible))
+                    _controller.SetSelection(new[] { hit }, hit);
+                else
+                    StatusChanged?.Invoke("3D pick: object is outside the 2D filter; selection unchanged.");
+            }
             else _controller.ClearSelection();
         }
         _leftDown = false;
@@ -677,23 +705,31 @@ public sealed class MapViewport3D : GLControl
         _pickPoints.Clear();
         _pickIdOwners.Clear();
         UpdateGrid();
-        var selected = new HashSet<MapObject>(_controller.Selection, ReferenceEqualityComparer.Instance);
-        foreach (var o in _controller.Visible)
+        var policy = _sceneMode == SceneBuildMode.WholeMap
+            ? new SceneBuildPolicy(false)
+            : SceneBuildPolicy.Default;
+        var plan = MeshVisibilityPlanner.Build(
+            _sceneMode, _controller.Visible, _controller.Model, _controller.Selection,
+            p => _assetService.TryGetCached(p, out var a) && !a.IsSolid ? MeshAssetState.Rejected
+                : _renderer.HasAsset(p) ? MeshAssetState.Solid : MeshAssetState.Unknown,
+            policy);
+        _lastPlan = plan;
+        foreach (var c in plan.Candidates)
         {
-            if (!o.HasTransform || !o.HasFiniteTransform || o.Deleted) continue;
-            if (IsNonVisualActor(o) || string.IsNullOrWhiteSpace(o.MeshPath) || IsRejectedMesh(o.MeshPath)) continue;
+            var o = c.Object;
             var position = ToRender(o);
             var marker = new RenderMarker(position,
-                ToVector(selected.Contains(o) ? UiTheme.Accent : MapCanvas.GetPaletteColor(ClassCategory.From(o.ClassName))), 0.45f);
+                ToVector(c.Selected ? UiTheme.Accent : MapCanvas.GetPaletteColor(ClassCategory.From(o.ClassName))), 0.45f);
             _pickPoints.Add((o, position));
-            if (selected.Contains(o)) _selectedMarkers.Add(marker);
-            if (_renderer.HasAsset(o.MeshPath))
+            if (c.Selected) _selectedMarkers.Add(marker);
+            if (c.AssetState == MeshAssetState.Solid)
             {
-                AddInstance(o.MeshPath, BuildModel(o, position), selected.Contains(o), o);
+                AddInstance(c.MeshPath, BuildModel(o, position), c.Selected, o);
                 continue;
             }
-            RequestAsset(o.MeshPath);
-            _fallbackMarkers.Add(marker);
+            RequestAsset(c.MeshPath);
+            if (plan.Policy.IncludeFallbackMarkers)
+                _fallbackMarkers.Add(marker);
         }
         Invalidate();
     }
@@ -708,25 +744,6 @@ public sealed class MapViewport3D : GLControl
         var ys = anchors.Select(p => p.Y).OrderBy(v => v).ToList();
         _gridY = ys[Math.Clamp((int)(ys.Count * 0.05f), 0, ys.Count - 1)];
     }
-
-    private static bool IsNonVisualActor(MapObject o)
-    {
-        var text = o.ClassName + " " + o.ComponentClass;
-        string[] skip =
-        {
-            "Decal", "NavModifier", "Volume", "Trigger", "Light", "Fog", "Sound", "Camera",
-            "TargetPoint", "Note", "ReflectionCapture", "Emitter", "Billboard", "Sprite",
-            "PlayerStart", "LevelBounds", "Brush", "Sky", "Weather",
-        };
-        foreach (var word in skip)
-            if (text.Contains(word, StringComparison.OrdinalIgnoreCase)) return true;
-        return false;
-    }
-
-    private bool IsRejectedMesh(string path) =>
-        !string.IsNullOrWhiteSpace(path)
-        && _assetService.TryGetCached(path, out var asset)
-        && !asset.IsSolid;
 
     private static bool IsLocalTransformSane(Matrix4 m)
     {

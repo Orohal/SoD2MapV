@@ -37,6 +37,7 @@ public sealed class MainForm : Form
     private readonly SplitContainer _viewSplit = null!;
     private readonly MapViewport3D _viewport = null!;
     private readonly CheckBox _chkView3D = null!;
+    private CheckBox _chkWholeMap3D = null!;
     private readonly Panel _favPanel = null!;
     private readonly ListBox _favList = null!;
     private readonly Label _favEmpty = null!;
@@ -457,17 +458,35 @@ public sealed class MainForm : Form
         _chkSites = UiTheme.Check(L10n.T("toolbar.sites", "Sites (tgc)"));
         _chkSites.CheckedChanged += (s, e) => { _canvas.ShowSites = _chkSites.Checked; _canvas.Invalidate(); };
         _chkView3D = UiTheme.Check(L10n.T("toolbar.view3d", "3D-Ansicht"));
+        _chkWholeMap3D = UiTheme.Check(L10n.T("toolbar.wholeMap3D", "Ganze Karte (Mesh)"));
+        _chkWholeMap3D.Enabled = _chkView3D.Checked;
+        _chkWholeMap3D.CheckedChanged += (s, e) =>
+        {
+            _viewport.SetSceneMode(_chkWholeMap3D.Checked ? SceneBuildMode.WholeMap : SceneBuildMode.VisibleOnly);
+        };
         _chkView3D.CheckedChanged += (s, e) =>
         {
             _viewSplit.Panel2Collapsed = !_chkView3D.Checked;
+            _chkWholeMap3D.Enabled = _chkView3D.Checked;
             if (_chkView3D.Checked)
             {
                 var min = _viewSplit.Panel1MinSize;
                 var max = _viewSplit.Width - _viewSplit.SplitterWidth - _viewSplit.Panel2MinSize;
                 if (max >= min)
                     _viewSplit.SplitterDistance = Math.Clamp(_viewSplit.Width * 3 / 5, min, max);
-                _viewport.FitSelection();
-                _viewport.Invalidate();
+                if (_chkWholeMap3D.Checked)
+                {
+                    if (_viewport.SceneMode == SceneBuildMode.WholeMap)
+                        _viewport.FitAll();
+                    else
+                        _viewport.SetSceneMode(SceneBuildMode.WholeMap);
+                }
+                else
+                {
+                    _viewport.SetSceneMode(SceneBuildMode.VisibleOnly);
+                    _viewport.FitSelection();
+                    _viewport.Invalidate();
+                }
             }
         };
         _chkEditBg = UiTheme.Check(L10n.T("toolbar.fineTune", "Feinjustierung (Drag)"));
@@ -503,7 +522,7 @@ public sealed class MainForm : Form
         rowTools.Controls.AddRange(new Control[]
         {
             UiTheme.Label(L10n.T("toolbar.mode", "Modus"), bold: true), _btnModeMove, _btnModeRotate, _btnModeScale, _cmbSnap,
-            UiTheme.Label(L10n.T("toolbar.view", "Ansicht"), bold: true), _chkBg, _chkSites, _chkView3D, _chkEditBg, _chkEdit, btnHelp,
+            UiTheme.Label(L10n.T("toolbar.view", "Ansicht"), bold: true), _chkBg, _chkSites, _chkView3D, _chkWholeMap3D, _chkEditBg, _chkEdit, btnHelp,
             UiTheme.Label(L10n.T("toolbar.language", "Sprache"), bold: true), btnLang, btnUpdate,
         });
         // C23: tooltips for every toolbar action.
@@ -522,6 +541,7 @@ public sealed class MainForm : Form
         _tips.SetToolTip(_btnModeScale, "Objekte skalieren (S, nochmal = aus)");
         _tips.SetToolTip(_chkEdit, "Bearbeitung aktivieren/deaktivieren");
         _tips.SetToolTip(_chkView3D, "Zusätzlichen 3D-Viewport mit Spiele-Meshes neben der 2D-Karte anzeigen (schreibgeschützt)");
+        _tips.SetToolTip(_chkWholeMap3D, "Zeigt alle Mesh-Objekte der Karte, körperlose Aktoren bleiben in 2D, Auswahl nur für 2D-sichtbare Objekte.");
 
         // WinForms docks the last-added control first: main / actions / tools from top to bottom.
         top.Controls.Add(rowTools);

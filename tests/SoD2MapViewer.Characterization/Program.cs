@@ -776,6 +776,29 @@ internal static class Program
         SetMapSitesPlannerChecks();
         SetMapViewPlannerChecks();
         NudgeMapperChecks();
+        MeshVisibilityPlannerChecks();
+        ScenePickGuardChecks();
+    }
+
+    private static void ScenePickGuardChecks()
+    {
+        var a = new MapObject { Name = "A" };
+        var twin = new MapObject { Name = "A" };
+        var visible = new[] { a };
+
+        Check("ScenePickGuard null -> false",
+            !ScenePickGuard.CanSelect(null, SceneBuildMode.VisibleOnly, visible)
+            && !ScenePickGuard.CanSelect(null, SceneBuildMode.WholeMap, visible),
+            "null should not be selectable");
+
+        Check("ScenePickGuard VisibleOnly -> true even if not in visible (historic source is already visible)",
+            ScenePickGuard.CanSelect(twin, SceneBuildMode.VisibleOnly, visible),
+            $"got={ScenePickGuard.CanSelect(twin, SceneBuildMode.VisibleOnly, visible)}");
+
+        Check("ScenePickGuard WholeMap -> true only on reference hit (name twin false)",
+            ScenePickGuard.CanSelect(a, SceneBuildMode.WholeMap, visible)
+            && !ScenePickGuard.CanSelect(twin, SceneBuildMode.WholeMap, visible),
+            $"ref={ScenePickGuard.CanSelect(a, SceneBuildMode.WholeMap, visible)} twin={ScenePickGuard.CanSelect(twin, SceneBuildMode.WholeMap, visible)}");
     }
 
     private static void SelectionIndexMapperChecks()
@@ -1030,6 +1053,123 @@ internal static class Program
             && NudgeMapper.Map('w', false) == new NudgeDelta(100f, 0f, 0f)
             && NudgeMapper.Map('z', true) == new NudgeDelta(0f, 0f, -10f),
             $"X={NudgeMapper.Map('X', false)} w={NudgeMapper.Map('w', false)}");
+    }
+
+    private static void MeshVisibilityPlannerChecks()
+    {
+        Console.WriteLine("MeshVisibilityPlanner (pure semantics):");
+        static MeshAssetState Solid(string _) => MeshAssetState.Solid;
+        static MeshAssetState Unknown(string _) => MeshAssetState.Unknown;
+        static MeshAssetState Rejected(string _) => MeshAssetState.Rejected;
+
+        var selected = new HashSet<MapObject>(ReferenceEqualityComparer.Instance);
+
+        // 1. kein MeshPath -> skip
+        var noMesh = new MapObject { Name = "NoMesh", ClassName = "StaticMeshActor", HasTransform = true, MeshPath = "" };
+        var p1 = MeshVisibilityPlanner.Build(SceneBuildMode.VisibleOnly, new[] { noMesh }, null, selected, Unknown);
+        Check("MeshVisibilityPlanner no mesh path -> skipped, no candidates",
+            p1.Candidates.Count == 0 && p1.Stats.Total == 1 && p1.Stats.SkippedNoMesh == 1
+            && p1.Stats.SkippedNoTransform == 0 && p1.Stats.SkippedNonVisual == 0 && p1.Stats.SkippedRejected == 0,
+            $"cands={p1.Candidates.Count} total={p1.Stats.Total} noMesh={p1.Stats.SkippedNoMesh}");
+
+        // 2. NonVisualActor (PointLight, MeshPath gesetzt) -> skip
+        var light = new MapObject { Name = "L", ClassName = "PointLight", HasTransform = true, MeshPath = "/Game/Mesh.uasset" };
+        var p2 = MeshVisibilityPlanner.Build(SceneBuildMode.VisibleOnly, new[] { light }, null, selected, Solid);
+        Check("MeshVisibilityPlanner non-visual actor (PointLight) -> skipped",
+            p2.Candidates.Count == 0 && p2.Stats.SkippedNonVisual == 1 && p2.Stats.Total == 1,
+            $"cands={p2.Candidates.Count} nonVisual={p2.Stats.SkippedNonVisual}");
+
+        // 3. Deleted / HasTransform=false / NaN (X=float.NaN) -> skip, SkippedNoTransform==3
+        var deleted = new MapObject { Name = "D", HasTransform = true, Deleted = true, MeshPath = "/Game/M.uasset" };
+        var noTransform = new MapObject { Name = "NT", HasTransform = false, MeshPath = "/Game/M.uasset" };
+        var nan = new MapObject { Name = "NaN", HasTransform = true, X = float.NaN, MeshPath = "/Game/M.uasset" };
+        var p3 = MeshVisibilityPlanner.Build(SceneBuildMode.VisibleOnly, new[] { deleted, noTransform, nan }, null, selected, Solid);
+        Check("MeshVisibilityPlanner deleted/no-transform/NaN -> SkippedNoTransform==3",
+            p3.Candidates.Count == 0 && p3.Stats.SkippedNoTransform == 3 && p3.Stats.Total == 3,
+            $"cands={p3.Candidates.Count} noTransform={p3.Stats.SkippedNoTransform} total={p3.Stats.Total}");
+
+        // 4. MeshPath + Unknown -> candidate Unknown, FallbackMarkers=1
+        var unknownObj = new MapObject { Name = "U", ClassName = "StaticMeshActor", HasTransform = true, MeshPath = "/Game/Unknown.uasset" };
+        var p4 = MeshVisibilityPlanner.Build(SceneBuildMode.VisibleOnly, new[] { unknownObj }, null, selected, Unknown);
+        Check("MeshVisibilityPlanner unknown asset -> candidate Unknown, FallbackMarkers==1",
+            p4.Candidates.Count == 1 && p4.Candidates[0].AssetState == MeshAssetState.Unknown
+            && p4.Candidates[0].MeshPath == "/Game/Unknown.uasset"
+            && p4.Stats.MeshInstances == 0 && p4.Stats.FallbackMarkers == 1,
+            $"state={p4.Candidates.FirstOrDefault()?.AssetState} mesh={p4.Stats.MeshInstances} fallback={p4.Stats.FallbackMarkers}");
+
+        // 5. MeshPath + Solid -> candidate Solid, MeshInstances=1
+        var solidObj = new MapObject { Name = "S", ClassName = "StaticMeshActor", HasTransform = true, MeshPath = "/Game/Solid.uasset" };
+        var p5 = MeshVisibilityPlanner.Build(SceneBuildMode.VisibleOnly, new[] { solidObj }, null, selected, Solid);
+        Check("MeshVisibilityPlanner solid asset -> candidate Solid, MeshInstances==1",
+            p5.Candidates.Count == 1 && p5.Candidates[0].AssetState == MeshAssetState.Solid
+            && p5.Stats.MeshInstances == 1 && p5.Stats.FallbackMarkers == 0,
+            $"state={p5.Candidates.FirstOrDefault()?.AssetState} mesh={p5.Stats.MeshInstances} fallback={p5.Stats.FallbackMarkers}");
+
+        // 6. MeshPath + Rejected -> skip, SkippedRejected==1
+        var rejObj = new MapObject { Name = "R", ClassName = "StaticMeshActor", HasTransform = true, MeshPath = "/Game/Rejected.uasset" };
+        var p6 = MeshVisibilityPlanner.Build(SceneBuildMode.VisibleOnly, new[] { rejObj }, null, selected, Rejected);
+        Check("MeshVisibilityPlanner rejected asset -> skipped, SkippedRejected==1",
+            p6.Candidates.Count == 0 && p6.Stats.SkippedRejected == 1 && p6.Stats.Total == 1,
+            $"cands={p6.Candidates.Count} rejected={p6.Stats.SkippedRejected}");
+
+        // 7. Selected per Referenzidentität (Zwilling gleichen Namens nicht selektiert)
+        var real = new MapObject { Name = "Twin", ClassName = "StaticMeshActor", HasTransform = true, MeshPath = "/Game/Twin.uasset" };
+        var twin = new MapObject { Name = "Twin", ClassName = "StaticMeshActor", HasTransform = true, MeshPath = "/Game/Twin.uasset" };
+        var sel = new HashSet<MapObject>(ReferenceEqualityComparer.Instance) { real };
+        var p7 = MeshVisibilityPlanner.Build(SceneBuildMode.VisibleOnly, new[] { real, twin }, null, sel, Solid);
+        Check("MeshVisibilityPlanner selection by reference identity (name twin not selected)",
+            p7.Candidates.Count == 2
+            && p7.Candidates[0].Selected == true && ReferenceEquals(p7.Candidates[0].Object, real)
+            && p7.Candidates[1].Selected == false && ReferenceEquals(p7.Candidates[1].Object, twin),
+            $"sel0={p7.Candidates.ElementAtOrDefault(0)?.Selected} sel1={p7.Candidates.ElementAtOrDefault(1)?.Selected}");
+
+        // 8. VisibleOnly nutzt visible, WholeMap nutzt model.Objects; WholeMap null model -> leer
+        var visibleObj = new MapObject { Name = "V", ClassName = "StaticMeshActor", HasTransform = true, MeshPath = "/Game/V.uasset" };
+        var modelObjA = new MapObject { Name = "MA", ClassName = "StaticMeshActor", HasTransform = true, MeshPath = "/Game/MA.uasset" };
+        var modelObjB = new MapObject { Name = "MB", ClassName = "StaticMeshActor", HasTransform = true, MeshPath = "/Game/MB.uasset" };
+        var model = new MapModel { Objects = new List<MapObject> { modelObjA, modelObjB } };
+        var p8v = MeshVisibilityPlanner.Build(SceneBuildMode.VisibleOnly, new[] { visibleObj }, model, selected, Solid);
+        var p8w = MeshVisibilityPlanner.Build(SceneBuildMode.WholeMap, new[] { visibleObj }, model, selected, Solid);
+        var p8n = MeshVisibilityPlanner.Build(SceneBuildMode.WholeMap, new[] { visibleObj }, null, selected, Solid);
+        Check("MeshVisibilityPlanner VisibleOnly uses visible, WholeMap uses model.Objects, null model -> empty",
+            p8v.Stats.Total == 1 && p8v.Candidates.Count == 1 && ReferenceEquals(p8v.Candidates[0].Object, visibleObj)
+            && p8w.Stats.Total == 2 && p8w.Candidates.Count == 2
+            && ReferenceEquals(p8w.Candidates[0].Object, modelObjA) && ReferenceEquals(p8w.Candidates[1].Object, modelObjB)
+            && p8n.Stats.Total == 0 && p8n.Candidates.Count == 0,
+            $"vTotal={p8v.Stats.Total} wTotal={p8w.Stats.Total} nTotal={p8n.Stats.Total}");
+
+        // 9. Reihenfolge/Stats deterministisch
+        var a = new MapObject { Name = "A", ClassName = "StaticMeshActor", HasTransform = true, MeshPath = "/Game/A.uasset" };
+        var skip = new MapObject { Name = "Skip", ClassName = "StaticMeshActor", HasTransform = true, MeshPath = "" };
+        var b = new MapObject { Name = "B", ClassName = "StaticMeshActor", HasTransform = true, MeshPath = "/Game/B.uasset" };
+        var p9 = MeshVisibilityPlanner.Build(SceneBuildMode.VisibleOnly, new[] { a, skip, b }, null, selected, Solid);
+        Check("MeshVisibilityPlanner deterministic order/stats (skip in middle)",
+            p9.Stats.Total == 3 && p9.Stats.SkippedNoMesh == 1 && p9.Candidates.Count == 2
+            && ReferenceEquals(p9.Candidates[0].Object, a) && ReferenceEquals(p9.Candidates[1].Object, b)
+            && p9.Stats.MeshInstances == 2 && p9.Stats.FallbackMarkers == 0,
+            $"total={p9.Stats.Total} order={(p9.Candidates.Count == 2 ? p9.Candidates[0].Object.Name + "," + p9.Candidates[1].Object.Name : "?")}");
+
+        // 10. Leere Eingabe
+        var p10 = MeshVisibilityPlanner.Build(SceneBuildMode.VisibleOnly, Array.Empty<MapObject>(), null, selected, Solid);
+        Check("MeshVisibilityPlanner empty input -> empty plan, Stats.Total==0",
+            p10.Candidates.Count == 0 && p10.Stats.Total == 0 && p10.Stats.MeshInstances == 0 && p10.Stats.FallbackMarkers == 0
+            && p10.Stats.SkippedNoTransform == 0 && p10.Stats.SkippedNonVisual == 0 && p10.Stats.SkippedNoMesh == 0 && p10.Stats.SkippedRejected == 0,
+            $"total={p10.Stats.Total} cands={p10.Candidates.Count}");
+
+        // 11. Policy: Unknown + IncludeFallbackMarkers=false -> candidate present, FallbackMarkers==0
+        var p11Model = new MapModel { Objects = new List<MapObject> { unknownObj } };
+        var p11 = MeshVisibilityPlanner.Build(SceneBuildMode.WholeMap, Array.Empty<MapObject>(), p11Model, selected, Unknown, new SceneBuildPolicy(false));
+        Check("MeshVisibilityPlanner WholeMap+Unknown+IncludeFallbackMarkers=false -> candidate present, FallbackMarkers==0",
+            p11.Candidates.Count == 1 && p11.Candidates[0].AssetState == MeshAssetState.Unknown
+            && p11.Stats.FallbackMarkers == 0 && p11.Stats.MeshInstances == 0
+            && p11.Policy.IncludeFallbackMarkers == false,
+            $"cands={p11.Candidates.Count} fallback={p11.Stats.FallbackMarkers} policy={p11.Policy.IncludeFallbackMarkers}");
+
+        // 12. Default policy includes fallback markers (backward compat)
+        var p12 = MeshVisibilityPlanner.Build(SceneBuildMode.VisibleOnly, new[] { unknownObj }, null, selected, Unknown);
+        Check("MeshVisibilityPlanner default policy -> IncludeFallbackMarkers==true, FallbackMarkers==1",
+            p12.Policy.IncludeFallbackMarkers == true && p12.Stats.FallbackMarkers == 1 && p12.Candidates.Count == 1,
+            $"policy={p12.Policy.IncludeFallbackMarkers} fallback={p12.Stats.FallbackMarkers}");
     }
 
     private static void EventLogBufferChecks()
