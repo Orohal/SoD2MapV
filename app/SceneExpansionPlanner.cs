@@ -1,0 +1,109 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace SoD2MapViewer;
+
+public sealed record SceneNodeInfo(string MeshPath);
+
+public sealed record SceneExpansionRequest(MapObject Owner);
+public sealed record SceneExpansionInstance(MapObject Owner, int NodeIndex, string MeshPath);
+public sealed record SceneExpansionPlan(
+    IReadOnlyList<SceneExpansionRequest> OwnersToRequest,
+    IReadOnlyList<SceneExpansionInstance> Instances,
+    int PendingNodes, int TotalOwners, int TotalNodes);
+
+public static class SceneExpansionPlanner
+{
+    public const int MaxOwnersPerRebuild = 12;
+    public const int MaxNodesPerRebuild = 256;
+
+    public static bool IsExpandable(MapObject o)
+    {
+        return o.ClassName.Contains("PrefabActor", StringComparison.OrdinalIgnoreCase)
+            || o.ClassName.Contains("InstancedStaticMesh", StringComparison.OrdinalIgnoreCase)
+            || o.ComponentClass.Contains("InstancedStaticMesh", StringComparison.OrdinalIgnoreCase)
+            || o.ClassName.Contains("Foliage", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static SceneExpansionPlan Build(
+        SceneBuildMode mode,
+        IReadOnlyList<MapObject> source,
+        IReadOnlyCollection<MapObject> selected,
+        Func<MapObject, IReadOnlyList<SceneNodeInfo>?> cachedScene,
+        Func<string, bool> assetReady,
+        (float X, float Y, float Z) focusUe)
+    {
+        if (mode == SceneBuildMode.VisibleOnly)
+            return new SceneExpansionPlan(Array.Empty<SceneExpansionRequest>(), Array.Empty<SceneExpansionInstance>(), 0, 0, 0);
+
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(selected);
+        ArgumentNullException.ThrowIfNull(cachedScene);
+        ArgumentNullException.ThrowIfNull(assetReady);
+
+        var selectedSet = new HashSet<MapObject>(selected, ReferenceEqualityComparer.Instance);
+        var candidates = new List<MapObject>();
+        foreach (var o in source)
+        {
+            if (o is null) continue;
+            if (!o.HasTransform || !o.HasFiniteTransform || o.Deleted) continue;
+            if (!IsExpandable(o)) continue;
+            candidates.Add(o);
+        }
+
+        candidates.Sort((a, b) =>
+        {
+            bool sa = selectedSet.Contains(a);
+            bool sb = selectedSet.Contains(b);
+            if (sa != sb) return sa ? -1 : 1;
+
+            var da = DistSq(a, focusUe);
+            var db = DistSq(b, focusUe);
+            int cmp = da.CompareTo(db);
+            if (cmp != 0) return cmp;
+
+            cmp = a.ExportIndex.CompareTo(b.ExportIndex);
+            if (cmp != 0) return cmp;
+
+            return string.CompareOrdinal(a.Name ?? string.Empty, b.Name ?? string.Empty);
+        });
+
+        var ownersToRequest = new List<SceneExpansionRequest>();
+        var instances = new List<SceneExpansionInstance>();
+        int pendingNodes = 0;
+        int totalNodes = 0;
+        int ownerBudget = Math.Min(MaxOwnersPerRebuild, candidates.Count);
+
+        for (int i = 0; i < ownerBudget; i++)
+        {
+            var owner = candidates[i];
+            var nodes = cachedScene(owner);
+            if (nodes is null)
+            {
+                ownersToRequest.Add(new SceneExpansionRequest(owner));
+                continue;
+            }
+
+            totalNodes += nodes.Count;
+            for (int n = 0; n < nodes.Count; n++)
+            {
+                var node = nodes[n];
+                if (assetReady(node.MeshPath) && instances.Count < MaxNodesPerRebuild)
+                    instances.Add(new SceneExpansionInstance(owner, n, node.MeshPath));
+                else
+                    pendingNodes++;
+            }
+        }
+
+        return new SceneExpansionPlan(ownersToRequest, instances, pendingNodes, candidates.Count, totalNodes);
+    }
+
+    private static float DistSq(MapObject o, (float X, float Y, float Z) focusUe)
+    {
+        float dx = o.X - focusUe.X;
+        float dy = o.Y - focusUe.Y;
+        float dz = o.Z - focusUe.Z;
+        return dx * dx + dy * dy + dz * dz;
+    }
+}

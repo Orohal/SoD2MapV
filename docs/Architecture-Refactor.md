@@ -28,14 +28,14 @@ ihrem DTO.
 | **Lade-Steuerung** (1) | `MapLoadCoordinator` | CTS/Sequenz-Guard, Stale/Cancel/Exception/Disposed, UI-Re-Enable |
 | **SetMap-View** (7) | `SiteEntryBuilder`, `RegionSitesPlanner`, `SetMapSitesPlanner`, `SetMapViewPlanner`, `MapStatusBuilder`, `LegendBuilder`, `MapDisplayHelpers` | Site-/Regions-Einträge, Region-/SetMap-Sites-Plan, Background/Status/Pending-Plan, Statuszeile, Legende, Kompass/Tile/Site-Labels |
 | **UI-State** (6) | `EventLogBuffer`, `SelectionRestoreResolver`, `HeightEditPlanner`, `SelectionIndexMapper`, `EditStatusFormatter`, `NudgeMapper` | Status-Ringpuffer, Auswahl-Restore-Matches, Höhen-Änderungsplan, Auswahl-Indizes/Primary, Edit-Aktions-Statuszeilen, 3D-Nudge-Tasten (WASD/Z) -> Weltachsen-Delta |
-| **Scene/3D** (2) | `MeshVisibilityPlanner`, `ScenePickGuard` | Mesh-Sichtbarkeits-Policy (VisibleOnly/WholeMap, Skip-Kategorien, AssetState Solid/Unknown/Rejected, Referenz-Selektion, Fallback-Marker-Policy) + 3D-Picking-Guard (WholeMap nur 2D-sichtbare Objekte selektierbar) |
+| **Scene/3D** (3) | `MeshVisibilityPlanner`, `ScenePickGuard`, `SceneExpansionPlanner` | Mesh-Sichtbarkeits-Policy (VisibleOnly/WholeMap, Skip-Kategorien, AssetState Solid/Unknown/Rejected, Referenz-Selektion, Fallback-Marker-Policy) + 3D-Picking-Guard (WholeMap nur 2D-sichtbare Objekte selektierbar) + Scene-Expansion-Plan (Prefab/Instanced/Foliage, Budget/Priorisierung, WholeMap-only) |
 | **Character-Position** (2) | `SaveCandidateSelector`, `CharacterPositionResolver` | Savegame-Auswahl per Delegate, reine `world = save - shift`-Berechnung inkl. Statuszeile |
 
-Jede der 39 Service-Klassen hat eine eigene Datei `app/<Name>.cs`. Die rein
+Jede der 40 Service-Klassen hat eine eigene Datei `app/<Name>.cs`. Die rein
 internen Mapper/Planner (`SessionCaptureMapper`, `SessionRestoreMapper`,
 `SessionRestorePlanner`) sind weitere Einheiten in denselben Dateien.
 
-## Golden-Test-Mapping — 145 Characterization-Checks
+## Golden-Test-Mapping — 155 Characterization-Checks
 
 `tests/SoD2MapViewer.Characterization` prüft die **12 bestehenden Goldens** und
 die extrahierten Service-Semantiken (inkl. der 9 neuen `SelectionIndexMapper`-
@@ -75,6 +75,7 @@ Checks):
 | NudgeMapper | 8 | WASD/Z Weltachsen-Delta (100 cm / Shift 10 cm), Shift+Z runter, unbekannt/null, case-insensitive |
 | MeshVisibilityPlanner | 12 | kein Mesh / NonVisual / Deleted+NoTransform+NaN / Unknown+Solid+Rejected / Referenz-Selektion / VisibleOnly-vs-WholeMap(null) / Reihenfolge+Stats / leere Eingabe / WholeMap+Unknown ohne Fallback-Marker / Default-Policy |
 | ScenePickGuard | 3 | null -> false, VisibleOnly immer selektierbar, WholeMap nur Referenz-Treffer in 2D-visible (Namens-Zwilling false) |
+| SceneExpansionPlanner | 10 | VisibleOnly leer, IsExpandable (Prefab/Instanced/Foliage), uncached Request, cached+ready Instances, assetReady=false pending, Owner/Node-Budget, Selektions-/Distanz-Priorität, Determinismus+Tie-Breaker, Deleted/!HasTransform/NaN gefiltert |
 | SelectionIndexMapper | 9 | `FromObjects`: Reihenfolge, Referenzidentität, leere Auswahl, Primary; `FromGrid`: Zeilen, CurrentRow, Fallback, Grenzen |
 | SaveCandidateSelector | 4 | 0 Saves öffnet trotzdem den Picker, 1 Save direkt, n per Delegate, Abbruch ohne Status |
 | CharacterPositionResolver | 6 | Kalibrierungs-Vorzeichen, `0.#`-Formate, `calNote`/`mapNote`, Case-Insensitive-Map-Match |
@@ -82,7 +83,7 @@ Checks):
 | ExportStatusBuilder | 5 | ohne TGC/Sites, TGC±cooked, Sites, Kombination, `N0`-Format |
 | MapLoadCoordinator | 17 | Erfolg, Stale-Result verworfen, Cancel, Exception-Status, Disposed-Guard, finally-Re-Enable |
 
-Summe dieser Baseline: 12 + 133 = **145**. Das Gate prüft `>= 145` als Minimum —
+Summe dieser Baseline: 12 + 143 = **155**. Das Gate prüft `>= 155` als Minimum —
 Der 3D-Nudge im Viewport (WASD/Z, nur bei fokussiertem 3D-Viewport, Weltachsen, Shift=10 cm / normal 100 cm, Shift+Z nach unten) ist damit golden-getestet.
 die Zahl ist bewusst kein Exact-Match, damit neue Checks den Gate nicht brechen.
 `PakExportPaths.Resolve` ist nicht direkt charakterisiert (benötigt echten
@@ -99,8 +100,8 @@ damit die Assertions **immer** laufen und verständliche Fehlermeldungen liefern
 | Assertion | Bedingung | Zweck |
 |---|---|---|
 | SelfTest | Ergebnis-Zeile vorhanden, Exit 0, `>= 49 bestanden, 0 fehlgeschlagen` | Bestehendes Verhalten bleibt intakt |
-| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 145 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
-| WinForms-Freiheit | 36 explizit gelistete Service-Dateien ohne `System.Windows.Forms` / `Control` | Kein Rückfall in UI-abhängige Services |
+| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 155 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
+| WinForms-Freiheit | 37 explizit gelistete Service-Dateien ohne `System.Windows.Forms` / `Control` | Kein Rückfall in UI-abhängige Services |
 | MainForm-Größe | `(Get-Content app/MainForm.cs).Count -le 1962` | Wächter gegen erneutes Aufblähen (Baseline nach PR #1) |
 
 Der optionale Karten-Smoke (`--smoke-all`) bleibt manuell, weil CI-Runner das

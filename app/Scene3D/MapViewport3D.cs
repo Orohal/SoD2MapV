@@ -38,6 +38,7 @@ public sealed class MapViewport3D : GLControl
     private int _loadedAssetCount;
     private SceneBuildMode _sceneMode = SceneBuildMode.VisibleOnly;
     private SceneBuildPlan? _lastPlan;
+    private SceneExpansionPlan? _lastExpansion;
 
     public SceneBuildMode SceneMode => _sceneMode;
 
@@ -106,7 +107,10 @@ public sealed class MapViewport3D : GLControl
             var s = _lastPlan.Stats;
             var pending = s.Total - s.SkippedNoTransform - s.SkippedNonVisual - s.SkippedNoMesh - s.SkippedRejected - s.MeshInstances;
             if (mode == SceneBuildMode.WholeMap)
-                StatusChanged?.Invoke($"3D whole map: {s.MeshInstances} mesh object(s), {pending} pending; bodyless actors stay in 2D.");
+            {
+                var sceneNodes = _lastExpansion?.Instances.Count ?? 0;
+                StatusChanged?.Invoke($"3D whole map: {s.MeshInstances} mesh object(s), {pending} pending, {sceneNodes} scene node(s); bodyless actors stay in 2D.");
+            }
             else
                 StatusChanged?.Invoke($"3D visible only: {s.MeshInstances} mesh object(s), {pending} pending.");
         }
@@ -731,6 +735,36 @@ public sealed class MapViewport3D : GLControl
             if (plan.Policy.IncludeFallbackMarkers)
                 _fallbackMarkers.Add(marker);
         }
+
+        IReadOnlyList<MapObject> planSource = _sceneMode == SceneBuildMode.WholeMap
+            ? (IReadOnlyList<MapObject>?)_controller.Model?.Objects ?? Array.Empty<MapObject>()
+            : _controller.Visible;
+        var focus = (_camera.Target.X * 100f, -_camera.Target.Z * 100f, _camera.Target.Y * 100f);
+        var expansion = SceneExpansionPlanner.Build(
+            _sceneMode,
+            planSource,
+            _controller.Selection,
+            owner => _sceneAssets.TryGetValue(owner, out var scene)
+                ? scene.Nodes.Select(n => new SceneNodeInfo(n.MeshPath)).ToArray()
+                : null,
+            p => _renderer.HasAsset(p),
+            focus);
+        foreach (var req in expansion.OwnersToRequest) RequestScene(req.Owner);
+        var pickedOwners = new HashSet<MapObject>(ReferenceEqualityComparer.Instance);
+        foreach (var p in _pickPoints) pickedOwners.Add(p.Object);
+        foreach (var inst in expansion.Instances)
+        {
+            if (!_sceneAssets.TryGetValue(inst.Owner, out var scene)) continue;
+            if (inst.NodeIndex < 0 || inst.NodeIndex >= scene.Nodes.Length) continue;
+            var owner = inst.Owner;
+            var node = scene.Nodes[inst.NodeIndex];
+            var root = BuildModel(owner, ToRender(owner));
+            var model = root * node.LocalModel;   // Row-Vector: local zuerst, dann Owner-World
+            AddInstance(inst.MeshPath, model, _controller.Selection.Contains(owner), owner);
+            if (pickedOwners.Add(owner))
+                _pickPoints.Add((owner, ToRender(owner)));
+        }
+        _lastExpansion = expansion;
         Invalidate();
     }
 
@@ -760,12 +794,6 @@ public sealed class MapViewport3D : GLControl
         _instances.Add(new MeshRenderInstance(assetKey, model, selected, id));
         _pickIdOwners[id] = owner;
     }
-
-    private static bool NeedsSceneExpansion(MapObject o) =>
-        o.ClassName.Contains("PrefabActor", StringComparison.OrdinalIgnoreCase)
-        || o.ClassName.Contains("InstancedStaticMesh", StringComparison.OrdinalIgnoreCase)
-        || o.ComponentClass.Contains("InstancedStaticMesh", StringComparison.OrdinalIgnoreCase)
-        || o.ClassName.Contains("Foliage", StringComparison.OrdinalIgnoreCase);
 
     private void RequestScene(MapObject owner)
     {

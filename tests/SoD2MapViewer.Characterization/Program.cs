@@ -778,6 +778,7 @@ internal static class Program
         NudgeMapperChecks();
         MeshVisibilityPlannerChecks();
         ScenePickGuardChecks();
+        SceneExpansionPlannerChecks();
     }
 
     private static void ScenePickGuardChecks()
@@ -799,6 +800,172 @@ internal static class Program
             ScenePickGuard.CanSelect(a, SceneBuildMode.WholeMap, visible)
             && !ScenePickGuard.CanSelect(twin, SceneBuildMode.WholeMap, visible),
             $"ref={ScenePickGuard.CanSelect(a, SceneBuildMode.WholeMap, visible)} twin={ScenePickGuard.CanSelect(twin, SceneBuildMode.WholeMap, visible)}");
+    }
+
+    private static void SceneExpansionPlannerChecks()
+    {
+        static MapObject Mk(string name, string cls, bool hasTransform = true, float x = 0, float y = 0, float z = 0, int exportIndex = 0, bool deleted = false, string componentClass = "")
+            => new()
+            {
+                Name = name,
+                ClassName = cls,
+                ComponentClass = componentClass,
+                HasTransform = hasTransform,
+                X = x,
+                Y = y,
+                Z = z,
+                QW = 1f,
+                SX = 1f,
+                SY = 1f,
+                SZ = 1f,
+                ExportIndex = exportIndex,
+                Deleted = deleted,
+            };
+
+        var prefab = Mk("Prefab_1", "PrefabActor_C", x: 100, y: 0, z: 0, exportIndex: 10);
+        var empty = new SceneExpansionPlan(Array.Empty<SceneExpansionRequest>(), Array.Empty<SceneExpansionInstance>(), 0, 0, 0);
+
+        // 1) VisibleOnly -> alles leer (auch bei expandierbarem Owner)
+        var visibleOnly = SceneExpansionPlanner.Build(
+            SceneBuildMode.VisibleOnly,
+            new[] { prefab },
+            Array.Empty<MapObject>(),
+            _ => new[] { new SceneNodeInfo("/Game/Mesh.A") },
+            _ => true,
+            (0, 0, 0));
+        Check("SceneExpansion VisibleOnly -> leer (Default unverändert)",
+            visibleOnly.OwnersToRequest.Count == 0 && visibleOnly.Instances.Count == 0
+            && visibleOnly.PendingNodes == 0 && visibleOnly.TotalOwners == 0 && visibleOnly.TotalNodes == 0,
+            $"req={visibleOnly.OwnersToRequest.Count} inst={visibleOnly.Instances.Count} pending={visibleOnly.PendingNodes} owners={visibleOnly.TotalOwners} nodes={visibleOnly.TotalNodes}");
+
+        // 2) IsExpandable: PrefabActor/InstancedStaticMesh/Foliage true, StaticMeshActor false
+        var instancedByClass = Mk("I1", "BP_InstancedStaticMeshActor_C");
+        var instancedByComponent = Mk("I2", "SomeActor", componentClass: "HierarchicalInstancedStaticMeshComponent");
+        var foliage = Mk("F1", "FoliageInstancedStaticMeshActor");
+        var staticMesh = Mk("S1", "StaticMeshActor");
+        Check("SceneExpansion IsExpandable Klassifikation",
+            SceneExpansionPlanner.IsExpandable(prefab)
+            && SceneExpansionPlanner.IsExpandable(instancedByClass)
+            && SceneExpansionPlanner.IsExpandable(instancedByComponent)
+            && SceneExpansionPlanner.IsExpandable(foliage)
+            && !SceneExpansionPlanner.IsExpandable(staticMesh),
+            $"prefab={SceneExpansionPlanner.IsExpandable(prefab)} instClass={SceneExpansionPlanner.IsExpandable(instancedByClass)} instComp={SceneExpansionPlanner.IsExpandable(instancedByComponent)} foliage={SceneExpansionPlanner.IsExpandable(foliage)} static={SceneExpansionPlanner.IsExpandable(staticMesh)}");
+
+        // 3) WholeMap, kein gecachter Scene -> OwnersToRequest enthält Owner
+        var noCache = SceneExpansionPlanner.Build(
+            SceneBuildMode.WholeMap,
+            new[] { prefab },
+            Array.Empty<MapObject>(),
+            _ => null,
+            _ => false,
+            (0, 0, 0));
+        Check("SceneExpansion WholeMap uncached -> OwnersToRequest",
+            noCache.OwnersToRequest.Count == 1 && ReferenceEquals(noCache.OwnersToRequest[0].Owner, prefab)
+            && noCache.Instances.Count == 0 && noCache.PendingNodes == 0 && noCache.TotalOwners == 1 && noCache.TotalNodes == 0,
+            $"req={noCache.OwnersToRequest.Count} owner={(noCache.OwnersToRequest.Count == 1 ? noCache.OwnersToRequest[0].Owner.Name : "<none>")} inst={noCache.Instances.Count} pending={noCache.PendingNodes}");
+
+        // 4) WholeMap, gecachte Scene + assetReady=true -> Instance mit korrektem NodeIndex/MeshPath
+        var nodes = new[] { new SceneNodeInfo("/Game/Mesh.A"), new SceneNodeInfo("/Game/Mesh.B") };
+        var cachedReady = SceneExpansionPlanner.Build(
+            SceneBuildMode.WholeMap,
+            new[] { prefab },
+            Array.Empty<MapObject>(),
+            o => ReferenceEquals(o, prefab) ? nodes : null,
+            _ => true,
+            (0, 0, 0));
+        Check("SceneExpansion WholeMap cached+ready -> Instances korrekt",
+            cachedReady.OwnersToRequest.Count == 0 && cachedReady.Instances.Count == 2 && cachedReady.PendingNodes == 0
+            && cachedReady.TotalOwners == 1 && cachedReady.TotalNodes == 2
+            && ReferenceEquals(cachedReady.Instances[0].Owner, prefab) && cachedReady.Instances[0].NodeIndex == 0 && cachedReady.Instances[0].MeshPath == "/Game/Mesh.A"
+            && ReferenceEquals(cachedReady.Instances[1].Owner, prefab) && cachedReady.Instances[1].NodeIndex == 1 && cachedReady.Instances[1].MeshPath == "/Game/Mesh.B",
+            $"req={cachedReady.OwnersToRequest.Count} inst={cachedReady.Instances.Count} pending={cachedReady.PendingNodes} totalNodes={cachedReady.TotalNodes} n0={(cachedReady.Instances.Count > 0 ? cachedReady.Instances[0].MeshPath : "<none>")}");
+
+        // 5) assetReady=false -> PendingNodes=1, keine Instance (kein Marker)
+        var notReady = SceneExpansionPlanner.Build(
+            SceneBuildMode.WholeMap,
+            new[] { prefab },
+            Array.Empty<MapObject>(),
+            _ => new[] { new SceneNodeInfo("/Game/Mesh.Pending") },
+            _ => false,
+            (0, 0, 0));
+        Check("SceneExpansion assetReady=false -> pending, keine Instance",
+            notReady.OwnersToRequest.Count == 0 && notReady.Instances.Count == 0 && notReady.PendingNodes == 1
+            && notReady.TotalOwners == 1 && notReady.TotalNodes == 1,
+            $"req={notReady.OwnersToRequest.Count} inst={notReady.Instances.Count} pending={notReady.PendingNodes}");
+
+        // 6) Budgets: >12 expandierbare Owner -> OwnersToRequest.Count==12; >256 Nodes -> Instances.Count==256
+        var manyOwners = Enumerable.Range(0, 20)
+            .Select(i => Mk($"P{i}", "PrefabActor_C", x: i * 10, exportIndex: i))
+            .ToArray();
+        var manyOwnerPlan = SceneExpansionPlanner.Build(
+            SceneBuildMode.WholeMap,
+            manyOwners,
+            Array.Empty<MapObject>(),
+            _ => null,
+            _ => false,
+            (0, 0, 0));
+        Check("SceneExpansion Owner-Budget >12 -> 12 Requests",
+            manyOwnerPlan.OwnersToRequest.Count == 12 && manyOwnerPlan.TotalOwners == 20 && manyOwnerPlan.Instances.Count == 0,
+            $"req={manyOwnerPlan.OwnersToRequest.Count} totalOwners={manyOwnerPlan.TotalOwners}");
+
+        var manyNodes = Enumerable.Range(0, 300).Select(i => new SceneNodeInfo($"/Game/Mesh.{i}")).ToArray();
+        var bigOwner = Mk("BigPrefab", "PrefabActor_C", exportIndex: 1);
+        var manyNodePlan = SceneExpansionPlanner.Build(
+            SceneBuildMode.WholeMap,
+            new[] { bigOwner },
+            Array.Empty<MapObject>(),
+            _ => manyNodes,
+            _ => true,
+            (0, 0, 0));
+        Check("SceneExpansion Node-Budget >256 -> 256 Instances",
+            manyNodePlan.Instances.Count == 256 && manyNodePlan.PendingNodes == 44
+            && manyNodePlan.TotalNodes == 300 && manyNodePlan.TotalOwners == 1,
+            $"inst={manyNodePlan.Instances.Count} pending={manyNodePlan.PendingNodes} totalNodes={manyNodePlan.TotalNodes}");
+
+        // 7) Priorisierung: selektierter Owner trotz größerer Distanz zuerst
+        var farSelected = Mk("FarSel", "PrefabActor_C", x: 10000, exportIndex: 2);
+        var nearUnselected = Mk("Near", "PrefabActor_C", x: 10, exportIndex: 1);
+        var prio = SceneExpansionPlanner.Build(
+            SceneBuildMode.WholeMap,
+            new[] { nearUnselected, farSelected },
+            new[] { farSelected },
+            _ => null,
+            _ => false,
+            (0, 0, 0));
+        Check("SceneExpansion Priorität: selektierter Owner zuerst",
+            prio.OwnersToRequest.Count == 2
+            && ReferenceEquals(prio.OwnersToRequest[0].Owner, farSelected)
+            && ReferenceEquals(prio.OwnersToRequest[1].Owner, nearUnselected),
+            $"first={(prio.OwnersToRequest.Count > 0 ? prio.OwnersToRequest[0].Owner.Name : "<none>")} second={(prio.OwnersToRequest.Count > 1 ? prio.OwnersToRequest[1].Owner.Name : "<none>")}");
+
+        // 8) Distanz-/Determinismus: gleicher Input -> gleiche Reihenfolge (ExportIndex/Name Tie-Breaker)
+        var dFar = Mk("D", "PrefabActor_C", x: 500, exportIndex: 5);
+        var dNear = Mk("A", "PrefabActor_C", x: 10, exportIndex: 5);
+        var dTieB = Mk("B", "PrefabActor_C", x: 10, exportIndex: 5);
+        var dTieA = Mk("A2", "PrefabActor_C", x: 10, exportIndex: 4);
+        var det1 = SceneExpansionPlanner.Build(SceneBuildMode.WholeMap, new[] { dFar, dTieB, dNear, dTieA }, Array.Empty<MapObject>(), _ => null, _ => false, (0, 0, 0));
+        var det2 = SceneExpansionPlanner.Build(SceneBuildMode.WholeMap, new[] { dFar, dTieB, dNear, dTieA }, Array.Empty<MapObject>(), _ => null, _ => false, (0, 0, 0));
+        var names1 = string.Join(",", det1.OwnersToRequest.Select(r => r.Owner.Name));
+        var names2 = string.Join(",", det2.OwnersToRequest.Select(r => r.Owner.Name));
+        Check("SceneExpansion deterministisch + Distanz/ExportIndex/Name Tie-Breaker",
+            names1 == names2 && names1 == "A2,A,B,D",
+            $"run1={names1} run2={names2}");
+
+        // 9) Deleted/!HasTransform/NaN -> kein Kandidat
+        var deleted = Mk("Del", "PrefabActor_C", deleted: true);
+        var noTransform = Mk("NoT", "PrefabActor_C", hasTransform: false);
+        var nan = Mk("NaN", "PrefabActor_C");
+        nan.X = float.NaN;
+        var filtered = SceneExpansionPlanner.Build(
+            SceneBuildMode.WholeMap,
+            new[] { deleted, noTransform, nan, staticMesh },
+            Array.Empty<MapObject>(),
+            _ => null,
+            _ => false,
+            (0, 0, 0));
+        Check("SceneExpansion filtert Deleted/!HasTransform/NaN/nicht-expandierbar",
+            filtered.TotalOwners == 0 && filtered.OwnersToRequest.Count == 0 && filtered.Instances.Count == 0,
+            $"totalOwners={filtered.TotalOwners} req={filtered.OwnersToRequest.Count}");
     }
 
     private static void SelectionIndexMapperChecks()
