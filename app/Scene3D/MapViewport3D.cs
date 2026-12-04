@@ -201,6 +201,25 @@ public sealed class MapViewport3D : GLControl
         Invalidate();
     }
 
+    public void NudgeSelection(NudgeDelta delta)
+    {
+        if (!_controller.EditingEnabled || _controller.Selection.Count == 0) return;
+        var primary = _controller.Selection[0];
+        var targets = new List<MapObject> { primary };
+        var ownerNames = new HashSet<string>(_controller.Selection.Select(o => o.Name), StringComparer.Ordinal);
+        foreach (var o in _controller.Visible)
+            if (!o.Deleted && !targets.Contains(o) && ownerNames.Contains(o.Owner))
+                targets.Add(o);
+
+        var session = _controller.BeginTransform(targets);
+        if (session is null) return;
+        session.Preview(o => { o.X += delta.X; o.Y += delta.Y; o.Z += delta.Z; });
+        var detail = $"{primary.Name}  nudge {delta.X / 100f:0.##},{delta.Y / 100f:0.##},{delta.Z / 100f:0.##} m";
+        var result = session.Commit("move", detail);
+        if (result != null) StatusChanged?.Invoke($"{result.Kind}: {result.Detail}");
+        Invalidate();
+    }
+
     /// <summary>Diagnostics/read-only capture of the current GL back buffer.</summary>
     public void SaveFramebuffer(string path)
     {

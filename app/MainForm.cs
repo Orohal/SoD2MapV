@@ -119,6 +119,14 @@ public sealed class MainForm : Form
                 RedoLastMove();
                 e.Handled = true;
             }
+            else if (_chkView3D.Checked && !e.Control && !e.Alt &&
+                     (ActiveControl == _viewport || _viewport.ContainsFocus) &&
+                     (e.KeyCode == Keys.W || e.KeyCode == Keys.A || e.KeyCode == Keys.S ||
+                      e.KeyCode == Keys.D || e.KeyCode == Keys.Z))
+            {
+                var delta = NudgeMapper.Map((char)e.KeyCode, (ModifierKeys & Keys.Shift) != 0);
+                if (delta is not null) { _viewport.NudgeSelection(delta); MarkCurrentMapModified(); e.Handled = true; }
+            }
             else if (ActiveControl is not TextBox)
             {
                 if (e.KeyCode == Keys.M) { SetMode(MapEditMode.Move); e.Handled = true; }
@@ -893,6 +901,8 @@ public sealed class MainForm : Form
         _canvas.CenterOn(sb.X - _canvas.MapWorldOffsetX, sb.Y - _canvas.MapWorldOffsetY);
         var outpostable = sb.Tags != null && sb.Tags.Contains("Outpostable");
         SetStatus(MapDisplayHelpers.SiteSelectionStatus(sb.SiteType, outpostable, count));
+        if (_chkView3D.Checked)
+            _viewport.FitSelection();
     }
 
 

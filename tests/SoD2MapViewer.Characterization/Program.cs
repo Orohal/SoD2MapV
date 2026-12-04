@@ -775,6 +775,7 @@ internal static class Program
         EditStatusFormatterChecks();
         SetMapSitesPlannerChecks();
         SetMapViewPlannerChecks();
+        NudgeMapperChecks();
     }
 
     private static void SelectionIndexMapperChecks()
@@ -995,6 +996,40 @@ internal static class Program
             fallback.BackgroundInfo == $"Hintergrund: {fallbackRegion.Display} | Asset: {fallbackAsset} | Verankerung: automatisch (Tile-Offset)"
             && fallback.Status.Contains(fallbackRegion.Display, StringComparison.Ordinal),
             $"info={fallback.BackgroundInfo}");
+    }
+
+    private static void NudgeMapperChecks()
+    {
+        Console.WriteLine("NudgeMapper (pure semantics):");
+        Check("NudgeMapper.Map W normal -> +X 100cm",
+            NudgeMapper.Map('W', false) == new NudgeDelta(100f, 0f, 0f),
+            $"got={NudgeMapper.Map('W', false)}");
+        Check("NudgeMapper.Map S normal -> -X 100cm",
+            NudgeMapper.Map('S', false) == new NudgeDelta(-100f, 0f, 0f),
+            $"got={NudgeMapper.Map('S', false)}");
+        Check("NudgeMapper.Map A normal -> -Y 100cm",
+            NudgeMapper.Map('A', false) == new NudgeDelta(0f, -100f, 0f),
+            $"got={NudgeMapper.Map('A', false)}");
+        Check("NudgeMapper.Map D normal -> +Y 100cm",
+            NudgeMapper.Map('D', false) == new NudgeDelta(0f, 100f, 0f),
+            $"got={NudgeMapper.Map('D', false)}");
+        Check("NudgeMapper.Map Z normal -> +Z 100cm",
+            NudgeMapper.Map('Z', false) == new NudgeDelta(0f, 0f, 100f),
+            $"got={NudgeMapper.Map('Z', false)}");
+        Check("NudgeMapper.Map Shift fine step (W/A/Z sample)",
+            NudgeMapper.Map('W', true) == new NudgeDelta(10f, 0f, 0f)
+            && NudgeMapper.Map('A', true) == new NudgeDelta(0f, -10f, 0f)
+            && NudgeMapper.Map('D', true) == new NudgeDelta(0f, 10f, 0f)
+            && NudgeMapper.Map('S', true) == new NudgeDelta(-10f, 0f, 0f),
+            $"W={NudgeMapper.Map('W', true)} A={NudgeMapper.Map('A', true)}");
+        Check("NudgeMapper.Map Shift+Z -> down -10cm (fine)",
+            NudgeMapper.Map('Z', true) == new NudgeDelta(0f, 0f, -10f),
+            $"got={NudgeMapper.Map('Z', true)}");
+        Check("NudgeMapper.Map unknown key -> null, case-insensitive",
+            NudgeMapper.Map('X', false) is null
+            && NudgeMapper.Map('w', false) == new NudgeDelta(100f, 0f, 0f)
+            && NudgeMapper.Map('z', true) == new NudgeDelta(0f, 0f, -10f),
+            $"X={NudgeMapper.Map('X', false)} w={NudgeMapper.Map('w', false)}");
     }
 
     private static void EventLogBufferChecks()

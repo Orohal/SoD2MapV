@@ -15,7 +15,7 @@ oder `Control`-Typen und sind dadurch headless testbar.
 Die Grenze ist bewusst pragmatisch: Es wurde Behavior **nicht** verändert. Die
 Characterization-Tests sind Golden-Master-Checks, keine Wunschtests.
 
-## Inventar der 36 extrahierten Bausteine
+## Inventar der 37 extrahierten Bausteine
 
 Alle Dateien liegen direkt in `app/`; Mapper/Planner teilen sich die Datei mit
 ihrem DTO.
@@ -27,14 +27,14 @@ ihrem DTO.
 | **Export / Patch** (10) | `CookedTagsPatchService`, `TgcPatchService`, `SitesUmapPatchService`, `SitePakEntryBuilder`, `PakExportPaths`, `ExportSummaryBuilder`, `ExportIssueReporter`, `ExportSaveSpec`, `ExportStatusBuilder`, `ExportOrchestrator` | Cooked-Tags/tgc/Sites-Patches, PAK-Einträge/-Pfade, Export-Status/Summary/Spec, Orchestrierung mit injizierten Ports |
 | **Lade-Steuerung** (1) | `MapLoadCoordinator` | CTS/Sequenz-Guard, Stale/Cancel/Exception/Disposed, UI-Re-Enable |
 | **SetMap-View** (7) | `SiteEntryBuilder`, `RegionSitesPlanner`, `SetMapSitesPlanner`, `SetMapViewPlanner`, `MapStatusBuilder`, `LegendBuilder`, `MapDisplayHelpers` | Site-/Regions-Einträge, Region-/SetMap-Sites-Plan, Background/Status/Pending-Plan, Statuszeile, Legende, Kompass/Tile/Site-Labels |
-| **UI-State** (5) | `EventLogBuffer`, `SelectionRestoreResolver`, `HeightEditPlanner`, `SelectionIndexMapper`, `EditStatusFormatter` | Status-Ringpuffer, Auswahl-Restore-Matches, Höhen-Änderungsplan, Auswahl-Indizes/Primary, Edit-Aktions-Statuszeilen |
+| **UI-State** (6) | `EventLogBuffer`, `SelectionRestoreResolver`, `HeightEditPlanner`, `SelectionIndexMapper`, `EditStatusFormatter`, `NudgeMapper` | Status-Ringpuffer, Auswahl-Restore-Matches, Höhen-Änderungsplan, Auswahl-Indizes/Primary, Edit-Aktions-Statuszeilen, 3D-Nudge-Tasten (WASD/Z) -> Weltachsen-Delta |
 | **Character-Position** (2) | `SaveCandidateSelector`, `CharacterPositionResolver` | Savegame-Auswahl per Delegate, reine `world = save - shift`-Berechnung inkl. Statuszeile |
 
-Jede der 36 Service-Klassen hat eine eigene Datei `app/<Name>.cs`. Die rein
+Jede der 37 Service-Klassen hat eine eigene Datei `app/<Name>.cs`. Die rein
 internen Mapper/Planner (`SessionCaptureMapper`, `SessionRestoreMapper`,
 `SessionRestorePlanner`) sind weitere Einheiten in denselben Dateien.
 
-## Golden-Test-Mapping — 122 Characterization-Checks
+## Golden-Test-Mapping — 130 Characterization-Checks
 
 `tests/SoD2MapViewer.Characterization` prüft die **12 bestehenden Goldens** und
 die extrahierten Service-Semantiken (inkl. der 9 neuen `SelectionIndexMapper`-
@@ -71,6 +71,7 @@ Checks):
 | ExportOrchestrator | 10 | NoMap/NoEdits/ReadFail/P02 Nein/Ja/ResolveFail/SaveCancel/Erfolg ohne TGC/TGC+cooked/WriteFail, Trace-Reihenfolge, Baseline nur nach Erfolg |
 | SelectionRestoreResolver | 4 | case-insensitive, Duplikate, Primary-Fallback, leere Liste |
 | HeightEditPlanner | 3 | Delta 0 = no-op, Deleted-Filter, Owner-Linked-Dedupe |
+| NudgeMapper | 8 | WASD/Z Weltachsen-Delta (100 cm / Shift 10 cm), Shift+Z runter, unbekannt/null, case-insensitive |
 | SelectionIndexMapper | 9 | `FromObjects`: Reihenfolge, Referenzidentität, leere Auswahl, Primary; `FromGrid`: Zeilen, CurrentRow, Fallback, Grenzen |
 | SaveCandidateSelector | 4 | 0 Saves öffnet trotzdem den Picker, 1 Save direkt, n per Delegate, Abbruch ohne Status |
 | CharacterPositionResolver | 6 | Kalibrierungs-Vorzeichen, `0.#`-Formate, `calNote`/`mapNote`, Case-Insensitive-Map-Match |
@@ -78,7 +79,8 @@ Checks):
 | ExportStatusBuilder | 5 | ohne TGC/Sites, TGC±cooked, Sites, Kombination, `N0`-Format |
 | MapLoadCoordinator | 17 | Erfolg, Stale-Result verworfen, Cancel, Exception-Status, Disposed-Guard, finally-Re-Enable |
 
-Summe dieser Baseline: 12 + 110 = **122**. Das Gate prüft `>= 122` als Minimum —
+Summe dieser Baseline: 12 + 118 = **130**. Das Gate prüft `>= 130` als Minimum —
+Der 3D-Nudge im Viewport (WASD/Z, nur bei fokussiertem 3D-Viewport, Weltachsen, Shift=10 cm / normal 100 cm, Shift+Z nach unten) ist damit golden-getestet.
 die Zahl ist bewusst kein Exact-Match, damit neue Checks den Gate nicht brechen.
 `PakExportPaths.Resolve` ist nicht direkt charakterisiert (benötigt echten
 `DefaultFileProvider`); `PakWriter.StripMount` ist über den Golden abgedeckt.
@@ -94,8 +96,8 @@ damit die Assertions **immer** laufen und verständliche Fehlermeldungen liefern
 | Assertion | Bedingung | Zweck |
 |---|---|---|
 | SelfTest | Ergebnis-Zeile vorhanden, Exit 0, `>= 49 bestanden, 0 fehlgeschlagen` | Bestehendes Verhalten bleibt intakt |
-| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 122 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
-| WinForms-Freiheit | 33 explizit gelistete Service-Dateien ohne `System.Windows.Forms` / `Control` | Kein Rückfall in UI-abhängige Services |
+| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 130 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
+| WinForms-Freiheit | 34 explizit gelistete Service-Dateien ohne `System.Windows.Forms` / `Control` | Kein Rückfall in UI-abhängige Services |
 | MainForm-Größe | `(Get-Content app/MainForm.cs).Count -le 1962` | Wächter gegen erneutes Aufblähen (Baseline nach PR #1) |
 
 Der optionale Karten-Smoke (`--smoke-all`) bleibt manuell, weil CI-Runner das
