@@ -181,6 +181,18 @@ public sealed partial class MainForm : Form
             {
                 if (node.Tag is string tag && tag.StartsWith("region:", StringComparison.Ordinal))
                 {
+                    int childCount = node.Nodes.Count;
+                    if (childCount > 0)
+                    {
+                        var answer = MessageBox.Show(this,
+                            $"Favoriten-Status für alle {childCount} Karten in dieser Region setzen?",
+                            "Region", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                        if (answer != DialogResult.Yes)
+                        {
+                            node.Checked = !node.Checked; // revert the toggle
+                            return;
+                        }
+                    }
                     foreach (TreeNode child in node.Nodes) child.Checked = node.Checked;
                     SyncFavoriteMaps(node.Nodes, node.Checked);
                 }
