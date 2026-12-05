@@ -149,3 +149,18 @@ Der Refactor-Stand wurde als neuer main-Baseline akzeptiert.
 - **Nicht Teil der Baseline:** .vscode/settings.json, rtefakte.JPG (lokal/untracked, unverändert)
 
 **Bekannte Restrisiken:** keine volle WinForms-UI-Integrationstestung; Export-Datei-I/O im Orchestrator-Test über Ports gemockt; 890-Map-Smoke nur opt-in mit lokalem Spieleverzeichnis; Refactor-Gate WinForms-Check ist regex-basiert.
+
+
+## Zwischenstand (05.12.2026): Lesart A — reine Bausteine fertig
+
+Der Stand wurde nach dem Release `v0.7.5` (`c9a4314`) fortgeschrieben. **Es ist kein neues Release erstellt worden.**
+
+- **HEAD:** `597b8ba` (`refactor: add RegionEditRouter (Lesart A, pure)`)
+- **Commits seit Release:** `b73629e` (WASD/Z-Nudge + Site-Fit-Zoom), `9811cdf` (opt-in WholeMap-3D), `3ac2193` (budgetierte Scene-Expansion), `cb78a8f` (pure Planer), `0f41a25` (`RegionCompositePlanner`), `40c2a39` (`RegionTileLoadCoordinator`), `597b8ba` (`RegionEditRouter`)
+- **CI/Refactor-Gate:** grün auf Push (`597b8ba`)
+- **Gates:** Build 0 Fehler, 49/49 SelfTest, **205/205 Characterization**
+- **Gate-Regeln:** `>=205` Characterization, 43 WinForms-freie Services, Inventar 46 Bausteine, `MainForm.cs <= 1962` (aktuell 1800)
+- **Lesart-A-Bausteine (alle rein, golden-first, ohne UI-Wiring):** `RegionMapPlanner`, `TileWorldProjector`, `CrossTileSelectionMapper`, `RegionCompositePlanner`, `RegionTileLoadCoordinator`, `RegionEditRouter`
+- **3D-Erweiterungen (bereits verdrahtet, opt-in):** `MeshVisibilityPlanner`, `ScenePickGuard`, `SceneExpansionPlanner`; WholeMap-Modus standardmäßig aus, körperlose Actoren erzeugen keine 3D-Marker/Meshes
+- **Nächster offener Schritt:** UI-Wiring für Lesart A — Regionsknoten lädt Basis-Tiles, zeigt den Compositverbund, Bearbeitung wird über `RegionEditRouter` auf das Quell-Tile geroutet. Erster Schritt mit sichtbarer Verhaltensänderung (opt-in; Einzel-Tile-Default bleibt).
+- **Nicht Teil des Stands:** `.vscode/settings.json`, `artefakte.JPG` (lokal/untracked, unverändert)
