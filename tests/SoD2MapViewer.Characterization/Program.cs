@@ -1007,6 +1007,7 @@ internal static class Program
         AppDataPathPlannerChecks();
         AesKeyValidatorChecks();
         UmapPatchInputChecks();
+        MeshCachePolicyPlannerChecks();
     }
 
     private static void MapLoadSafetyPlannerChecks()
@@ -3742,6 +3743,79 @@ internal static class Program
             && Math.Abs(BitConverter.ToSingle(okData, 20) - 222f) < 0.001f
             && Math.Abs(BitConverter.ToSingle(okData, 24) - 333f) < 0.001f,
             $"nanErr='{nanRes.Error}' nanUnchanged={nanData.SequenceEqual(nanBefore)} infErr='{infRes.Error}' infUnchanged={infData.SequenceEqual(infBefore)} okErr='{okRes.Error}' okHits={okRes.Hits} okXYZ=({BitConverter.ToSingle(okData, 16)},{BitConverter.ToSingle(okData, 20)},{BitConverter.ToSingle(okData, 24)})");
+    }
+
+    private static void MeshCachePolicyPlannerChecks()
+    {
+        Console.WriteLine("MeshCachePolicyPlanner (pure semantics):");
+
+        // 1. max=100, existing 30+20, incoming 40 -> Accept, keine Eviction, Resulting=90.
+        var r1 = MeshCachePolicyPlanner.Plan(
+            new List<MeshCacheEntry>
+            {
+                new("a", 30, 1),
+                new("b", 20, 2),
+            },
+            incomingBytes: 40,
+            maxBytes: 100,
+            nowTicks: 10);
+        Check("MeshCachePolicyPlanner fits -> accept, no eviction, resulting=90",
+            r1.Accept && r1.EvictKeys.Count == 0 && r1.ResultingBytes == 90,
+            $"accept={r1.Accept} evict=[{string.Join(",", r1.EvictKeys)}] resulting={r1.ResultingBytes}");
+
+        // 2. max=100, existing A=30 (ticks 1), B=40 (ticks 2), incoming 50 -> Evict A, Resulting=90.
+        var r2 = MeshCachePolicyPlanner.Plan(
+            new List<MeshCacheEntry>
+            {
+                new("A", 30, 1),
+                new("B", 40, 2),
+            },
+            incomingBytes: 50,
+            maxBytes: 100,
+            nowTicks: 10);
+        Check("MeshCachePolicyPlanner over budget -> evict oldest A, resulting=90",
+            r2.Accept && r2.EvictKeys.Count == 1 && r2.EvictKeys[0] == "A" && r2.ResultingBytes == 90,
+            $"accept={r2.Accept} evict=[{string.Join(",", r2.EvictKeys)}] resulting={r2.ResultingBytes}");
+
+        // 3. max=100, incoming 120 -> Accept=false, keine Evict.
+        var r3 = MeshCachePolicyPlanner.Plan(
+            new List<MeshCacheEntry> { new("A", 10, 1) },
+            incomingBytes: 120,
+            maxBytes: 100,
+            nowTicks: 10);
+        Check("MeshCachePolicyPlanner incoming too big -> reject, no eviction",
+            !r3.Accept && r3.EvictKeys.Count == 0 && r3.ResultingBytes == 0,
+            $"accept={r3.Accept} evict=[{string.Join(",", r3.EvictKeys)}] resulting={r3.ResultingBytes}");
+
+        // 4. Tie-Breaker: gleiche ticks, Keys "b"/"a" -> "a" zuerst evictet.
+        var r4 = MeshCachePolicyPlanner.Plan(
+            new List<MeshCacheEntry>
+            {
+                new("b", 30, 5),
+                new("a", 30, 5),
+            },
+            incomingBytes: 60,
+            maxBytes: 100,
+            nowTicks: 10);
+        Check("MeshCachePolicyPlanner tie-breaker -> evict 'a' before 'b' (Ordinal)",
+            r4.Accept && r4.EvictKeys.Count == 1 && r4.EvictKeys[0] == "a" && r4.ResultingBytes == 90,
+            $"accept={r4.Accept} evict=[{string.Join(",", r4.EvictKeys)}] resulting={r4.ResultingBytes}");
+
+        // 5. max<=0/negative incoming -> Accept=false, leere Evict.
+        var r5a = MeshCachePolicyPlanner.Plan(new List<MeshCacheEntry> { new("A", 1, 1) }, 1, 0, 10);
+        var r5b = MeshCachePolicyPlanner.Plan(new List<MeshCacheEntry> { new("A", 1, 1) }, 1, -5, 10);
+        var r5c = MeshCachePolicyPlanner.Plan(new List<MeshCacheEntry> { new("A", 1, 1) }, -1, 100, 10);
+        Check("MeshCachePolicyPlanner invalid max/incoming -> reject, empty evict",
+            !r5a.Accept && r5a.EvictKeys.Count == 0 && r5a.ResultingBytes == 0
+            && !r5b.Accept && r5b.EvictKeys.Count == 0 && r5b.ResultingBytes == 0
+            && !r5c.Accept && r5c.EvictKeys.Count == 0 && r5c.ResultingBytes == 0,
+            $"max0=({r5a.Accept},{r5a.EvictKeys.Count},{r5a.ResultingBytes}) maxNeg=({r5b.Accept},{r5b.EvictKeys.Count},{r5b.ResultingBytes}) inNeg=({r5c.Accept},{r5c.EvictKeys.Count},{r5c.ResultingBytes})");
+
+        // 6. leere entries, incoming<=max -> Accept=true, keine Evict, Resulting=incoming.
+        var r6 = MeshCachePolicyPlanner.Plan(new List<MeshCacheEntry>(), incomingBytes: 50, maxBytes: 100, nowTicks: 10);
+        Check("MeshCachePolicyPlanner empty entries, fits -> accept, no eviction, resulting=incoming",
+            r6.Accept && r6.EvictKeys.Count == 0 && r6.ResultingBytes == 50,
+            $"accept={r6.Accept} evict=[{string.Join(",", r6.EvictKeys)}] resulting={r6.ResultingBytes}");
     }
 }
 

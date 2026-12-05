@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Numerics;
 using System.Threading;
@@ -41,6 +42,7 @@ public sealed class MeshAssetService : IDisposable
     private readonly BlockingCollection<AssetRequest> _queue = new();
     private readonly ConcurrentDictionary<string, byte> _requested = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, RenderMeshAsset> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, long> _lastAccess = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<MapObject, byte> _sceneRequested = new(ReferenceEqualityComparer.Instance);
     private readonly ConcurrentDictionary<MapObject, RenderSceneAsset> _sceneCache = new(ReferenceEqualityComparer.Instance);
     private readonly ExportOptions _options = new();
@@ -50,7 +52,7 @@ public sealed class MeshAssetService : IDisposable
     private DefaultFileProvider? _provider;
     private int _generation;
     private long _cacheBytes;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     private const long MaxCacheBytes = 768L * 1024L * 1024L;
     private const float SolidMinExtentM = 0.01f;
@@ -86,8 +88,15 @@ public sealed class MeshAssetService : IDisposable
         _queue.Add(new AssetRequest(key, key, Volatile.Read(ref _generation)));
     }
 
-    public bool TryGetCached(string key, out RenderMeshAsset asset) =>
-        _cache.TryGetValue(key, out asset!);
+    public bool TryGetCached(string key, out RenderMeshAsset asset)
+    {
+        if (_cache.TryGetValue(key, out asset!))
+        {
+            _lastAccess[key] = Stopwatch.GetTimestamp();
+            return true;
+        }
+        return false;
+    }
 
     public void RequestScene(MapObject owner, string mapPath)
     {
@@ -106,6 +115,7 @@ public sealed class MeshAssetService : IDisposable
             Interlocked.Increment(ref _generation);
             _requested.Clear();
             _cache.Clear();
+            _lastAccess.Clear();
             _sceneRequested.Clear();
             _sceneCache.Clear();
             Interlocked.Exchange(ref _cacheBytes, 0);
@@ -159,14 +169,31 @@ public sealed class MeshAssetService : IDisposable
         {
             if (_disposed || request.Generation != Volatile.Read(ref _generation)) return;
             asset.Generation = request.Generation;
-            var total = Interlocked.Add(ref _cacheBytes, asset.ApproxBytes);
-            if (total <= MaxCacheBytes)
+
+            var tick = Stopwatch.GetTimestamp();
+            var entries = _cache
+                .Where(kv => !string.Equals(kv.Key, asset.Key, StringComparison.OrdinalIgnoreCase))
+                .Select(kv => new MeshCacheEntry(
+                    kv.Key,
+                    kv.Value.ApproxBytes,
+                    _lastAccess.TryGetValue(kv.Key, out var last) ? last : 0L))
+                .ToList();
+            var decision = MeshCachePolicyPlanner.Plan(entries, asset.ApproxBytes, MaxCacheBytes, tick);
+
+            if (decision.Accept)
+            {
+                foreach (var evictKey in decision.EvictKeys)
+                {
+                    _cache.TryRemove(evictKey, out _);
+                    _lastAccess.TryRemove(evictKey, out _);
+                }
                 _cache[asset.Key] = asset;
-            else
-                Interlocked.Add(ref _cacheBytes, -asset.ApproxBytes);
+                _lastAccess[asset.Key] = tick;
+                Interlocked.Exchange(ref _cacheBytes, decision.ResultingBytes < 0 ? 0 : decision.ResultingBytes);
+            }
+            // Behavior-preserving: AssetReady still fires for too-large/uncached assets;
+            // the viewport can use the asset directly (generation is checked on UI thread).
         }
-        // The viewport checks the generation again on the UI thread. A Reset between
-        // this event and BeginInvoke therefore cannot revive an old map asset.
         AssetReady?.Invoke(asset);
     }
 
@@ -429,17 +456,20 @@ public sealed class MeshAssetService : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        _queue.CompleteAdding();
         _shutdown.Cancel();
-        if (!_worker.Join(TimeSpan.FromSeconds(5)))
+        try { _queue.CompleteAdding(); } catch (ObjectDisposedException) { }
+
+        var joined = !_worker.IsAlive || _worker.Join(TimeSpan.FromSeconds(5));
+        if (!joined)
         {
-            // Never dispose the queue while the worker can still call Take() on it.
+            // Best effort: worker should observe cancellation/complete-adding and exit.
             AppLog.Warn("MeshAssetService.Dispose", new TimeoutException("worker did not stop within 5s"));
-            return;
         }
-        _queue.Dispose();
-        _shutdown.Dispose();
+
+        try { _queue.Dispose(); } catch { }
+        try { _shutdown.Dispose(); } catch { }
         _cache.Clear();
+        _lastAccess.Clear();
         _requested.Clear();
         _sceneCache.Clear();
         _sceneRequested.Clear();
