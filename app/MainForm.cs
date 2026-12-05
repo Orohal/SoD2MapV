@@ -290,7 +290,7 @@ public sealed partial class MainForm : Form
         _controller.UndoRedoChanged += UpdateUndoRedoButtons;
 
         _viewport = new MapViewport3D(_controller);
-        _viewport.StatusChanged += SetStatus;
+        _viewport.StatusChanged += s => SetStatus(s);
 
         _viewSplit = new SplitContainer
         {
@@ -763,7 +763,7 @@ public sealed partial class MainForm : Form
         if (res.Error != null)
         {
             MessageBox.Show(this, res.Error, "Load error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            SetStatus("failed to mount paks.");
+            SetStatus("failed to mount paks.", StatusSeverity.Error);
             return;
         }
         SetStatus($"mounted paks: {res.MountedPaks}, files: {res.TotalFiles:N0}, maps found: {res.MapCount}");
@@ -786,7 +786,7 @@ public sealed partial class MainForm : Form
                 }
                 else
                 {
-                    SetStatus("AES key must be 64 hex digits.");
+                    SetStatus("AES key must be 64 hex digits.", StatusSeverity.Warn);
                 }
             }
         }
@@ -906,7 +906,7 @@ public sealed partial class MainForm : Form
         }
         catch (Exception ex)
         {
-            try { SetStatus("Startup: player tile restore failed: " + ex.Message); } catch { }
+            try { SetStatus("Startup: player tile restore failed: " + ex.Message, StatusSeverity.Warn); } catch { }
         }
     }
 
@@ -987,7 +987,7 @@ public sealed partial class MainForm : Form
         catch (Exception ex)
         {
             AppLog.Warn("MapTreeSelected", ex);
-            SetStatus($"Fehler beim Laden: {ex.Message}");
+            SetStatus($"Fehler beim Laden: {ex.Message}", StatusSeverity.Error);
         }
     }
 
@@ -1001,7 +1001,7 @@ public sealed partial class MainForm : Form
             path,
             (p, ct) => _loader.LoadMapAsync(p, ct),
             () => IsDisposed,
-            SetStatus,
+            s => SetStatus(s),
             SetMap,
             enabled =>
             {
@@ -1427,7 +1427,7 @@ public sealed partial class MainForm : Form
         }
         catch (Exception ex)
         {
-            SetStatus("Character position error: " + ex.Message);
+            SetStatus("Character position error: " + ex.Message, StatusSeverity.Error);
         }
     }
 
@@ -1593,7 +1593,7 @@ public sealed partial class MainForm : Form
                 using var dlg = new SaveFileDialog { Title = spec.Title, Filter = spec.Filter, FileName = spec.FileName };
                 return dlg.ShowDialog(this) == DialogResult.OK ? dlg.FileName : null;
             },
-            SetStatus: SetStatus,
+            SetStatus: s => SetStatus(s),
             SetExportBaseline: () => _controller.SetExportBaseline(),
             ShowSummary: (msg, title, warn) => MessageBox.Show(this, msg, title, MessageBoxButtons.OK, warn ? MessageBoxIcon.Warning : MessageBoxIcon.Information));
 
@@ -1683,9 +1683,10 @@ public sealed partial class MainForm : Form
             _ = RouteRegionSelectionAsync();
     }
 
-    private void SetStatus(string text)
+    private void SetStatus(string text, StatusSeverity severity = StatusSeverity.Info)
     {
         if (IsDisposed || _status.IsDisposed) return;
+        _status.ForeColor = StatusSeverityPlanner.ForeColor(severity);
         _status.Text = EventLogBuffer.Append(_status.Text, text, DateTime.Now);
         _status.SelectionStart = _status.TextLength;
         _status.ScrollToCaret();

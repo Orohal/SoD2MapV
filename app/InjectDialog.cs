@@ -82,6 +82,7 @@ public sealed class InjectDialog : Form
         layout.Controls.Add(buttons, 0, 6);
 
         Controls.Add(layout);
+        UiTheme.Apply(this);
         UiTheme.ApplyTree(this);
         AcceptButton = _btnInject;
         CancelButton = _btnCancel;

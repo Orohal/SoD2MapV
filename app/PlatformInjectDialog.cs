@@ -48,6 +48,7 @@ public sealed class PlatformInjectDialog : Form
         MinimumSize = new Size(720, 520);
         ClientSize = new Size(780, 560);
         Font = new Font("Segoe UI", 9f);
+        UiTheme.Apply(this);
 
         var top = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(10), ColumnCount = 6 };
         for (int i = 0; i < 6; i++) top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));

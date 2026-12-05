@@ -1196,6 +1196,7 @@ public static class MeshViewer
             BackColor = Color.FromArgb(38, 40, 48);
             ForeColor = Color.Gainsboro;
             Font = new Font("Segoe UI", 9f);
+            UiTheme.Apply(this);
             KeyPreview = true;
 
             var top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 40, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(8, 6, 8, 6), BackColor = Color.FromArgb(38, 40, 48) };
@@ -1288,6 +1289,7 @@ public static class MeshViewer
             BackColor = Color.FromArgb(38, 40, 48);
             ForeColor = Color.Gainsboro;
             Font = new Font("Segoe UI", 9f);
+            UiTheme.Apply(this);
             KeyPreview = true;
 
             var top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 40, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(8, 6, 8, 6), BackColor = Color.FromArgb(38, 40, 48) };

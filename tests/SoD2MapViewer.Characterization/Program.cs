@@ -1011,6 +1011,7 @@ internal static class Program
         UmapPatchInputChecks();
         MeshCachePolicyPlannerChecks();
         AccessibilityPolicyPlannerChecks();
+        StatusSeverityPlannerChecks();
     }
 
     private static void MapLoadSafetyPlannerChecks()
@@ -4017,6 +4018,34 @@ internal static class Program
         Check("AccessibilityPolicyPlanner.Normalize: leer/...'/'  &A  ' deterministisch",
             nEmpty == string.Empty && nDots == string.Empty && nTrim == "A" && nTrim2 == nTrim,
             $"empty='{nEmpty}' dots='{nDots}' trim='{nTrim}' trim2='{nTrim2}'");
+    }
+
+    private static void StatusSeverityPlannerChecks()
+    {
+        Console.WriteLine("StatusSeverityPlanner (pure semantics):");
+
+        var info = StatusSeverityPlanner.ForeColor(StatusSeverity.Info);
+        var warn = StatusSeverityPlanner.ForeColor(StatusSeverity.Warn);
+        var error = StatusSeverityPlanner.ForeColor(StatusSeverity.Error);
+
+        Check("StatusSeverityPlanner.ForeColor: Info/Warn/Error sind unterschiedlich",
+            info != warn && warn != error && info != error,
+            $"info={info} warn={warn} error={error}");
+
+        Check("StatusSeverityPlanner.ForeColor(Error) == IndianRed",
+            error == System.Drawing.Color.IndianRed,
+            $"error={error}");
+
+        Check("StatusSeverityPlanner.ForeColor(Warn) == Goldenrod",
+            warn == System.Drawing.Color.Goldenrod,
+            $"warn={warn}");
+
+        var info2 = StatusSeverityPlanner.ForeColor(StatusSeverity.Info);
+        var warn2 = StatusSeverityPlanner.ForeColor(StatusSeverity.Warn);
+        var error2 = StatusSeverityPlanner.ForeColor(StatusSeverity.Error);
+        Check("StatusSeverityPlanner.ForeColor: deterministisch",
+            info == info2 && warn == warn2 && error == error2,
+            $"info2={info2} warn2={warn2} error2={error2}");
     }
 }
 
