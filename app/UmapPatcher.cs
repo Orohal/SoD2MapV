@@ -133,6 +133,18 @@ public static class UmapPatcher
         return (o.OrigX + rx * isx, o.OrigY + ry * isy, o.OrigZ + dz * isz);
     }
 
+    public const float DeleteFarAwayCm = -5_000_000f; // 50 km nach unten
+
+    /// <summary>
+    /// Hides an object by moving its location far away instead of zeroing component bytes.
+    /// Uses the same float-pattern patching as location edits so the export stays format-valid.
+    /// </summary>
+    public static PatchResult PatchHideFarAway(byte[] data, MapObject obj, float targetX, float targetY, float targetZ)
+        => PatchFloats(data, obj,
+            new[] { obj.OrigX, obj.OrigY, obj.OrigZ },
+            new[] { targetX, targetY, targetZ },
+            $"delete/hide location (X={obj.OrigX:0.##}, Y={obj.OrigY:0.##}, Z={obj.OrigZ:0.##})");
+
     /// <summary>Zeros out the component's serialized byte range in <paramref name="data"/>, effectively erasing the object.</summary>
     public static PatchResult PatchErase(byte[] data, MapObject obj)
     {

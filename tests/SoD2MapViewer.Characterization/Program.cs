@@ -444,11 +444,15 @@ internal static class Program
 
     private static void UmapEditPatchChecks()
     {
-        var data = new byte[40];
+        var data = new byte[48];
         BitConverter.GetBytes(1f).CopyTo(data, 4);
         BitConverter.GetBytes(2f).CopyTo(data, 8);
         BitConverter.GetBytes(3f).CopyTo(data, 12);
-        for (var i = 24; i < 36; i++) data[i] = 0x7f;
+        // deleted object component: location (100,200,300) + sentinel rotation/scale bytes
+        BitConverter.GetBytes(100f).CopyTo(data, 24);
+        BitConverter.GetBytes(200f).CopyTo(data, 28);
+        BitConverter.GetBytes(300f).CopyTo(data, 32);
+        for (var i = 36; i < 48; i++) data[i] = (byte)(0x40 + (i - 36)); // non-zero sentinel
 
         var moved = new MapObject
         {
@@ -460,20 +464,126 @@ internal static class Program
         var deleted = new MapObject
         {
             Name = "Deleted", HasTransform = true,
-            ComponentSerialOffset = 24, ComponentSerialSize = 12, Deleted = true,
+            OrigX = 100f, OrigY = 200f, OrigZ = 300f,
+            ComponentSerialOffset = 24, ComponentSerialSize = 24,
+            X = 999f, Y = 999f, Z = 999f, Edited = true, // must NOT be move-patched
+            Deleted = true,
         };
         var applied = UmapEditPatchService.ApplyEdits(data, new[] { moved, deleted }, Array.Empty<MapObject>());
-        var erased = data.AsSpan(24, 12).ToArray().All(b => b == 0);
+        var sentinelIntact = true;
+        for (var i = 36; i < 48; i++) if (data[i] != (byte)(0x40 + (i - 36))) sentinelIntact = false;
 
         var noTransform = new MapObject { Name = "NoTransform", Edited = true };
         var failed = UmapEditPatchService.ApplyEdits(new byte[16], new[] { noTransform }, Array.Empty<MapObject>());
-        Check("UmapEditPatchService.ApplyEdits edited/deleted patch + failure",
+        Check("UmapEditPatchService.ApplyEdits move + delete/hide (no erase, no move-on-deleted)",
             applied.Carried == 0 && applied.Failures.Count == 0 && applied.Warnings.Count == 0
             && BitConverter.ToSingle(data, 4) == 10f && BitConverter.ToSingle(data, 8) == 20f
-            && BitConverter.ToSingle(data, 12) == 30f && erased
+            && BitConverter.ToSingle(data, 12) == 30f
+            && BitConverter.ToSingle(data, 24) == 100f && BitConverter.ToSingle(data, 28) == 200f
+            && BitConverter.ToSingle(data, 32) == UmapPatcher.DeleteFarAwayCm
+            && sentinelIntact
             && failed.Failures.Count == 1 && failed.Failures[0].Contains("no transform", StringComparison.Ordinal),
             $"carried={applied.Carried} failures={applied.Failures.Count} warnings={applied.Warnings.Count} " +
-            $"erased={erased} bad={failed.Failures.Count}");
+            $"del=({BitConverter.ToSingle(data, 24)},{BitConverter.ToSingle(data, 28)},{BitConverter.ToSingle(data, 32)}) sentinel={sentinelIntact} bad={failed.Failures.Count}");
+    }
+
+    private static void DeleteHideChecks()
+    {
+        Console.WriteLine("DeleteHide (pure semantics):");
+
+        // 1. PatchHideFarAway replaces only XYZ, leaves surrounding bytes intact.
+        var data = new byte[32];
+        for (var i = 0; i < data.Length; i++) data[i] = (byte)(0xA0 + i);
+        BitConverter.GetBytes(10f).CopyTo(data, 8);  // X
+        BitConverter.GetBytes(20f).CopyTo(data, 12); // Y
+        BitConverter.GetBytes(30f).CopyTo(data, 16); // Z
+        var before = (byte[])data.Clone();
+        var obj = new MapObject
+        {
+            Name = "HideMe", HasTransform = true,
+            OrigX = 10f, OrigY = 20f, OrigZ = 30f,
+            ComponentSerialOffset = 4, ComponentSerialSize = 24,
+        };
+        var r = UmapPatcher.PatchHideFarAway(data, obj, 10f, 20f, -500f);
+        var onlyXyzChanged = true;
+        for (var i = 0; i < data.Length; i++)
+        {
+            var inXyz = i >= 8 && i < 20;
+            if (inXyz) continue;
+            if (data[i] != before[i]) { onlyXyzChanged = false; break; }
+        }
+        Check("PatchHideFarAway replaces only XYZ, keeps surrounding bytes intact",
+            r.Error.Length == 0 && r.Hits == 1 && r.FirstOffset == 8
+            && BitConverter.ToSingle(data, 8) == 10f
+            && BitConverter.ToSingle(data, 12) == 20f
+            && BitConverter.ToSingle(data, 16) == -500f
+            && onlyXyzChanged,
+            $"err={r.Error} hits={r.Hits} off={r.FirstOffset} xyz=({BitConverter.ToSingle(data, 8)},{BitConverter.ToSingle(data, 12)},{BitConverter.ToSingle(data, 16)}) intact={onlyXyzChanged}");
+
+        // 2. Multi-hit behavior like PatchFloats (all hits) + warning.
+        var data2 = new byte[48];
+        BitConverter.GetBytes(1f).CopyTo(data2, 4);
+        BitConverter.GetBytes(2f).CopyTo(data2, 8);
+        BitConverter.GetBytes(3f).CopyTo(data2, 12);
+        BitConverter.GetBytes(1f).CopyTo(data2, 24);
+        BitConverter.GetBytes(2f).CopyTo(data2, 28);
+        BitConverter.GetBytes(3f).CopyTo(data2, 32);
+        var obj2 = new MapObject
+        {
+            Name = "Multi", HasTransform = true,
+            OrigX = 1f, OrigY = 2f, OrigZ = 3f,
+            ComponentSerialOffset = 0, ComponentSerialSize = 48,
+        };
+        var r2 = UmapPatcher.PatchHideFarAway(data2, obj2, 1f, 2f, UmapPatcher.DeleteFarAwayCm);
+        Check("PatchHideFarAway multi-hit patches all and warns",
+            r2.Error.Length == 0 && r2.Hits == 2 && r2.Warning.Contains("2", StringComparison.Ordinal)
+            && BitConverter.ToSingle(data2, 12) == UmapPatcher.DeleteFarAwayCm
+            && BitConverter.ToSingle(data2, 32) == UmapPatcher.DeleteFarAwayCm
+            && BitConverter.ToSingle(data2, 4) == 1f && BitConverter.ToSingle(data2, 24) == 1f,
+            $"err={r2.Error} hits={r2.Hits} warn={r2.Warning}");
+
+        // 3. Pattern not found -> Error, data unchanged (no zeroing).
+        var data3 = new byte[24];
+        for (var i = 0; i < data3.Length; i++) data3[i] = 0x5A;
+        var before3 = (byte[])data3.Clone();
+        var obj3 = new MapObject
+        {
+            Name = "Missing", HasTransform = true,
+            OrigX = 77f, OrigY = 88f, OrigZ = 99f,
+            ComponentSerialOffset = 0, ComponentSerialSize = 24,
+        };
+        var r3 = UmapPatcher.PatchHideFarAway(data3, obj3, 0f, 0f, -1f);
+        var unchanged3 = true;
+        for (var i = 0; i < data3.Length; i++) if (data3[i] != before3[i]) { unchanged3 = false; break; }
+        Check("PatchHideFarAway pattern not found -> error, data unchanged (no zeroing)",
+            r3.Error.Contains("pattern not found", StringComparison.OrdinalIgnoreCase)
+            && r3.Hits == 0 && unchanged3,
+            $"err={r3.Error} hits={r3.Hits} unchanged={unchanged3}");
+
+        // 4. HasTransform=false -> error.
+        var data4 = new byte[16];
+        var r4 = UmapPatcher.PatchHideFarAway(data4, new MapObject { Name = "NoT", HasTransform = false }, 0, 0, 0);
+        Check("PatchHideFarAway HasTransform=false -> error",
+            r4.Error.Contains("no transform", StringComparison.OrdinalIgnoreCase) && r4.Hits == 0,
+            $"err={r4.Error}");
+
+        // 5. ComponentSerialSize out-of-bounds -> error.
+        var data5 = new byte[16];
+        var obj5 = new MapObject
+        {
+            Name = "Oob", HasTransform = true,
+            OrigX = 1f, OrigY = 2f, OrigZ = 3f,
+            ComponentSerialOffset = 8, ComponentSerialSize = 100,
+        };
+        var r5 = UmapPatcher.PatchHideFarAway(data5, obj5, 0, 0, 0);
+        Check("PatchHideFarAway out-of-bounds range -> error",
+            r5.Error.Contains("out of bounds", StringComparison.OrdinalIgnoreCase) && r5.Hits == 0,
+            $"err={r5.Error}");
+
+        // 6. Constant.
+        Check("DeleteFarAwayCm constant is -5_000_000f",
+            UmapPatcher.DeleteFarAwayCm == -5_000_000f,
+            $"value={UmapPatcher.DeleteFarAwayCm}");
     }
 
     // Services extracted from the SetMap/Pak code paths. PakExportPaths.Resolve needs a real
@@ -871,6 +981,7 @@ internal static class Program
         SelectionIndexMapperChecks();
         RegionSitesPlannerChecks();
         EditStatusFormatterChecks();
+        DeleteHideChecks();
         SetMapSitesPlannerChecks();
         SetMapViewPlannerChecks();
         NudgeMapperChecks();
@@ -1246,7 +1357,7 @@ internal static class Program
             && EditStatusFormatter.Scaled("wall (1.5x)", 4) == "scaled wall (1.5x)   |   undo: 4  (Ctrl+Z)");
 
         Check("EditStatusFormatter.Deleted/DeletedSelection exact strings",
-            EditStatusFormatter.Deleted("crate", 1) == "deleted crate (component data will be zeroed on export)   |   undo: 1  (Ctrl+Z)"
+            EditStatusFormatter.Deleted("crate", 1) == "deleted crate (hidden far away on export)   |   undo: 1  (Ctrl+Z)"
             && EditStatusFormatter.DeletedSelection(9, 6) == "deleted 9 objects (selection)   |   undo: 6  (Ctrl+Z)");
 
         Check("EditStatusFormatter.HeightAdjusted sign/format exact",

@@ -36,7 +36,7 @@ Jede der 48 Service-Klassen hat eine eigene Datei `app/<Name>.cs`. Die rein
 internen Mapper/Planner (`SessionCaptureMapper`, `SessionRestoreMapper`,
 `SessionRestorePlanner`) sind weitere Einheiten in denselben Dateien.
 
-## Golden-Test-Mapping - 228 Characterization-Checks
+## Golden-Test-Mapping - 234 Characterization-Checks
 
 `tests/SoD2MapViewer.Characterization` prüft die **12 bestehenden Goldens** und
 die extrahierten Service-Semantiken (inkl. der 9 neuen `SelectionIndexMapper`-
@@ -53,7 +53,8 @@ Checks):
 | FavoritesService | 2 | Key-Format/Add-Remove, `BuildEntries` (distinct/sort/display) |
 | MapDisplayHelpers | 2 | Kompass-Grenzen, LOD-Tilename, Site-Label, Site-Auswahl-Status |
 | EditHistoryService | 1 | Format + Cap 200 (`RemoveAt(0)`) |
-| UmapEditPatchService | 1 | Edit/Delete-Patch + Failure-Meldung |
+| UmapEditPatchService | 1 | Edit/Delete-Hide-Patch + Failure-Meldung |
+| Delete-Hide (UmapPatcher) | 6 | Nur XYZ-Location-Patch (X/Y pristine, Z=-5.000.000), Multi-Hit+Warn, Pattern-not-found ohne Zeroing, HasTransform/OOB-Fehler, Konstante |
 | SiteEntryBuilder | 2 | `BuildForRegion`, `BuildForTile` (Label/Count/Skip) |
 | RegionSitesPlanner | 5 | No-Tile/No-TGC/Parse-Fehler/Erfolg, exakte Status-Strings, Entries=BuildForRegion |
 | SetMapSitesPlanner | 4 | No-TGC, Erfolg mit Pfad/Offset-Durchreichung, read/find throws -> leere Sites-Fallback |
@@ -91,7 +92,7 @@ Checks):
 | RegionCompositePlanner | 10 | Tile-Status/Reihenfolge, World-Offset-Projektion ohne Objektmutation, missing/error, tile-qualifizierte Auswahl (Index vor Name), Duplicate-Warnung, null/leer, Determinismus, NaN/Infinity |
 | RegionTileLoadCoordinator | 10 | Sequenzieller Multi-Tile-Load: Erfolg/Reihenfolge, Teilfehler isoliert, Cancel/Stale verwerfen, disposed vor/waehrend Load, OCE, leere/null-Pfade, CTS-Dispose |
 | RegionEditRouter | 10 | Reiner Edit-Router pro Quell-Tile: Editable/NeedsSourceTileLoad/Blocked, Deleted-Vorrang, fehlender Source-Tile-Warnung+Route, Composite-Reihenfolge, Determinismus, null/leer defensiv |
-Summe dieser Baseline: 12 + 216 = **228**. Das Gate prüft `>= 228` als Minimum -
+Summe dieser Baseline: 12 + 222 = **234**. Das Gate prüft `>= 234` als Minimum -
 Der 3D-Nudge im Viewport (WASD/Z, nur bei fokussiertem 3D-Viewport, Weltachsen, Shift=10 cm / normal 100 cm, Shift+Z nach unten) ist damit golden-getestet.
 die Zahl ist bewusst kein Exact-Match, damit neue Checks den Gate nicht brechen.
 `PakExportPaths.Resolve` ist nicht direkt charakterisiert (benötigt echten
@@ -108,7 +109,7 @@ damit die Assertions **immer** laufen und verständliche Fehlermeldungen liefern
 | Assertion | Bedingung | Zweck |
 |---|---|---|
 | SelfTest | Ergebnis-Zeile vorhanden, Exit 0, `>= 49 bestanden, 0 fehlgeschlagen` | Bestehendes Verhalten bleibt intakt |
-| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 228 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
+| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 234 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
 | WinForms-Freiheit | 45 explizit gelistete Service-Dateien ohne `System.Windows.Forms` / `Control` | Kein Rückfall in UI-abhängige Services |
 | MainForm-Größe | `(Get-Content app/MainForm.cs).Count -le 1962` | Wächter gegen erneutes Aufblähen (Baseline nach PR #1) |
 

@@ -21,7 +21,7 @@ public static class EditStatusFormatter
         => $"scaled {detail}   |   undo: {undoDepth}  (Ctrl+Z)";
 
     public static string Deleted(string detail, int undoDepth)
-        => $"deleted {detail} (component data will be zeroed on export)   |   undo: {undoDepth}  (Ctrl+Z)";
+        => $"deleted {detail} (hidden far away on export)   |   undo: {undoDepth}  (Ctrl+Z)";
 
     public static string DeletedSelection(int count, int undoDepth)
         => $"deleted {count} objects (selection)   |   undo: {undoDepth}  (Ctrl+Z)";

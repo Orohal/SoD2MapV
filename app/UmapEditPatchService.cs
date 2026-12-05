@@ -30,8 +30,9 @@ public static class UmapEditPatchService
         {
             if (o.Deleted)
             {
-                var r = UmapPatcher.PatchErase(data, o);
-                if (r.Error.Length > 0) failures.Add($"{o.Name}: erase: {r.Error}");
+                var r = UmapPatcher.PatchHideFarAway(data, o, o.OrigX, o.OrigY, UmapPatcher.DeleteFarAwayCm);
+                if (r.Error.Length > 0) failures.Add($"{o.Name}: delete/hide: {r.Error}");
+                if (r.Warning.Length > 0) warnings.Add($"{o.Name}: delete/hide: {r.Warning}");
                 continue;
             }
             if (o.Edited)

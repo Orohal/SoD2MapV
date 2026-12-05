@@ -54,7 +54,7 @@ public sealed class MapObject
     public bool Edited;                   // position changed since load (export candidate)
     public bool EditedRotation;           // rotation changed since load (export candidate)
     public bool EditedScale;              // scale changed since load (export candidate)
-    public bool Deleted;                  // object marked for deletion (component data zeroed on export)
+    public bool Deleted;                  // object marked for deletion (hidden far away on export)
 
     public override string ToString() => $"{Name} ({ClassName})";
 }
