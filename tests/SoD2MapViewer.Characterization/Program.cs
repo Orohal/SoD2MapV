@@ -779,6 +779,9 @@ internal static class Program
         MeshVisibilityPlannerChecks();
         ScenePickGuardChecks();
         SceneExpansionPlannerChecks();
+        RegionMapPlannerChecks();
+        TileWorldProjectorChecks();
+        CrossTileSelectionMapperChecks();
     }
 
     private static void ScenePickGuardChecks()
@@ -1966,5 +1969,224 @@ internal static class Program
             disposedFail.Statuses.SequenceEqual(new[] { "parsing bad.umap ..." })
             && disposedFail.Controls.SequenceEqual(new[] { false, true }),
             $"{disposedFailOutcome} statuses={string.Join(" | ", disposedFail.Statuses)}");
+    }
+
+    private static void RegionMapPlannerChecks()
+    {
+        Console.WriteLine("RegionMapPlanner (pure semantics):");
+        var regionKey = "trumbull-valley";
+
+        var mixedCase = RegionMapPlanner.Build("TRUMBULL-VALLEY", new[]
+        {
+            "/Game/Maps/Faustite/F/Faustite_X2_Y3.umap",
+        });
+        Check("RegionMapPlanner region match ignore case",
+            mixedCase.RegionKey == "TRUMBULL-VALLEY"
+            && mixedCase.Tiles.Count == 1
+            && mixedCase.Tiles[0].TileName == "Faustite_X2_Y3",
+            $"key={mixedCase.RegionKey} tiles={mixedCase.Tiles.Count} name={mixedCase.Tiles.FirstOrDefault()?.TileName}");
+
+        var umapFilter = RegionMapPlanner.Build(regionKey, new[]
+        {
+            "/Game/Maps/Faustite/F/Faustite_X1_Y1.uasset",
+            "/Game/Maps/Faustite/F/Faustite_X1_Y2.umap",
+            "/Game/Maps/Faustite/F/readme.txt",
+        });
+        Check("RegionMapPlanner .umap filter ignores non-umap paths",
+            umapFilter.Tiles.Count == 1
+            && umapFilter.Tiles[0].MapPath.EndsWith("Faustite_X1_Y2.umap", StringComparison.Ordinal)
+            && umapFilter.Warnings.Count == 0,
+            $"tiles={umapFilter.Tiles.Count} warnings={string.Join(" | ", umapFilter.Warnings)}");
+
+        var lodPaths = new[]
+        {
+            "/Game/Maps/Faustite/F/Faustite_X0_Y0.umap",
+            "/Game/Maps/Faustite/F/Faustite_X0_Y0_LOD1.umap",
+        };
+        var lodDefault = RegionMapPlanner.Build(regionKey, lodPaths);
+        var lodIncluded = RegionMapPlanner.Build(regionKey, lodPaths, includeLods: true);
+        Check("RegionMapPlanner LOD default excluded + includeLods=true includes",
+            lodDefault.Tiles.Count == 1 && !lodDefault.Tiles[0].IsLod
+            && lodDefault.Warnings.Any(w => w == "ignored (LOD): /Game/Maps/Faustite/F/Faustite_X0_Y0_LOD1.umap")
+            && lodIncluded.Tiles.Count == 2
+            && lodIncluded.Tiles.Any(t => t.IsLod && t.TileName == "Faustite_X0_Y0"),
+            $"default={lodDefault.Tiles.Count} warnings={string.Join("|", lodDefault.Warnings)} included={lodIncluded.Tiles.Count} lodFlags={string.Join(",", lodIncluded.Tiles.Select(t => t.IsLod))}");
+
+        var xy = RegionMapPlanner.Build(regionKey, new[]
+        {
+            "/Game/Maps/Faustite/F/Faustite_X12_Y34.umap",
+        });
+        Check("RegionMapPlanner x/y parsed from tile name",
+            xy.Tiles.Count == 1 && xy.Tiles[0].TileX == 12 && xy.Tiles[0].TileY == 34 && xy.Warnings.Count == 0,
+            $"x={xy.Tiles.FirstOrDefault()?.TileX} y={xy.Tiles.FirstOrDefault()?.TileY} warnings={string.Join("|", xy.Warnings)}");
+
+        var noXy = RegionMapPlanner.Build(regionKey, new[]
+        {
+            "/Game/Maps/Faustite/F/Faustite_Hub.umap",
+        });
+        Check("RegionMapPlanner missing x/y -> nulls + warning, no exception",
+            noXy.Tiles.Count == 1 && noXy.Tiles[0].TileX == null && noXy.Tiles[0].TileY == null
+            && noXy.Warnings.Contains("no x/y tile index: /Game/Maps/Faustite/F/Faustite_Hub.umap"),
+            $"x={noXy.Tiles.FirstOrDefault()?.TileX} y={noXy.Tiles.FirstOrDefault()?.TileY} warnings={string.Join("|", noXy.Warnings)}");
+
+        var sorted = RegionMapPlanner.Build(regionKey, new[]
+        {
+            "/Game/Maps/Faustite/F/Faustite_X2_Y1.umap",
+            "/Game/Maps/Faustite/F/Faustite_X1_Y9.umap",
+            "/Game/Maps/Faustite/F/Faustite_X1_Y2.umap",
+            "/Game/Maps/Faustite/F/Faustite_Hub.umap",
+        });
+        Check("RegionMapPlanner deterministic sort by x,y,path with missing last",
+            sorted.Tiles.Select(t => t.TileName).SequenceEqual(new[]
+            {
+                "Faustite_X1_Y2",
+                "Faustite_X1_Y9",
+                "Faustite_X2_Y1",
+                "Faustite_Hub",
+            }),
+            $"order={string.Join(",", sorted.Tiles.Select(t => t.TileName))}");
+
+        var unknown = RegionMapPlanner.Build("unknown-region", Array.Empty<string>());
+        Check("RegionMapPlanner unknown region key uses key as display fallback",
+            unknown.RegionKey == "unknown-region" && unknown.RegionDisplay == "unknown-region",
+            $"key={unknown.RegionKey} display={unknown.RegionDisplay}");
+
+        var empty = RegionMapPlanner.Build(regionKey, Array.Empty<string>());
+        var nullList = RegionMapPlanner.Build(regionKey, null!);
+        Check("RegionMapPlanner empty/null map list -> empty tiles, no exception",
+            empty.Tiles.Count == 0 && empty.Warnings.Count == 0
+            && nullList.Tiles.Count == 0 && nullList.Warnings.Count == 0,
+            $"empty={empty.Tiles.Count} null={nullList.Tiles.Count}");
+
+        var other = RegionMapPlanner.Build(regionKey, new[]
+        {
+            "/Game/Maps/Amethyst/A/Amethyst_X1_Y1.umap",
+            "/Game/Maps/Faustite/F/Faustite_X1_Y1.umap",
+        });
+        Check("RegionMapPlanner other-region path -> warning, no abort",
+            other.Tiles.Count == 1
+            && other.Tiles[0].TileName == "Faustite_X1_Y1"
+            && other.Warnings.Contains("ignored (other region): /Game/Maps/Amethyst/A/Amethyst_X1_Y1.umap"),
+            $"tiles={other.Tiles.Count} warnings={string.Join("|", other.Warnings)}");
+
+        var a = RegionMapPlanner.Build(regionKey, new[]
+        {
+            "/Game/Maps/Faustite/F/Faustite_X2_Y1.umap",
+            "/Game/Maps/Faustite/F/Faustite_X1_Y1.umap",
+            "/Game/Maps/Amethyst/A/Amethyst_X1_Y1.umap",
+        });
+        var b = RegionMapPlanner.Build(regionKey, new[]
+        {
+            "/Game/Maps/Faustite/F/Faustite_X2_Y1.umap",
+            "/Game/Maps/Faustite/F/Faustite_X1_Y1.umap",
+            "/Game/Maps/Amethyst/A/Amethyst_X1_Y1.umap",
+        });
+        Check("RegionMapPlanner deterministic for same input",
+            a.RegionKey == b.RegionKey && a.RegionDisplay == b.RegionDisplay
+            && a.Tiles.Select(t => (t.MapPath, t.TileName, t.TileX, t.TileY, t.IsLod)).SequenceEqual(
+                b.Tiles.Select(t => (t.MapPath, t.TileName, t.TileX, t.TileY, t.IsLod)))
+            && a.Warnings.SequenceEqual(b.Warnings),
+            $"a={string.Join(",", a.Tiles.Select(t => t.TileName))} b={string.Join(",", b.Tiles.Select(t => t.TileName))}");
+    }
+
+    private static void TileWorldProjectorChecks()
+    {
+        Console.WriteLine("TileWorldProjector (pure semantics):");
+        var withOffset = new MapModel { HasWorldTileOffset = true, WorldTileOffsetX = 1200, WorldTileOffsetY = -3400 };
+        var noOffset = new MapModel { HasWorldTileOffset = false, WorldTileOffsetX = 999, WorldTileOffsetY = 999 };
+
+        var frame = TileWorldProjector.FromModel(withOffset);
+        var frameNo = TileWorldProjector.FromModel(noOffset);
+        Check("TileWorldProjector.FromModel with/without offset",
+            frame == new TileWorldFrame(true, 1200, -3400)
+            && frameNo == new TileWorldFrame(false, 999, 999),
+            $"with={frame} without={frameNo}");
+
+        var world = TileWorldProjector.ToWorld(10f, 20f, frame);
+        var local = TileWorldProjector.ToLocal(world.X, world.Y, frame);
+        Check("TileWorldProjector ToWorld/ToLocal roundtrip with offset",
+            world == (1210f, -3380f) && local == (10f, 20f),
+            $"world={world} local={local}");
+
+        var worldNo = TileWorldProjector.ToWorld(10f, 20f, frameNo);
+        var localNo = TileWorldProjector.ToLocal(10f, 20f, frameNo);
+        Check("TileWorldProjector identity without offset",
+            worldNo == (10f, 20f) && localNo == (10f, 20f),
+            $"world={worldNo} local={localNo}");
+
+        var nanWorld = TileWorldProjector.ToWorld(float.NaN, float.PositiveInfinity, frame);
+        var nanLocal = TileWorldProjector.ToLocal(float.NaN, float.NegativeInfinity, frame);
+        Check("TileWorldProjector NaN/Infinity pass through unchanged",
+            float.IsNaN(nanWorld.X) && float.IsPositiveInfinity(nanWorld.Y)
+            && float.IsNaN(nanLocal.X) && float.IsNegativeInfinity(nanLocal.Y),
+            $"world={nanWorld} local={nanLocal}");
+    }
+
+    private static void CrossTileSelectionMapperChecks()
+    {
+        Console.WriteLine("CrossTileSelectionMapper (pure semantics):");
+        var a1 = new MapObject { Name = "Crate", ExportIndex = 10, ComponentExportIndex = 20 };
+        var a2 = new MapObject { Name = "Barrel", ExportIndex = 11, ComponentExportIndex = 21 };
+        var bSameName = new MapObject { Name = "Crate", ExportIndex = 99, ComponentExportIndex = 100 };
+
+        var refs = CrossTileSelectionMapper.ToRefs(new[] { a1, a2, a1 }, o => ReferenceEquals(o, a1) ? "/maps/a.umap" : "/maps/a.umap");
+        Check("CrossTileSelectionMapper.ToRefs keeps order and fields",
+            refs.Count == 3
+            && refs[0] == new CrossTileObjectRef("/maps/a.umap", "Crate", 10, 20)
+            && refs[1] == new CrossTileObjectRef("/maps/a.umap", "Barrel", 11, 21)
+            && refs[2] == new CrossTileObjectRef("/maps/a.umap", "Crate", 10, 20),
+            $"refs={string.Join(";", refs.Select(r => r.TilePath + ":" + r.ObjectName + ":" + r.ExportIndex))}");
+
+        var crossRefs = new List<CrossTileObjectRef>
+        {
+            new("/maps/a.umap", "Crate", 10, 20),
+            new("/maps/b.umap", "Crate", 99, 100),
+        };
+        var cross = CrossTileSelectionMapper.ToSelection(crossRefs, new Dictionary<string, IReadOnlyList<MapObject>>
+        {
+            ["/maps/a.umap"] = new[] { a1 },
+            ["/maps/b.umap"] = new[] { bSameName },
+        });
+        Check("CrossTileSelectionMapper same name in two tiles stays distinguishable by tile path",
+            cross.Objects.Count == 2
+            && ReferenceEquals(cross.Objects[0], a1)
+            && ReferenceEquals(cross.Objects[1], bSameName)
+            && ReferenceEquals(cross.Primary, a1),
+            $"count={cross.Objects.Count} primary={cross.Primary?.Name}");
+
+        var byIndex = new MapObject { Name = "Renamed", ExportIndex = 10, ComponentExportIndex = 20 };
+        var byNameOnly = new MapObject { Name = "Crate", ExportIndex = 77, ComponentExportIndex = 88 };
+        var exactMatch = CrossTileSelectionMapper.ToSelection(
+            new[] { new CrossTileObjectRef("/maps/a.umap", "Crate", 10, 20) },
+            new Dictionary<string, IReadOnlyList<MapObject>> { ["/maps/a.umap"] = new[] { byNameOnly, byIndex } });
+        Check("CrossTileSelectionMapper exact export/component index wins before name fallback",
+            exactMatch.Objects.Count == 1 && ReferenceEquals(exactMatch.Objects[0], byIndex),
+            $"match={exactMatch.Objects.FirstOrDefault()?.Name} export={exactMatch.Objects.FirstOrDefault()?.ExportIndex}");
+
+        var fallback = CrossTileSelectionMapper.ToSelection(
+            new[] { new CrossTileObjectRef("/maps/a.umap", "Crate", -1, -1) },
+            new Dictionary<string, IReadOnlyList<MapObject>> { ["/maps/a.umap"] = new[] { byNameOnly, byIndex } });
+        Check("CrossTileSelectionMapper name fallback OrdinalIgnoreCase when no exact index match",
+            fallback.Objects.Count == 1 && ReferenceEquals(fallback.Objects[0], byNameOnly),
+            $"match={fallback.Objects.FirstOrDefault()?.Name} export={fallback.Objects.FirstOrDefault()?.ExportIndex}");
+
+        var missing = CrossTileSelectionMapper.ToSelection(
+            new[]
+            {
+                new CrossTileObjectRef("/maps/missing.umap", "Ghost", 1, 2),
+                new CrossTileObjectRef("/maps/a.umap", "Missing", 1, 2),
+                new CrossTileObjectRef("/maps/a.umap", "Crate", 10, 20),
+            },
+            new Dictionary<string, IReadOnlyList<MapObject>> { ["/maps/a.umap"] = new[] { a1 } });
+        Check("CrossTileSelectionMapper missing tile/object skipped, primary is first found",
+            missing.Objects.Count == 1 && ReferenceEquals(missing.Objects[0], a1) && ReferenceEquals(missing.Primary, a1),
+            $"count={missing.Objects.Count} primary={missing.Primary?.Name}");
+
+        var emptyTilePath = CrossTileSelectionMapper.ToRefs(new[] { a1 }, _ => "");
+        var nullTilePath = CrossTileSelectionMapper.ToRefs(new[] { a1 }, _ => null!);
+        Check("CrossTileSelectionMapper.ToRefs keeps empty tile path as empty string (defensive)",
+            emptyTilePath.Count == 1 && emptyTilePath[0].TilePath == string.Empty
+            && nullTilePath.Count == 1 && nullTilePath[0].TilePath == string.Empty,
+            $"empty='{emptyTilePath.FirstOrDefault()?.TilePath}' null='{nullTilePath.FirstOrDefault()?.TilePath}'");
     }
 }
