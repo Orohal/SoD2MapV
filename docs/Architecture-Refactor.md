@@ -29,17 +29,17 @@ ihrem DTO.
 | **SetMap-View** (7) | `SiteEntryBuilder`, `RegionSitesPlanner`, `SetMapSitesPlanner`, `SetMapViewPlanner`, `MapStatusBuilder`, `LegendBuilder`, `MapDisplayHelpers` | Site-/Regions-Einträge, Region-/SetMap-Sites-Plan, Background/Status/Pending-Plan, Statuszeile, Legende, Kompass/Tile/Site-Labels |
 | **UI-State** (8) | `EventLogBuffer`, `SelectionRestoreResolver`, `HeightEditPlanner`, `SelectionIndexMapper`, `EditStatusFormatter`, `NudgeMapper`, `StatusSeverityPlanner`, `TreeViewExpansionPlanner` | Status-Ringpuffer, Auswahl-Restore-Matches, Höhen-Änderungsplan, Auswahl-Indizes/Primary, Edit-Aktions-Statuszeilen, 3D-Nudge-Tasten (WASD/Z) -> Weltachsen-Delta, Severity->Farbe für Statuslabel (Info/Warn/Error, rein) |
 | **Accessibility/Policy** (1) | `AccessibilityPolicyPlanner` | Reine A11y-Label-Policy (Normalize/ForControl/ForToggle/ForFavorite) — WinForms-frei, deterministisch |
-| **Scene/3D** (5) | `MeshVisibilityPlanner`, `ScenePickGuard`, `SceneExpansionPlanner`, `Player3DMarkerPlanner`, `MeshCachePolicyPlanner` | Mesh-Sichtbarkeits-Policy (VisibleOnly/WholeMap, Skip-Kategorien, AssetState Solid/Unknown/Rejected, Referenz-Selektion, Fallback-Marker-Policy) + 3D-Picking-Guard (WholeMap nur 2D-sichtbare Objekte selektierbar) + Scene-Expansion-Plan (Prefab/Instanced/Foliage, Budget/Priorisierung, WholeMap-only) + Mesh-Cache-LRU-Policy (Accept/Evict/ResultingBytes, deterministisch) |
+| **Scene/3D** (6) | `MeshVisibilityPlanner`, `ScenePickGuard`, `SceneExpansionPlanner`, `Player3DMarkerPlanner`, `MeshCachePolicyPlanner`, `CanvasSpatialIndex` | Mesh-Sichtbarkeits-Policy (VisibleOnly/WholeMap, Skip-Kategorien, AssetState Solid/Unknown/Rejected, Referenz-Selektion, Fallback-Marker-Policy) + 3D-Picking-Guard (WholeMap nur 2D-sichtbare Objekte selektierbar) + Scene-Expansion-Plan (Prefab/Instanced/Foliage, Budget/Priorisierung, WholeMap-only) + Mesh-Cache-LRU-Policy (Accept/Evict/ResultingBytes, deterministisch) + Canvas-Spatial-Index (Grid, Query/Build/Clear, deterministisch, WinForms-frei) |
 | **Character-Position** (3) | `SaveCandidateSelector`, `CharacterPositionResolver`, `PlayerStartupPlanner` | Savegame-Auswahl per Delegate, reine `world = save - shift`-Berechnung inkl. Statuszeile, Start-Plan fuer zuletzt verwendeten Save (Tile/Baum, kein Marker-Autostart) |
 | **Region/Multi-Tile** (10) | `RegionMapPlanner`, `TileWorldProjector`, `CrossTileSelectionMapper`, `RegionCompositePlanner`, `RegionTileLoadCoordinator`, `RegionEditRouter`, `RegionDisplayPlanner`, `GridRowCapPlanner`, `RegionGridCapPlanner`, `RegionStabilityPlanner` | Reine Region/Tile-Planung, Tile↔World-Offset-Projektion, tile-übergreifende Objekt-Refs/Restore, reiner Region-Composit-Plan (Tile-Status + World-Projektion + tile-qualifizierte Auswahl), reiner Edit-Router (pro Quell-Tile, Deleted-Vorrang, kein Cross-Tile-Patch), reiner Region-Display-Plan (ObjectsByTile gruppiert, Warnings kopiert, WorldX/Y unverändert, DisplayPosition), generischer Grid-Cap-Plan (Limit/DisplayedCount/Status) für große Objektlisten, Regions-Grid-Cap als kompatibler Wrapper, Region-Stability-Policy (Publish-Guard + NaN/Inf-Skip-Status, rein). |
 | **Background/Calibration** (1) | `BackgroundFitPlanner` | Reiner Auto-Fit-Planer (Masken-Rasterisierung/Distanztransform, 4 Orientierungen, Scale/Offset-Suche) für Hintergrund-Kalibrierung — UI übernimmt nur per Preview/Bestätigung. |
 | **Config / Validation** (3) | `AppDataPathPlanner`, `AesKeyValidator`, `L10nKeyAudit` | LocalAppData-Pfadplanung/Migration für Override-Dateien, AES-Hex-64-Validierung, L10n-Key-Paritäts-Audit (de/en) |
 
-Jede der 59 Service-Klassen hat eine eigene Datei `app/<Name>.cs`. Die rein
+Jede der 60 Service-Klassen hat eine eigene Datei `app/<Name>.cs`. Die rein
 internen Mapper/Planner (`SessionCaptureMapper`, `SessionRestoreMapper`,
 `SessionRestorePlanner`) sind weitere Einheiten in denselben Dateien.
 
-## Golden-Test-Mapping — 322 Characterization-Checks
+## Golden-Test-Mapping — 328 Characterization-Checks
 
 `tests/SoD2MapViewer.Characterization` prüft die **12 bestehenden Goldens** und
 die extrahierten Service-Semantiken (inkl. der 9 neuen `SelectionIndexMapper`-
@@ -109,7 +109,8 @@ Checks):
 | AccessibilityPolicyPlanner | 6 | Normalize (Mnemonic/Ellipsis/Trim/leer), ForControl (null/Tooltip/leer), ForToggle (aktiv/inaktiv + Hint), ForFavorite (Stern/Description), Determinismus |
 | StatusSeverityPlanner | 4 | ForeColor(Info/Warn/Error) unterschiedlich, Error=IndianRed, Warn=Goldenrod, deterministisch |
 | TreeViewExpansionPlanner | 4 | BuildPath(Root/Child, Whitespace->#index) + ToSet-Dedupe |
-Summe dieser Baseline: 12 + 310 = **322**. Das Gate prüft `>= 322` als Minimum —
+| CanvasSpatialIndex | 6 | Build/Query (3 Punkte + Rect), leeres Rect, Dedup gleicher Punkt/anderer Index, Clear leert Count+Query, cellSize<=0 defensiv kein Crash/korrekte Counts |
+Summe dieser Baseline: 12 + 316 = **328**. Das Gate prüft `>= 328` als Minimum —
 Der 3D-Nudge im Viewport (WASD/Z, nur bei fokussiertem 3D-Viewport, Weltachsen, Shift=10 cm / normal 100 cm, Shift+Z nach unten) ist damit golden-getestet.
 die Zahl ist bewusst kein Exact-Match, damit neue Checks den Gate nicht brechen.
 `PakExportPaths.Resolve` ist nicht direkt charakterisiert (benötigt echten
@@ -126,8 +127,8 @@ damit die Assertions **immer** laufen und verständliche Fehlermeldungen liefern
 | Assertion | Bedingung | Zweck |
 |---|---|---|
 | SelfTest | Ergebnis-Zeile vorhanden, Exit 0, `>= 49 bestanden, 0 fehlgeschlagen` | Bestehendes Verhalten bleibt intakt |
-| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 322 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
-| WinForms-Freiheit | 58 explizit gelistete Service-Dateien ohne `System.Windows.Forms` / `Control` | Kein Rückfall in UI-abhängige Services |
+| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 328 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
+| WinForms-Freiheit | 59 explizit gelistete Service-Dateien ohne `System.Windows.Forms` / `Control` | Kein Rückfall in UI-abhängige Services |
 | MainForm-Größe | `(Get-Content app/MainForm.cs).Count -le 1962` | Wächter gegen erneutes Aufblähen (Baseline nach PR #1) |
 
 Der optionale Karten-Smoke (`--smoke-all`) bleibt manuell, weil CI-Runner das

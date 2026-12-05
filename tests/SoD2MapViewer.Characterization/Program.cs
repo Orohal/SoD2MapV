@@ -1013,6 +1013,72 @@ internal static class Program
         AccessibilityPolicyPlannerChecks();
         StatusSeverityPlannerChecks();
         TreeViewExpansionPlannerChecks();
+        CanvasSpatialIndexChecks();
+    }
+
+    private static void CanvasSpatialIndexChecks()
+    {
+        Console.WriteLine("CanvasSpatialIndex (pure semantics):");
+
+        // 1. Build mit 3 Punkten (0,0),(10000,0),(0,10000), cellSize 5000; Query(-100,100,-100,100) -> enthält Index 0.
+        var idx = new CanvasSpatialIndex(5000f);
+        idx.Build(new List<(int Index, float X, float Y)>
+        {
+            (0, 0f, 0f),
+            (1, 10000f, 0f),
+            (2, 0f, 10000f),
+        });
+        var q1 = idx.Query(-100f, 100f, -100f, 100f);
+        Check("CanvasSpatialIndex: Query nahe (0,0) enthält Index 0",
+            idx.Count == 3 && q1.Contains(0),
+            $"count={idx.Count} result=[{string.Join(",", q1)}]");
+
+        // 2. Query über alle drei -> enthält 0,1,2.
+        var q2 = idx.Query(-100f, 10100f, -100f, 10100f);
+        Check("CanvasSpatialIndex: Query über alle drei enthält 0,1,2",
+            q2.Contains(0) && q2.Contains(1) && q2.Contains(2) && q2.Count == 3,
+            $"result=[{string.Join(",", q2)}]");
+
+        // 3. Query leeres Rect (min>max) -> leere Liste.
+        var q3 = idx.Query(100f, -100f, 0f, 10f);
+        Check("CanvasSpatialIndex: leeres Rect (min>max) -> leere Liste",
+            q3.Count == 0,
+            $"result=[{string.Join(",", q3)}]");
+
+        // 4. Dedup: gleicher Punkt zweimal mit unterschiedlichem Index -> beide Indizes zurück.
+        var idxDup = new CanvasSpatialIndex(5000f);
+        idxDup.Build(new List<(int Index, float X, float Y)>
+        {
+            (7, 10f, 20f),
+            (9, 10f, 20f),
+        });
+        var q4 = idxDup.Query(0f, 100f, 0f, 100f);
+        Check("CanvasSpatialIndex: gleicher Punkt zweimal -> beide Indizes (dedup stabil)",
+            q4.Count == 2 && q4.Contains(7) && q4.Contains(9),
+            $"result=[{string.Join(",", q4)}]");
+
+        // 5. Clear -> Count=0, Query liefert leer.
+        idx.Clear();
+        var q5 = idx.Query(-100f, 10100f, -100f, 10100f);
+        Check("CanvasSpatialIndex: Clear -> Count=0, Query leer",
+            idx.Count == 0 && q5.Count == 0,
+            $"count={idx.Count} result=[{string.Join(",", q5)}]");
+
+        // 6. cellSize<=0 -> kein Crash, Count korrekt.
+        var idxBad = new CanvasSpatialIndex(0f);
+        idxBad.Build(new List<(int Index, float X, float Y)>
+        {
+            (1, 0f, 0f),
+            (2, 500f, 500f),
+        });
+        var q6 = idxBad.Query(-1f, 1f, -1f, 1f);
+        var idxNeg = new CanvasSpatialIndex(-10f);
+        idxNeg.Build(new List<(int Index, float X, float Y)> { (3, 1f, 1f) });
+        var q6b = idxNeg.Query(0f, 2f, 0f, 2f);
+        Check("CanvasSpatialIndex: cellSize<=0 -> kein Crash, Count korrekt",
+            idxBad.Count == 2 && q6.Contains(1) && !q6.Contains(2)
+            && idxNeg.Count == 1 && q6b.Contains(3),
+            $"badCount={idxBad.Count} q6=[{string.Join(",", q6)}] negCount={idxNeg.Count} q6b=[{string.Join(",", q6b)}]");
     }
 
     private static void MapLoadSafetyPlannerChecks()

@@ -230,6 +230,7 @@ namespace SoD2MapViewer;
     }
 
     private IReadOnlyList<(float X, float Y)>? _displayPositions;
+    private CanvasSpatialIndex? _spatialIndex;
 
     /// <summary>
     /// Optional overlay positions (world-space) for drawing/hit-testing/selection.
@@ -238,6 +239,8 @@ namespace SoD2MapViewer;
     public void SetDisplayPositions(IReadOnlyList<(float X, float Y)>? positions)
     {
         _displayPositions = positions;
+        if (positions is null)
+            RebuildSpatialIndex();
         Invalidate();
     }
 
@@ -265,12 +268,28 @@ namespace SoD2MapViewer;
     {
         Objects = objects;
         _displayPositions = null;
+        RebuildSpatialIndex();
         _selected = -1;
         _selectedSite = -1;
         _multi.Clear();
         _hover = -1;
         FitToObjects();
         Invalidate();
+    }
+
+    private void RebuildSpatialIndex()
+    {
+        var objects = Objects;
+        var entries = new List<(int, float, float)>(objects.Count);
+        for (int i = 0; i < objects.Count; i++)
+        {
+            if (!objects[i].HasTransform) continue;
+            var pos = PosOf(i);
+            if (!float.IsFinite(pos.X) || !float.IsFinite(pos.Y)) continue;
+            entries.Add((i, pos.X, pos.Y));
+        }
+        _spatialIndex = new CanvasSpatialIndex(5000f);
+        _spatialIndex.Build(entries);
     }
 
     /// <summary>Re-fits the view so all objects are visible.</summary>
@@ -735,7 +754,23 @@ namespace SoD2MapViewer;
 
         var dot = ClampF(0.2f * _zoom, 5f, 16f);
         using var dotOutline = new Pen(Color.FromArgb(200, 8, 10, 14), 1f); // dark rim so dots pop on any background
-        for (int i = 0; i < Objects.Count; i++)
+        IEnumerable<int> candidateIndices;
+        if (_spatialIndex is not null && _displayPositions is null)
+        {
+            // visible world rect from screen corners
+            var tl = ScreenToWorld(0, 0);
+            var br = ScreenToWorld(Width, Height);
+            var minX = MathF.Min(tl.X, br.X) - 1000f; // margin
+            var maxX = MathF.Max(tl.X, br.X) + 1000f;
+            var minY = MathF.Min(tl.Y, br.Y) - 1000f;
+            var maxY = MathF.Max(tl.Y, br.Y) + 1000f;
+            candidateIndices = _spatialIndex.Query(minX, maxX, minY, maxY);
+        }
+        else
+        {
+            candidateIndices = Enumerable.Range(0, Objects.Count);
+        }
+        foreach (var i in candidateIndices)
         {
             var o = Objects[i];
             if (!o.HasTransform) continue;
