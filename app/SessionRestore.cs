@@ -8,7 +8,8 @@ public sealed record SessionRestore(
     string? LastMapFilter,
     string? LastMapPath,
     IReadOnlyList<string> SelectedNames,
-    string? PrimarySelectedName);
+    string? PrimarySelectedName,
+    string? LastPlayerSavePath = null);
 
 internal static class SessionRestoreMapper
 {
@@ -18,7 +19,8 @@ internal static class SessionRestoreMapper
         session.LastMapFilter,
         session.LastMapPath,
         session.SelectedNames != null ? new List<string>(session.SelectedNames) : new List<string>(),
-        session.PrimarySelectedName);
+        session.PrimarySelectedName,
+        session.LastPlayerSavePath);
 }
 
 /// <summary>Bundles the values read once at startup for filters, game dir, modified maps and history.</summary>

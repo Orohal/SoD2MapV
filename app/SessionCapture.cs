@@ -12,7 +12,8 @@ public sealed record SessionCapture(
     int? FavSplitDistance,
     string? MapPath,
     IReadOnlyList<string> SelectedNames,
-    string? PrimarySelectedName);
+    string? PrimarySelectedName,
+    string? LastPlayerSavePath = null);
 
 internal static class SessionCaptureMapper
 {
@@ -28,6 +29,7 @@ internal static class SessionCaptureMapper
             session.FavSplitDistance = capture.FavSplitDistance.Value;
         if (capture.MapPath != null)
             session.LastMapPath = capture.MapPath;
+        session.LastPlayerSavePath = capture.LastPlayerSavePath;
         session.SelectedNames = capture.SelectedNames.ToList();
         session.PrimarySelectedName = capture.PrimarySelectedName;
     }

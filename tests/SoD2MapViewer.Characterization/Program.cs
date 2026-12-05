@@ -655,6 +655,23 @@ internal static class Program
         Check("SessionRestoreMapper.From null list -> empty + snapshot copy",
             nullListOk && restored.SelectedNames.Count == 0,
             $"selected={restored.SelectedNames.Count}");
+
+        var session2 = new SessionStateData { LastPlayerSavePath = "old.sav" };
+        SessionCaptureMapper.Apply(session2, new SessionCapture(
+            "C:\\game", null, null, new List<string>(), null, null, null, new List<string>(), null, "C:\\saves\\Alpha.sav"));
+        var restored2 = SessionRestoreMapper.From(session2);
+        Check("SessionCaptureMapper.Apply + SessionRestoreMapper.From roundtrip LastPlayerSavePath (set)",
+            session2.LastPlayerSavePath == "C:\\saves\\Alpha.sav"
+            && restored2.LastPlayerSavePath == "C:\\saves\\Alpha.sav",
+            $"session={session2.LastPlayerSavePath} restore={restored2.LastPlayerSavePath}");
+
+        var session3 = new SessionStateData { LastPlayerSavePath = "keep?" };
+        SessionCaptureMapper.Apply(session3, new SessionCapture(
+            "C:\\game", null, null, new List<string>(), null, null, null, new List<string>(), null, null));
+        var restored3 = SessionRestoreMapper.From(session3);
+        Check("SessionCaptureMapper.Apply + SessionRestoreMapper.From roundtrip LastPlayerSavePath (null)",
+            session3.LastPlayerSavePath == null && restored3.LastPlayerSavePath == null,
+            $"session={session3.LastPlayerSavePath} restore={restored3.LastPlayerSavePath}");
     }
 
     private static void SelectionNameCollectorChecks()
@@ -866,6 +883,7 @@ internal static class Program
         RegionCompositePlannerChecks();
         RegionEditRouterChecks();
         PlayerMapLocatorContainmentChecks();
+        PlayerStartupPlannerChecks();
         RegionTileLoadCoordinatorChecks().GetAwaiter().GetResult();
     }
 
@@ -1543,6 +1561,64 @@ internal static class Program
         Console.WriteLine("Character position services (pure semantics):");
         SaveCandidateSelectorChecks();
         CharacterPositionResolverChecks();
+    }
+
+    private static void PlayerStartupPlannerChecks()
+    {
+        var pos = (X: 100f, Y: 200f, Z: 300f, MapArchetype: "amethyst_x2_y2");
+
+        var noSave = PlayerStartupPlanner.Decide(null, "last.umap", pos, "best.umap");
+        Check("PlayerStartupPlanner no last save -> keep session map, no load",
+            noSave.SavePath == null && noSave.TilePath == "last.umap" && !noSave.ShouldLoadTile
+            && noSave.Reason == "no last player save; keep session map",
+            $"save={noSave.SavePath} tile={noSave.TilePath} load={noSave.ShouldLoadTile} reason={noSave.Reason}");
+
+        var normal = PlayerStartupPlanner.Decide("C:\\saves\\A.sav", "last.umap", pos, "best.umap");
+        Check("PlayerStartupPlanner save+pos+bestMap -> load player tile",
+            normal.SavePath == "C:\\saves\\A.sav" && normal.TilePath == "best.umap" && normal.ShouldLoadTile
+            && normal.Reason == "player tile from last save",
+            $"save={normal.SavePath} tile={normal.TilePath} load={normal.ShouldLoadTile} reason={normal.Reason}");
+
+        var same = PlayerStartupPlanner.Decide("C:\\saves\\A.sav", "best.umap", pos, "BEST.UMAP");
+        Check("PlayerStartupPlanner bestMap == lastMapPath -> no load but tile selected",
+            same.TilePath == "BEST.UMAP" && !same.ShouldLoadTile
+            && same.Reason == "player tile already session map",
+            $"tile={same.TilePath} load={same.ShouldLoadTile} reason={same.Reason}");
+
+        var noBreadcrumb = PlayerStartupPlanner.Decide("C:\\saves\\A.sav", "last.umap", null, "best.umap");
+        Check("PlayerStartupPlanner no breadcrumb -> keep session map",
+            noBreadcrumb.TilePath == "last.umap" && !noBreadcrumb.ShouldLoadTile
+            && noBreadcrumb.Reason == "no breadcrumb; keep session map",
+            $"tile={noBreadcrumb.TilePath} load={noBreadcrumb.ShouldLoadTile} reason={noBreadcrumb.Reason}");
+
+        var noMatch = PlayerStartupPlanner.Decide("C:\\saves\\A.sav", "last.umap", pos, null);
+        Check("PlayerStartupPlanner no matching tile -> keep session map",
+            noMatch.TilePath == "last.umap" && !noMatch.ShouldLoadTile
+            && noMatch.Reason == "no matching tile; keep session map",
+            $"tile={noMatch.TilePath} load={noMatch.ShouldLoadTile} reason={noMatch.Reason}");
+
+        var passThrough = PlayerStartupPlanner.Decide("  C:\\saves\\A.sav  ", "last.umap", pos, "best.umap");
+        Check("PlayerStartupPlanner SavePath always passed through",
+            passThrough.SavePath == "  C:\\saves\\A.sav  ",
+            $"save={passThrough.SavePath}");
+
+        var a = PlayerStartupPlanner.Decide("C:\\saves\\A.sav", "last.umap", pos, "best.umap");
+        var b = PlayerStartupPlanner.Decide("C:\\saves\\A.sav", "last.umap", pos, "best.umap");
+        Check("PlayerStartupPlanner deterministic",
+            a == b,
+            $"a={a} b={b}");
+
+        bool threw = false;
+        try
+        {
+            PlayerStartupPlanner.Decide(null, null, null, null);
+            PlayerStartupPlanner.Decide("", "", null, "");
+            PlayerStartupPlanner.Decide("   ", null, pos, "   ");
+        }
+        catch { threw = true; }
+        Check("PlayerStartupPlanner defensive null/empty -> no exception",
+            !threw,
+            $"threw={threw}");
     }
 
     private static void SaveCandidateSelectorChecks()

@@ -19,6 +19,7 @@ internal sealed class SessionStateData
     public List<string> ModifiedMaps { get; set; } = new();
     /// <summary>Chronological edit log: what was done (moved/rotated/scaled/deleted).</summary>
     public List<string> History { get; set; } = new();
+    public string? LastPlayerSavePath { get; set; }
     public int BottomSplitHeight { get; set; } = 200;
     public int FavSplitDistance { get; set; } = 80;
     public string? Language { get; set; } = "de";

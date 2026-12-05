@@ -760,6 +760,7 @@ public sealed class MainForm : Form
         SetStatus($"mounted paks: {res.MountedPaks}, files: {res.TotalFiles:N0}, maps found: {res.MapCount}");
         ApplyMapFilter();
         RestoreLastMapSelection();
+        _ = RestoreLastPlayerTile();
 
         if (res.NeedsKey)
         {
@@ -836,7 +837,8 @@ public sealed class MainForm : Form
                 FavSplitDistance: _bottomSplit != null && !_bottomSplit.IsDisposed ? _bottomSplit.SplitterDistance : null,
                 MapPath: _map?.Path,
                 SelectedNames: names,
-                PrimarySelectedName: names.Count > 0 ? names[0] : null);
+                PrimarySelectedName: names.Count > 0 ? names[0] : null,
+                LastPlayerSavePath: _session.LastPlayerSavePath);
             SessionCaptureMapper.Apply(_session, capture);
             SessionState.Save(_session);
         }
@@ -865,6 +867,31 @@ public sealed class MainForm : Form
         node.Parent?.Expand();
         _mapTree.SelectedNode = node;
         node.EnsureVisible();
+    }
+
+    private async Task RestoreLastPlayerTile()
+    {
+        try
+        {
+            var lastPlayerSavePath = _session.LastPlayerSavePath;
+            if (string.IsNullOrWhiteSpace(lastPlayerSavePath))
+                return; // no stored player save: keep exact existing startup behavior
+
+            var lastMapPath = SessionRestoreMapper.From(_session).LastMapPath;
+            var pos = Savegame.GetPlayerPosition(lastPlayerSavePath);
+            string? bestMap = pos.HasValue ? FindBestMapForPlayer(pos.Value) : null;
+            var plan = PlayerStartupPlanner.Decide(lastPlayerSavePath, lastMapPath, pos, bestMap);
+
+            if (plan.ShouldLoadTile && !string.IsNullOrWhiteSpace(plan.TilePath))
+                await LoadMapPathAsync(plan.TilePath);
+
+            if (!string.IsNullOrWhiteSpace(plan.TilePath))
+                SelectTreeNodeForMapPath(plan.TilePath);
+        }
+        catch (Exception ex)
+        {
+            try { SetStatus("Startup: player tile restore failed: " + ex.Message); } catch { }
+        }
     }
 
     private static TreeNode? FindNodeByTag(TreeNodeCollection nodes, string tag)
@@ -1296,6 +1323,8 @@ public sealed class MainForm : Form
             });
             if (choice.Path == null) return; // cancelled picker: original returned without a status
             var savPath = choice.Path;
+            _session.LastPlayerSavePath = savPath;
+            ScheduleSessionSave();
 
             var pos = Savegame.GetPlayerPosition(savPath);
             if (pos == null)
@@ -1311,8 +1340,9 @@ public sealed class MainForm : Form
             if (bestMap != null && !string.Equals(_map?.Path, bestMap, StringComparison.OrdinalIgnoreCase))
             {
                 await LoadMapPathAsync(bestMap);
-                SelectTreeNodeForMapPath(bestMap);
             }
+            if (bestMap != null)
+                SelectTreeNodeForMapPath(bestMap);
 
             var cal = Calibration.Get(savPath);
             var resolved = CharacterPositionResolver.Resolve(
