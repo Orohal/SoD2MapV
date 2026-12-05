@@ -111,11 +111,12 @@ public sealed partial class MainForm
             _regionComposite = RegionCompositePlanner.Build(plan, pairs, selectedRefs);
             var display = RegionDisplayPlanner.Build(_regionComposite);
 
+            string? gridStatus = null;
             _routingRegionSelection = true;
             try
             {
                 _visible = display.Objects.Select(v => v.Object).ToList();
-                BindVisible(_visible);
+                gridStatus = BindVisible(_visible, RegionGridCapPlanner.DefaultLimit);
                 _canvas.SetDisplayPositions(display.Objects.Select(v => (v.WorldX, v.WorldY)).ToList());
                 _canvas.EditingEnabled = false; // composite is routed overview; no cross-tile patching
                 _regionDisplay = display;
@@ -127,7 +128,8 @@ public sealed partial class MainForm
 
             var warnText = loadWarnings.Count > 0 ? $" Warnungen: {loadWarnings.Count}." : string.Empty;
             var planWarn = _regionDisplay.Warnings.Count > 0 ? $" Plan-Hinweise: {_regionDisplay.Warnings.Count}." : string.Empty;
-            SetStatus($"Region '{plan.RegionDisplay}': {_regionDisplay.Objects.Count} Objekt(e) aus {_regionModels.Count}/{plan.Tiles.Count} Tile(s).{warnText}{planWarn} Bearbeitung wird auf Quell-Tile geleitet.");
+            var gridText = string.IsNullOrEmpty(gridStatus) ? string.Empty : $"{gridStatus}. ";
+            SetStatus($"Region '{plan.RegionDisplay}': {gridText}{_regionDisplay.Objects.Count} Objekt(e) aus {_regionModels.Count}/{plan.Tiles.Count} Tile(s).{warnText}{planWarn} Bearbeitung wird auf Quell-Tile geleitet.");
         }
         catch (Exception ex)
         {
@@ -249,7 +251,7 @@ public sealed partial class MainForm
             _miFavObjectsOnly != null && _miFavObjectsOnly.Checked,
             IsFavoriteObject);
         _visible = result.Visible.ToList();
-        BindVisible(_visible);
+        BindVisible(_visible, RegionGridCapPlanner.DefaultLimit);
 
         var posByObj = new Dictionary<MapObject, (float X, float Y)>(System.Collections.Generic.ReferenceEqualityComparer.Instance);
         foreach (var v in _regionDisplay.Objects)

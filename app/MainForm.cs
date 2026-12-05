@@ -1151,9 +1151,22 @@ public sealed partial class MainForm : Form
         BindVisible(_visible);
     }
 
-    private void BindVisible(IReadOnlyList<MapObject> visible)
+    private string? BindVisible(IReadOnlyList<MapObject> visible, int gridLimit = int.MaxValue)
     {
-        var binding = new BindingList<MapObject>(visible.ToList()) { AllowNew = false };
+        string? gridStatus = null;
+        List<MapObject> gridObjects;
+        if (gridLimit != int.MaxValue)
+        {
+            var cap = RegionGridCapPlanner.Plan(visible.Count, gridLimit);
+            gridObjects = visible.Take(cap.DisplayedCount).ToList();
+            gridStatus = string.IsNullOrEmpty(cap.Status) ? null : cap.Status;
+        }
+        else
+        {
+            gridObjects = visible.ToList();
+        }
+
+        var binding = new BindingList<MapObject>(gridObjects) { AllowNew = false };
         _source.DataSource = binding;
         if (_grid.DataSource == null)
         {
@@ -1170,6 +1183,7 @@ public sealed partial class MainForm : Form
         _canvas.SetObjects(visible);
         _controller.SetVisible(visible);
         _viewport?.Invalidate();
+        return gridStatus;
     }
 
     private void BalanceColumns()

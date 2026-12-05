@@ -994,6 +994,7 @@ internal static class Program
         RegionCompositePlannerChecks();
         RegionEditRouterChecks();
         RegionDisplayPlannerChecks();
+        RegionGridCapChecks();
         PlayerMapLocatorContainmentChecks();
         PlayerStartupPlannerChecks();
         Player3DMarkerPlannerChecks();
@@ -3125,6 +3126,54 @@ internal static class Program
             && outW.Selected
             && posNull.X == 0f && posNull.Y == 0f,
             $"wx={outW.WorldX} wy={outW.WorldY} pos={pos.X},{pos.Y} posNull={posNull.X},{posNull.Y} sameRef={ReferenceEquals(outW, viewW)}");
+    }
+
+    private static void RegionGridCapChecks()
+    {
+        Console.WriteLine("RegionGridCapPlanner (pure semantics):");
+
+        // 1. DefaultLimit == 5000.
+        Check("RegionGridCapPlanner DefaultLimit == 5000",
+            RegionGridCapPlanner.DefaultLimit == 5000,
+            $"default={RegionGridCapPlanner.DefaultLimit}");
+
+        // 2. total 100000 -> Displayed 5000, Status "Grid zeigt 5.000 von 100.000" (culture-formatted).
+        var cap100k = RegionGridCapPlanner.Plan(100000);
+        var expected100k = $"Grid zeigt {5000.ToString("N0")} von {100000.ToString("N0")}";
+        Check("RegionGridCapPlanner total 100000 -> Displayed 5000 with status",
+            cap100k.Limit == 5000 && cap100k.TotalCount == 100000 && cap100k.DisplayedCount == 5000
+            && cap100k.Status == expected100k,
+            $"limit={cap100k.Limit} total={cap100k.TotalCount} displayed={cap100k.DisplayedCount} status='{cap100k.Status}' expected='{expected100k}'");
+
+        // 3. total 5000 -> Displayed 5000, Status leer.
+        var capEq = RegionGridCapPlanner.Plan(5000);
+        Check("RegionGridCapPlanner total 5000 -> Displayed 5000, empty status",
+            capEq.Limit == 5000 && capEq.TotalCount == 5000 && capEq.DisplayedCount == 5000
+            && capEq.Status == string.Empty,
+            $"limit={capEq.Limit} total={capEq.TotalCount} displayed={capEq.DisplayedCount} status='{capEq.Status}'");
+
+        // 4. total 4999 -> Displayed 4999, Status leer.
+        var cap4999 = RegionGridCapPlanner.Plan(4999);
+        Check("RegionGridCapPlanner total 4999 -> Displayed 4999, empty status",
+            cap4999.Limit == 5000 && cap4999.TotalCount == 4999 && cap4999.DisplayedCount == 4999
+            && cap4999.Status == string.Empty,
+            $"limit={cap4999.Limit} total={cap4999.TotalCount} displayed={cap4999.DisplayedCount} status='{cap4999.Status}'");
+
+        // 5. total 0/negativ -> Displayed 0, Status leer (rule 2: safeTotal <= limit, default behavior; no cap hint).
+        var cap0 = RegionGridCapPlanner.Plan(0);
+        var capNeg = RegionGridCapPlanner.Plan(-5);
+        Check("RegionGridCapPlanner total 0/negative -> Displayed 0, empty status",
+            cap0.Limit == 5000 && cap0.TotalCount == 0 && cap0.DisplayedCount == 0 && cap0.Status == string.Empty
+            && capNeg.Limit == 5000 && capNeg.TotalCount == 0 && capNeg.DisplayedCount == 0 && capNeg.Status == string.Empty,
+            $"zero=({cap0.TotalCount},{cap0.DisplayedCount},'{cap0.Status}') neg=({capNeg.TotalCount},{capNeg.DisplayedCount},'{capNeg.Status}')");
+
+        // 6. custom limit 10/total 25 -> Displayed 10, Status "Grid zeigt 10 von 25".
+        var capCustom = RegionGridCapPlanner.Plan(25, 10);
+        var expectedCustom = $"Grid zeigt {10.ToString("N0")} von {25.ToString("N0")}";
+        Check("RegionGridCapPlanner custom limit 10/total 25 -> Displayed 10 with status",
+            capCustom.Limit == 10 && capCustom.TotalCount == 25 && capCustom.DisplayedCount == 10
+            && capCustom.Status == expectedCustom,
+            $"limit={capCustom.Limit} total={capCustom.TotalCount} displayed={capCustom.DisplayedCount} status='{capCustom.Status}' expected='{expectedCustom}'");
     }
 }
 

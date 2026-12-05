@@ -103,10 +103,10 @@ jobs:
           $passed = [int]$match.Groups[1].Value
           $failed = [int]$match.Groups[2].Value
           # Minimum, not an exact count: further characterization checks are being added.
-          if ($failed -ne 0 -or $passed -lt 240) {
-            throw "Characterization: $passed bestanden, $failed fehlgeschlagen (erwartet: >= 240 bestanden, 0 fehlgeschlagen)."
+          if ($failed -ne 0 -or $passed -lt 246) {
+            throw "Characterization: $passed bestanden, $failed fehlgeschlagen (erwartet: >= 246 bestanden, 0 fehlgeschlagen)."
           }
-          Write-Host "Characterization OK: $passed bestanden, 0 fehlgeschlagen (>= 240)."
+          Write-Host "Characterization OK: $passed bestanden, 0 fehlgeschlagen (>= 246)."
 
       - name: Assert extracted services are WinForms-free
         shell: pwsh
@@ -129,6 +129,7 @@ jobs:
             'CrossTileSelectionMapper', 'RegionCompositePlanner',
             'RegionTileLoadCoordinator', 'RegionEditRouter',
             'RegionDisplayPlanner',
+            'RegionGridCapPlanner',
             'Player3DMarkerPlanner'
           )
           $hits = @()
