@@ -5,6 +5,6 @@ urspruenglichen Nexusmods-Upload-Texte bis **v0.6.5** und werden nur noch als
 Historie aufbewahrt.
 
 **Aktuelle Release-Notes:** https://github.com/Orohal/SoD2MapV/releases
-(sowie die Versionshistorie im Wurzel-`README.md`, derzeit v0.7.6).
+(sowie die Versionshistorie im Wurzel-`README.md`, derzeit v0.7.7).
 
 Bitte hier keine neuen Eintraege mehr anlegen.
