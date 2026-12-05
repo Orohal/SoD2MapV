@@ -1001,6 +1001,7 @@ internal static class Program
         Player3DMarkerPlannerChecks();
         RegionTileLoadCoordinatorChecks().GetAwaiter().GetResult();
         BackgroundFitPlannerChecks();
+        BackgroundFitAnchorsChecks();
     }
 
     private static void BackgroundFitPlannerChecks()
@@ -1012,7 +1013,7 @@ internal static class Program
         // Three sparse asymmetric building blocks in widget space 0..14000 x 0..10000.
         // Natural gaps between blocks are > 5000, so segments stay separate.
         // Asymmetry makes flipX/flipY/flipXY distinguishable; sparsity makes the solution unique.
-        static IReadOnlyList<(float X, float Y)> AsymShape() => new List<(float X, float Y)>
+        static System.Collections.Generic.IReadOnlyList<(float X, float Y)> AsymShape() => new System.Collections.Generic.List<(float X, float Y)>
         {
             // block A (bottom-left)
             (500f, 500f), (1500f, 500f), (500f, 1500f), (1500f, 1500f),
@@ -1022,17 +1023,17 @@ internal static class Program
             (12000f, 1000f), (13000f, 1000f), (12000f, 3000f), (13000f, 3000f)
         };
 
-        static IReadOnlyList<(double X, double Y)> SamplePoints()
-            => new List<(double X, double Y)>
+        static System.Collections.Generic.IReadOnlyList<(double X, double Y)> SamplePoints()
+            => new System.Collections.Generic.List<(double X, double Y)>
             {
                 (700, 700), (1300, 1300), (1000, 900),
                 (6200, 8200), (6800, 8800), (6500, 8500),
                 (12200, 1400), (12800, 2600), (12500, 2000)
             };
 
-        static IReadOnlyList<(double X, double Y)> WorldSites(double sx, double sy, double ox, double oy, bool flipX, bool flipY)
+        static System.Collections.Generic.IReadOnlyList<(double X, double Y)> WorldSites(double sx, double sy, double ox, double oy, bool flipX, bool flipY)
         {
-            var list = new List<(double X, double Y)>();
+            var list = new System.Collections.Generic.List<(double X, double Y)>();
             foreach (var p in SamplePoints())
             {
                 double wx = flipX ? (14000 - p.X) : p.X;
@@ -1118,6 +1119,178 @@ internal static class Program
             Check("BackgroundFitPlanner existing start near target: stays within tolerance",
                 r.OrientationMode == 0 && Near(r.Sx, 1.3, 0.15) && Near(r.Sy, 1.1, 0.15) && Near(r.Ox, 1000.0, 500.0) && Near(r.Oy, -2000.0, 500.0),
                 $"got mode={r.OrientationMode} sx={r.Sx:F4} sy={r.Sy:F4} ox={r.Ox:F2} oy={r.Oy:F2}");
+        }
+    }
+
+    private static void BackgroundFitAnchorsChecks()
+    {
+        Console.WriteLine("BackgroundFitAnchors (pure semantics):");
+
+        Check("BackgroundFitPlanner Konstanten SiteWeight/DefaultActorAnchorWeight",
+            Math.Abs(BackgroundFitPlanner.SiteWeight - 1.0) < 0.0001
+            && Math.Abs(BackgroundFitPlanner.DefaultActorAnchorWeight - 0.3) < 0.0001,
+            $"site={BackgroundFitPlanner.SiteWeight} actor={BackgroundFitPlanner.DefaultActorAnchorWeight}");
+
+        static System.Collections.Generic.IReadOnlyList<(float X, float Y)> AsymShape() => new System.Collections.Generic.List<(float X, float Y)>
+        {
+            (500f, 500f), (1500f, 500f), (500f, 1500f), (1500f, 1500f),
+            (6000f, 8000f), (7000f, 8000f), (6000f, 9000f), (7000f, 9000f),
+            (12000f, 1000f), (13000f, 1000f), (12000f, 3000f), (13000f, 3000f)
+        };
+
+        static System.Collections.Generic.IReadOnlyList<(double X, double Y)> SamplePoints()
+            => new System.Collections.Generic.List<(double X, double Y)>
+            {
+                (700, 700), (1300, 1300), (1000, 900),
+                (6200, 8200), (6800, 8800), (6500, 8500),
+                (12200, 1400), (12800, 2600), (12500, 2000)
+            };
+
+        static System.Collections.Generic.IReadOnlyList<(double X, double Y)> WorldSites(double sx, double sy, double ox, double oy, bool flipX, bool flipY)
+        {
+            var list = new System.Collections.Generic.List<(double X, double Y)>();
+            foreach (var p in SamplePoints())
+            {
+                double wx = flipX ? (14000 - p.X) : p.X;
+                double wy = flipY ? (10000 - p.Y) : p.Y;
+                list.Add((ox + sx * wx, oy + sy * wy));
+            }
+            return list;
+        }
+
+        static bool Near(double actual, double expected, double tol) => Math.Abs(actual - expected) <= tol;
+
+        static BackgroundFitInput MakeBase(bool flipX, bool flipY, System.Collections.Generic.IReadOnlyList<BackgroundAnchor>? extras = null)
+        {
+            const double sx = 1.3;
+            const double sy = 1.1;
+            const double ox = 1000.0;
+            const double oy = -2000.0;
+            return new BackgroundFitInput(
+                "test-region", "test_asset",
+                0, 14000, 0, 10000,
+                AsymShape(),
+                WorldSites(sx, sy, ox, oy, flipX, flipY),
+                ExistingSx: null, ExistingSy: null, ExistingOx: null, ExistingOy: null,
+                ExtraAnchors: extras);
+        }
+
+        // 2) ExtraAnchors konsistent mit bekannter Kalibrierung -> Fit findet Scale/Offset innerhalb Toleranz
+        {
+            var extras = new System.Collections.Generic.List<BackgroundAnchor>();
+            foreach (var p in SamplePoints())
+                extras.Add(new BackgroundAnchor(1000.0 + 1.3 * p.X, -2000.0 + 1.1 * p.Y, BackgroundFitPlanner.DefaultActorAnchorWeight));
+            var r = BackgroundFitPlanner.Fit(MakeBase(false, false, extras), maskWidth: 64);
+            Check("BackgroundFitPlanner ExtraAnchors konsistent: Fit nahe Zielkalibrierung",
+                r.OrientationMode == 0 && Near(r.Sx, 1.3, 0.15) && Near(r.Sy, 1.1, 0.15) && Near(r.Ox, 1000.0, 500.0) && Near(r.Oy, -2000.0, 500.0),
+                $"got mode={r.OrientationMode} sx={r.Sx:F4} sy={r.Sy:F4} ox={r.Ox:F2} oy={r.Oy:F2} mean={r.MeanDistancePx:F3}");
+        }
+
+        // 3) Sites bleiben dominant: wenige abweichende ExtraAnchors (Gewicht 0.3) verschieben Ergebnis nicht stark
+        {
+            var baseInput = MakeBase(false, false);
+            var baseline = BackgroundFitPlanner.Fit(baseInput, maskWidth: 64);
+            var badExtras = new System.Collections.Generic.List<BackgroundAnchor>
+            {
+                new BackgroundAnchor(-50000, -50000, BackgroundFitPlanner.DefaultActorAnchorWeight),
+                new BackgroundAnchor(80000, 80000, BackgroundFitPlanner.DefaultActorAnchorWeight),
+                new BackgroundAnchor(-30000, 60000, BackgroundFitPlanner.DefaultActorAnchorWeight),
+            };
+            var withBadExtras = MakeBase(false, false, badExtras);
+            var r = BackgroundFitPlanner.Fit(withBadExtras, maskWidth: 64);
+            Check("BackgroundFitPlanner Sites dominant trotz abweichender ExtraAnchors",
+                r.OrientationMode == 0 && Near(r.Sx, 1.3, 0.15) && Near(r.Sy, 1.1, 0.15) && Near(r.Ox, 1000.0, 700.0) && Near(r.Oy, -2000.0, 700.0)
+                && Math.Abs(r.MeanDistancePx - baseline.MeanDistancePx) < 20.0,
+                $"got mode={r.OrientationMode} sx={r.Sx:F4} sy={r.Sy:F4} ox={r.Ox:F2} oy={r.Oy:F2} mean={r.MeanDistancePx:F3} baseline={baseline.MeanDistancePx:F3}");
+        }
+
+        // 4) ScoreCalibration korrekt < verschoben (deutlich)
+        {
+            var input = MakeBase(false, false);
+            double good = BackgroundFitPlanner.ScoreCalibration(input, 1.3, 1.1, 1000.0, -2000.0, 0, 120);
+            double shifted = BackgroundFitPlanner.ScoreCalibration(input, 1.3, 1.1, 5000.0, -2000.0, 0, 120);
+            Check("BackgroundFitPlanner ScoreCalibration korrekt < verschoben",
+                good < shifted - 5.0 && double.IsFinite(good),
+                $"good={good:F3} shifted={shifted:F3}");
+        }
+
+        // 5) ScoreCalibration reagiert auf ExtraAnchors: nur-Sites-Treffer schlechter als beide
+        {
+            var baseInput = MakeBase(false, false);
+            var goodExtras = new System.Collections.Generic.List<BackgroundAnchor>();
+            foreach (var p in SamplePoints())
+                goodExtras.Add(new BackgroundAnchor(1000.0 + 1.3 * p.X, -2000.0 + 1.1 * p.Y, BackgroundFitPlanner.DefaultActorAnchorWeight));
+            var withGoodExtras = new BackgroundFitInput(baseInput.RegionKey, baseInput.AssetName,
+                baseInput.WidgetMinX, baseInput.WidgetMaxX, baseInput.WidgetMinY, baseInput.WidgetMaxY,
+                baseInput.BuildingVertices, baseInput.Sites,
+                null, null, null, null,
+                goodExtras);
+            // Extras an Positionen, die unter der True-Kalibrierung NICHT auf Gebaeude fallen (flipX-Weltpositionen)
+            var badExtras = new System.Collections.Generic.List<BackgroundAnchor>();
+            foreach (var p in SamplePoints())
+                badExtras.Add(new BackgroundAnchor(1000.0 + 1.3 * (14000 - p.X), -2000.0 + 1.1 * p.Y, BackgroundFitPlanner.DefaultActorAnchorWeight));
+            var withBadExtras = new BackgroundFitInput(baseInput.RegionKey, baseInput.AssetName,
+                baseInput.WidgetMinX, baseInput.WidgetMaxX, baseInput.WidgetMinY, baseInput.WidgetMaxY,
+                baseInput.BuildingVertices, baseInput.Sites,
+                null, null, null, null,
+                badExtras);
+
+            double hitsBoth = BackgroundFitPlanner.ScoreCalibration(withGoodExtras, 1.3, 1.1, 1000.0, -2000.0, 0, 120);
+            double hitsOnlySites = BackgroundFitPlanner.ScoreCalibration(withBadExtras, 1.3, 1.1, 1000.0, -2000.0, 0, 120);
+            Check("BackgroundFitPlanner ScoreCalibration reagiert auf ExtraAnchors: nur-Sites schlechter als beide",
+                hitsOnlySites > hitsBoth + 0.5,
+                $"hitsBoth={hitsBoth:F3} hitsOnlySites={hitsOnlySites:F3}");
+        }
+
+        // 6) Leere ExtraAnchors -> Ergebnis unveraendert
+        {
+            var without = MakeBase(false, false, extras: null);
+            var withEmpty = MakeBase(false, false, extras: new System.Collections.Generic.List<BackgroundAnchor>());
+            var a = BackgroundFitPlanner.Fit(without, maskWidth: 120);
+            var b = BackgroundFitPlanner.Fit(withEmpty, maskWidth: 120);
+            double scoreWithout = BackgroundFitPlanner.ScoreCalibration(without, 1.3, 1.1, 1000.0, -2000.0, 0, 120);
+            double scoreEmpty = BackgroundFitPlanner.ScoreCalibration(withEmpty, 1.3, 1.1, 1000.0, -2000.0, 0, 120);
+            Check("BackgroundFitPlanner leere ExtraAnchors: Fit/Score unveraendert",
+                a.OrientationMode == b.OrientationMode && a.Sx == b.Sx && a.Sy == b.Sy && a.Ox == b.Ox && a.Oy == b.Oy && a.MeanDistancePx == b.MeanDistancePx
+                && Math.Abs(scoreWithout - scoreEmpty) < 0.0001,
+                $"a=({a.OrientationMode},{a.Sx:F6},{a.Sy:F6},{a.Ox:F4},{a.Oy:F4},{a.MeanDistancePx:F6}) b=({b.OrientationMode},{b.Sx:F6},{b.Sy:F6},{b.Ox:F4},{b.Oy:F4},{b.MeanDistancePx:F6}) scores={scoreWithout:F6}/{scoreEmpty:F6}");
+        }
+
+        // 7) Determinismus mit ExtraAnchors
+        {
+            var extras = new System.Collections.Generic.List<BackgroundAnchor>();
+            foreach (var p in SamplePoints())
+                extras.Add(new BackgroundAnchor(1000.0 + 1.3 * p.X, -2000.0 + 1.1 * p.Y, BackgroundFitPlanner.DefaultActorAnchorWeight));
+            var input = MakeBase(false, false, extras);
+            var a = BackgroundFitPlanner.Fit(input, maskWidth: 120);
+            var b = BackgroundFitPlanner.Fit(input, maskWidth: 120);
+            Check("BackgroundFitPlanner deterministisch mit ExtraAnchors",
+                a.OrientationMode == b.OrientationMode && a.Sx == b.Sx && a.Sy == b.Sy && a.Ox == b.Ox && a.Oy == b.Oy && a.MeanDistancePx == b.MeanDistancePx,
+                $"a=({a.OrientationMode},{a.Sx},{a.Sy},{a.Ox},{a.Oy},{a.MeanDistancePx}) b=({b.OrientationMode},{b.Sx},{b.Sy},{b.Ox},{b.Oy},{b.MeanDistancePx})");
+        }
+
+        // 8) Null/leere Anker-Listen defensiv (kein Throw, +inf bei ScoreCalibration)
+        {
+            var inputNoSitesNoExtras = new BackgroundFitInput("r", "a", 0, 14000, 0, 10000, AsymShape(), Array.Empty<(double X, double Y)>(), ExtraAnchors: null);
+            var inputNullExtras = new BackgroundFitInput("r", "a", 0, 14000, 0, 10000, AsymShape(), Array.Empty<(double X, double Y)>(), ExtraAnchors: new List<BackgroundAnchor>());
+            BackgroundFitResult? r1 = null; BackgroundFitResult? r2 = null;
+            bool threw = false;
+            double s1 = double.NaN, s2 = double.NaN, s3 = double.NaN;
+            try
+            {
+                r1 = BackgroundFitPlanner.Fit(inputNoSitesNoExtras, maskWidth: 120);
+                r2 = BackgroundFitPlanner.Fit(inputNullExtras, maskWidth: 120);
+                s1 = BackgroundFitPlanner.ScoreCalibration(inputNoSitesNoExtras, 1.3, 1.1, 1000.0, -2000.0, 0, 120);
+                s2 = BackgroundFitPlanner.ScoreCalibration(inputNullExtras, 1.3, 1.1, 1000.0, -2000.0, 0, 120);
+                s3 = BackgroundFitPlanner.ScoreCalibration(null!, 1.3, 1.1, 1000.0, -2000.0, 0, 120);
+            }
+            catch { threw = true; }
+            Check("BackgroundFitPlanner null/leere Anker defensiv: kein Throw, +inf",
+                !threw && r1 != null && r2 != null
+                && r1.OrientationMode == -1 && double.IsPositiveInfinity(r1.MeanDistancePx)
+                && r2.OrientationMode == -1 && double.IsPositiveInfinity(r2.MeanDistancePx)
+                && double.IsPositiveInfinity(s1) && double.IsPositiveInfinity(s2) && double.IsPositiveInfinity(s3),
+                $"threw={threw} r1={r1?.OrientationMode}/{r1?.MeanDistancePx} r2={r2?.OrientationMode}/{r2?.MeanDistancePx} s1={s1} s2={s2} s3={s3}");
         }
     }
 

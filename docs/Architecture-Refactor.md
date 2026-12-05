@@ -37,7 +37,7 @@ Jede der 52 Service-Klassen hat eine eigene Datei `app/<Name>.cs`. Die rein
 internen Mapper/Planner (`SessionCaptureMapper`, `SessionRestoreMapper`,
 `SessionRestorePlanner`) sind weitere Einheiten in denselben Dateien.
 
-## Golden-Test-Mapping - 261 Characterization-Checks
+## Golden-Test-Mapping - 269 Characterization-Checks
 
 `tests/SoD2MapViewer.Characterization` prüft die **12 bestehenden Goldens** und
 die extrahierten Service-Semantiken (inkl. der 9 neuen `SelectionIndexMapper`-
@@ -97,7 +97,8 @@ Checks):
 | RegionGridCapPlanner | 6 | DefaultLimit, Cap bei 100000, exakt am Limit, unter Limit, 0/negativ defensiv leer, Custom-Limit |
 | RegionStabilityPlanner | 7 | Publish-Guard (regionMode/cancelled/disposed/loadInProgress), NaN/Inf-View-Skip zaehlt + Status, null-Views defensiv, deterministisch |
 | BackgroundFitPlanner | 8 | DefaultMaskWidth-Konstante, Roundtrip identity/flipX/flipY/flipXY (Mode+Scale/Offset), leere Sites -> Sentinel ohne Throw, Determinismus, Existing-Start bleibt in Toleranz |
-Summe dieser Baseline: 12 + 249 = **261**. Das Gate prüft `>= 261` als Minimum —
+| BackgroundFit-WeightedAnchors | 8 | Konstanten (Site/Actor-Weight), ExtraAnchors-konsistenter Fit, Sites-Dominanz bei abweichenden Extras, ScoreCalibration korrekt<verschoben und extrasensitiv, leere ExtraAnchors unverändert, Determinismus, null/leere Anker defensiv (+inf) |
+Summe dieser Baseline: 12 + 257 = **269**. Das Gate prüft `>= 269` als Minimum —
 Der 3D-Nudge im Viewport (WASD/Z, nur bei fokussiertem 3D-Viewport, Weltachsen, Shift=10 cm / normal 100 cm, Shift+Z nach unten) ist damit golden-getestet.
 die Zahl ist bewusst kein Exact-Match, damit neue Checks den Gate nicht brechen.
 `PakExportPaths.Resolve` ist nicht direkt charakterisiert (benötigt echten
@@ -114,7 +115,7 @@ damit die Assertions **immer** laufen und verständliche Fehlermeldungen liefern
 | Assertion | Bedingung | Zweck |
 |---|---|---|
 | SelfTest | Ergebnis-Zeile vorhanden, Exit 0, `>= 49 bestanden, 0 fehlgeschlagen` | Bestehendes Verhalten bleibt intakt |
-| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 261 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
+| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 269 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
 | WinForms-Freiheit | 49 explizit gelistete Service-Dateien ohne `System.Windows.Forms` / `Control` | Kein Rückfall in UI-abhängige Services |
 | MainForm-Größe | `(Get-Content app/MainForm.cs).Count -le 1962` | Wächter gegen erneutes Aufblähen (Baseline nach PR #1) |
 

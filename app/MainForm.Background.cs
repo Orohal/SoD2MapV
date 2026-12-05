@@ -90,18 +90,44 @@ public sealed partial class MainForm
             }
 
             var cur = BgCalib.Get(region.Key, asset);
+
+            var frame = TileWorldProjector.FromModel(_map);
+            var anchors = new List<BackgroundAnchor>();
+            var objects = _map.Objects;
+            for (int i = 0; i < objects.Count; i++)
+            {
+                var o = objects[i];
+                if (!o.HasTransform || o.Deleted) continue;
+                if (!float.IsFinite(o.X) || !float.IsFinite(o.Y)) continue;
+                bool isBuilding = ClassCategory.IsPrefabBuilding(o) || string.Equals(ClassCategory.From(o.ClassName), "Buildings", StringComparison.Ordinal);
+                if (!isBuilding) continue;
+                if (o.X == 0f && o.Y == 0f && string.IsNullOrEmpty(o.MeshPath)) continue;
+                var w = TileWorldProjector.ToWorld(o.X, o.Y, frame);
+                if (Math.Abs(w.X) < 1e-3 && Math.Abs(w.Y) < 1e-3) continue;
+                anchors.Add(new BackgroundAnchor(w.X, w.Y, BackgroundFitPlanner.DefaultActorAnchorWeight));
+            }
+
             var input = new BackgroundFitInput(
                 region.Key, asset,
                 bg.WidgetMinX, bg.WidgetMaxX, bg.WidgetMinY, bg.WidgetMaxY,
                 building, sites,
-                cur.SX, cur.SY, cur.OX, cur.OY);
+                cur.SX, cur.SY, cur.OX, cur.OY,
+                ExtraAnchors: anchors);
 
             _btnAutoFitBg.Enabled = false;
-            SetStatus($"Auto-Fit: berechne fuer '{region.Key}' / '{asset}' ({sites.Count} Sites)...");
+            SetStatus($"Auto-Fit: berechne fuer '{region.Key}' / '{asset}' ({sites.Count} Sites, {anchors.Count} Actor-Anker)...");
             BackgroundFitResult result;
+            double beforeScore;
             try
             {
-                result = await Task.Run(() => BackgroundFitPlanner.Fit(input, ct: ct), ct).ConfigureAwait(true);
+                var fit = await Task.Run(() =>
+                {
+                    var r = BackgroundFitPlanner.Fit(input, ct: ct);
+                    var b = BackgroundFitPlanner.ScoreCalibration(input, cur.SX, cur.SY, cur.OX, cur.OY, 0, ct: ct);
+                    return (Result: r, Before: b);
+                }, ct).ConfigureAwait(true);
+                result = fit.Result;
+                beforeScore = fit.Before;
             }
             finally
             {
@@ -115,7 +141,7 @@ public sealed partial class MainForm
             }
 
             bool hasOverride = BgCalib.HasPersistedOverride(region.Key, asset);
-            if (!ShowBackgroundFitPreview(region.Key, asset, cur, result, hasOverride))
+            if (!ShowBackgroundFitPreview(region.Key, asset, cur, result, beforeScore, hasOverride))
             {
                 SetStatus("Auto-Fit: abgebrochen (keine Aenderung).");
                 return;
@@ -138,7 +164,7 @@ public sealed partial class MainForm
         }
     }
 
-    private bool ShowBackgroundFitPreview(string regionKey, string asset, (double SX, double SY, double OX, double OY) current, BackgroundFitResult result, bool hasOverride)
+    private bool ShowBackgroundFitPreview(string regionKey, string asset, (double SX, double SY, double OX, double OY) current, BackgroundFitResult result, double beforeScore, bool hasOverride)
     {
         using var dlg = new Form
         {
@@ -147,17 +173,19 @@ public sealed partial class MainForm
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
             MinimizeBox = false,
-            ClientSize = new Size(560, 320),
+            ClientSize = new Size(560, 340),
             AutoScaleMode = AutoScaleMode.Font
         };
 
+        string beforeText = double.IsPositiveInfinity(beforeScore) ? "nicht bewertbar" : $"{beforeScore:F2} px";
+        string afterText = double.IsPositiveInfinity(result.MeanDistancePx) ? "nicht bewertbar" : $"{result.MeanDistancePx:F2} px";
         var lines = new List<string>
         {
             $"Region: {regionKey}",
             $"Asset: {asset}",
             $"Mode: {result.OrientationLabel} ({result.OrientationMode})",
             $"Vorschlag: sx={result.Sx:F4}, sy={result.Sy:F4}, ox={result.Ox:F2}, oy={result.Oy:F2}",
-            $"Mean distance: {result.MeanDistancePx:F2} px",
+            $"Vorher: {beforeText}  →  Nachher: {afterText}",
             $"Aktuell:   sx={current.SX:F4}, sy={current.SY:F4}, ox={current.OX:F2}, oy={current.OY:F2}",
         };
         if (hasOverride)

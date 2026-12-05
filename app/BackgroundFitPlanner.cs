@@ -1,5 +1,7 @@
 namespace SoD2MapViewer;
 
+public readonly record struct BackgroundAnchor(double X, double Y, double Weight);
+
 public sealed record BackgroundFitInput(
     string RegionKey,
     string AssetName,
@@ -7,7 +9,8 @@ public sealed record BackgroundFitInput(
     IReadOnlyList<(float X, float Y)> BuildingVertices,
     IReadOnlyList<(double X, double Y)> Sites,
     double? ExistingSx = null, double? ExistingSy = null,
-    double? ExistingOx = null, double? ExistingOy = null);
+    double? ExistingOx = null, double? ExistingOy = null,
+    IReadOnlyList<BackgroundAnchor>? ExtraAnchors = null);
 
 public sealed record BackgroundFitModeScore(int Mode, string Label, double MeanDistancePx);
 
@@ -34,6 +37,8 @@ public static class BackgroundFitPlanner
     public const int RefineScaleSteps = 7;
     public const double RefineOffsetRadiusFraction = 0.05;
     public const int RefineOffsetSteps = 21;
+    public const double SiteWeight = 1.0;
+    public const double DefaultActorAnchorWeight = 0.3;
 
     private static readonly string[] ModeLabels = { "identity", "flipX", "flipY", "flipXY(180)" };
 
@@ -46,7 +51,8 @@ public static class BackgroundFitPlanner
         ct.ThrowIfCancellationRequested();
 
         var noResult = new BackgroundFitResult(-1, "none", 1.0, 1.0, 0.0, 0.0, double.PositiveInfinity, Array.Empty<BackgroundFitModeScore>());
-        if (input.Sites == null || input.Sites.Count == 0 || input.BuildingVertices == null || input.BuildingVertices.Count == 0)
+        var anchors = BuildAnchors(input);
+        if (anchors.Count == 0 || input.BuildingVertices == null || input.BuildingVertices.Count == 0)
             return noResult;
 
         double wMinX = input.WidgetMinX;
@@ -63,10 +69,15 @@ public static class BackgroundFitPlanner
         var mask = RasterizeBuildingMask(input.BuildingVertices, wMinX, wMaxX, wMinY, wMaxY, mw, mh, ct);
         var dist = BuildDistanceTransform(mask, mw, mh, ct);
 
-        double cwx = 0, cwy = 0;
-        foreach (var s in input.Sites) { cwx += s.X; cwy += s.Y; }
-        cwx /= input.Sites.Count;
-        cwy /= input.Sites.Count;
+        double cwx = 0, cwy = 0, cw = 0;
+        for (int i = 0; i < anchors.Count; i++)
+        {
+            var a = anchors[i];
+            cwx += a.X * a.Weight;
+            cwy += a.Y * a.Weight;
+            cw += a.Weight;
+        }
+        if (cw > 0) { cwx /= cw; cwy /= cw; }
 
         double cbx = 0, cby = 0;
         for (int i = 0; i < input.BuildingVertices.Count; i++)
@@ -98,7 +109,7 @@ public static class BackgroundFitPlanner
                     ct.ThrowIfCancellationRequested();
                     double ox0 = cwx - sx * cbmx;
                     double oy0 = cwy - sy * cbmy;
-                    var local = SearchOffset(input.Sites, dist, mw, mh, wMinX, wMaxX, wMinY, wMaxY, sx, sy, mx, my,
+                    var local = SearchOffset(anchors, dist, mw, mh, wMinX, wMaxX, wMinY, wMaxY, sx, sy, mx, my,
                         ox0, oy0, CoarseOffsetRadiusFraction, CoarseOffsetSteps, ct);
                     if (local.Score > modeBest[mode]) modeBest[mode] = local.Score;
                     if (local.Score > best.score)
@@ -119,7 +130,7 @@ public static class BackgroundFitPlanner
             for (int iter = 0; iter < RefineIterations; iter++)
             {
                 ct.ThrowIfCancellationRequested();
-                var scaleRefined = RefineScaleAndOffset(input.Sites, dist, mw, mh, wMinX, wMaxX, wMinY, wMaxY,
+                var scaleRefined = RefineScaleAndOffset(anchors, dist, mw, mh, wMinX, wMaxX, wMinY, wMaxY,
                     mx, my, sx, sy, ox, oy, score, ct);
                 sx = scaleRefined.Sx; sy = scaleRefined.Sy; ox = scaleRefined.Ox; oy = scaleRefined.Oy; score = scaleRefined.Score;
             }
@@ -140,6 +151,73 @@ public static class BackgroundFitPlanner
             best.sx, best.sy, best.ox, best.oy,
             best.mode >= 0 ? -best.score : double.PositiveInfinity,
             modeScores);
+    }
+
+    /// <summary>
+    /// Scores a concrete calibration as positive weighted mean distance in mask pixels.
+    /// Returns +inf when the input is missing required data or parameters are invalid.
+    /// OrientationMode 0 = identity (current BgCalib has no flip storage).
+    /// </summary>
+    public static double ScoreCalibration(
+        BackgroundFitInput input,
+        double sx, double sy, double ox, double oy,
+        int orientationMode = 0,
+        int maskWidth = DefaultMaskWidth,
+        CancellationToken ct = default)
+    {
+        if (input == null) return double.PositiveInfinity;
+        if (orientationMode < 0 || orientationMode > 3) return double.PositiveInfinity;
+        if (!IsFinitePositive(sx) || !IsFinitePositive(sy) || !double.IsFinite(ox) || !double.IsFinite(oy))
+            return double.PositiveInfinity;
+        ct.ThrowIfCancellationRequested();
+
+        var anchors = BuildAnchors(input);
+        if (anchors.Count == 0 || input.BuildingVertices == null || input.BuildingVertices.Count == 0)
+            return double.PositiveInfinity;
+
+        double wMinX = input.WidgetMinX;
+        double wMaxX = input.WidgetMaxX;
+        double wMinY = input.WidgetMinY;
+        double wMaxY = input.WidgetMaxY;
+        double spanX = Math.Max(1.0, wMaxX - wMinX);
+        double spanY = Math.Max(1.0, wMaxY - wMinY);
+
+        int mw = Math.Max(64, maskWidth);
+        int mh = (int)Math.Round(mw * spanY / spanX);
+        if (mh < 64) mh = 64;
+
+        var mask = RasterizeBuildingMask(input.BuildingVertices, wMinX, wMaxX, wMinY, wMaxY, mw, mh, ct);
+        var dist = BuildDistanceTransform(mask, mw, mh, ct);
+
+        bool mx = (orientationMode & 1) != 0;
+        bool my = (orientationMode & 2) != 0;
+        double score = Score(anchors, dist, mw, mh, wMinX, wMaxX, wMinY, wMaxY, sx, sy, ox, oy, mx, my);
+        return double.IsNegativeInfinity(score) ? double.PositiveInfinity : -score;
+    }
+
+    private static List<BackgroundAnchor> BuildAnchors(BackgroundFitInput input)
+    {
+        int siteCount = input.Sites?.Count ?? 0;
+        int extraCount = input.ExtraAnchors?.Count ?? 0;
+        var anchors = new List<BackgroundAnchor>(siteCount + extraCount);
+        if (input.Sites != null)
+        {
+            for (int i = 0; i < input.Sites.Count; i++)
+            {
+                var s = input.Sites[i];
+                anchors.Add(new BackgroundAnchor(s.X, s.Y, SiteWeight));
+            }
+        }
+        if (input.ExtraAnchors != null)
+        {
+            for (int i = 0; i < input.ExtraAnchors.Count; i++)
+            {
+                var a = input.ExtraAnchors[i];
+                if (double.IsFinite(a.X) && double.IsFinite(a.Y) && double.IsFinite(a.Weight) && a.Weight > 0)
+                    anchors.Add(a);
+            }
+        }
+        return anchors;
     }
 
     private static (double Sx, double Sy) ResolveBaseScale(BackgroundFitInput input, double wMinX, double wMaxX, double wMinY, double wMaxY)
@@ -197,7 +275,7 @@ public static class BackgroundFitPlanner
     }
 
     private static (double Ox, double Oy, double Score) SearchOffset(
-        IReadOnlyList<(double X, double Y)> sites,
+        IReadOnlyList<BackgroundAnchor> anchors,
         float[] dist, int mw, int mh,
         double wMinX, double wMaxX, double wMinY, double wMaxY,
         double sx, double sy, bool mx, bool my,
@@ -220,7 +298,7 @@ public static class BackgroundFitPlanner
             {
                 double tx = n == 1 ? 0.0 : -1.0 + (2.0 * ix / (n - 1));
                 double ox = ox0 + tx * rx;
-                double sc = Score(sites, dist, mw, mh, wMinX, wMaxX, wMinY, wMaxY, sx, sy, ox, oy, mx, my);
+                double sc = Score(anchors, dist, mw, mh, wMinX, wMaxX, wMinY, wMaxY, sx, sy, ox, oy, mx, my);
                 if (sc > bestScore)
                 {
                     bestScore = sc;
@@ -233,7 +311,7 @@ public static class BackgroundFitPlanner
     }
 
     private static (double Sx, double Sy, double Ox, double Oy, double Score) RefineScaleAndOffset(
-        IReadOnlyList<(double X, double Y)> sites,
+        IReadOnlyList<BackgroundAnchor> anchors,
         float[] dist, int mw, int mh,
         double wMinX, double wMaxX, double wMinY, double wMaxY,
         bool mx, bool my,
@@ -260,7 +338,7 @@ public static class BackgroundFitPlanner
                     {
                         double tx = RefineOffsetSteps == 1 ? 0.0 : -1.0 + (2.0 * ix / (RefineOffsetSteps - 1));
                         double nox = ox + tx * rx;
-                        double sc = Score(sites, dist, mw, mh, wMinX, wMaxX, wMinY, wMaxY, nsx, nsy, nox, noy, mx, my);
+                        double sc = Score(anchors, dist, mw, mh, wMinX, wMaxX, wMinY, wMaxY, nsx, nsy, nox, noy, mx, my);
                         if (sc > bestScore)
                         {
                             bestScore = sc;
@@ -289,32 +367,38 @@ public static class BackgroundFitPlanner
     }
 
     private static double Score(
-        IReadOnlyList<(double X, double Y)> sites,
+        IReadOnlyList<BackgroundAnchor> anchors,
         float[] dist, int mw, int mh,
         double wMinX, double wMaxX, double wMinY, double wMaxY,
         double sx, double sy, double ox, double oy,
         bool mx, bool my)
     {
+        if (anchors.Count == 0) return double.NegativeInfinity;
         double dsum = 0;
+        double totalWeight = 0;
         double spanX = Math.Max(1.0, wMaxX - wMinX);
         double spanY = Math.Max(1.0, wMaxY - wMinY);
-        for (int i = 0; i < sites.Count; i++)
+        for (int i = 0; i < anchors.Count; i++)
         {
-            var s = sites[i];
-            double wx = (s.X - ox) / sx;
-            double wy = (s.Y - oy) / sy;
+            var a = anchors[i];
+            double weight = a.Weight;
+            if (!double.IsFinite(weight) || weight <= 0) continue;
+            totalWeight += weight;
+            double wx = (a.X - ox) / sx;
+            double wy = (a.Y - oy) / sy;
             if (mx) wx = wMaxX - wx + wMinX;
             if (my) wy = wMaxY - wy + wMinY;
             int px = (int)Math.Round((wx - wMinX) / spanX * (mw - 1));
             int py = (int)Math.Round((wy - wMinY) / spanY * (mh - 1));
             if (px < 0 || px >= mw || py < 0 || py >= mh)
             {
-                dsum += 50;
+                dsum += 50 * weight;
                 continue;
             }
-            dsum += dist[py * mw + px];
+            dsum += dist[py * mw + px] * weight;
         }
-        return -dsum / sites.Count;
+        if (totalWeight <= 0) return double.NegativeInfinity;
+        return -dsum / totalWeight;
     }
 
     private static bool[] RasterizeBuildingMask(
