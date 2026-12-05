@@ -380,6 +380,7 @@ public sealed class OpenTkSceneRenderer : IDisposable
 
     public void Render(SceneCamera camera, IReadOnlyList<RenderMarker> fallbackMarkers,
                        IReadOnlyList<RenderMarker> selectedMarkers,
+                       IReadOnlyList<RenderMarker> playerMarkers,
                        IReadOnlyList<MeshRenderInstance> instances,
                        Vector3 gridCenter, float gridY,
                        Vector3 gizmoOrigin, GizmoMode gizmoMode, int width, int height)
@@ -445,12 +446,13 @@ public sealed class OpenTkSceneRenderer : IDisposable
             }
         }
 
-        if (fallbackMarkers.Count > 0)
+        void DrawMarkers(IReadOnlyList<RenderMarker> list)
         {
-            var markers = new float[fallbackMarkers.Count * 7];
-            for (var i = 0; i < fallbackMarkers.Count; i++)
+            if (list.Count == 0) return;
+            var markers = new float[list.Count * 7];
+            for (var i = 0; i < list.Count; i++)
             {
-                var m = fallbackMarkers[i];
+                var m = list[i];
                 var o = i * 7;
                 markers[o + 0] = m.Position.X;
                 markers[o + 1] = m.Position.Y;
@@ -466,8 +468,11 @@ public sealed class OpenTkSceneRenderer : IDisposable
             GL.BindVertexArray(_cubeVao);
             GL.BindBuffer(BufferTarget.ArrayBuffer, _instanceVbo);
             GL.BufferData(BufferTarget.ArrayBuffer, markers.Length * sizeof(float), markers, BufferUsageHint.DynamicDraw);
-            GL.DrawArraysInstanced(PrimitiveType.Triangles, 0, 36, fallbackMarkers.Count);
+            GL.DrawArraysInstanced(PrimitiveType.Triangles, 0, 36, list.Count);
         }
+
+        DrawMarkers(fallbackMarkers);
+        DrawMarkers(playerMarkers);
 
         GL.BindVertexArray(0);
         GL.BindBuffer(BufferTarget.ArrayBuffer, 0);

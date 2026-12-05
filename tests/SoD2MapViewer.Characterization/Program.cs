@@ -884,7 +884,53 @@ internal static class Program
         RegionEditRouterChecks();
         PlayerMapLocatorContainmentChecks();
         PlayerStartupPlannerChecks();
+        Player3DMarkerPlannerChecks();
         RegionTileLoadCoordinatorChecks().GetAwaiter().GetResult();
+    }
+
+    private static void Player3DMarkerPlannerChecks()
+    {
+        Console.WriteLine("Player3DMarkerPlanner (pure semantics):");
+
+        var noOffset = Player3DMarkerPlanner.Plan(100f, 200f, 300f, 0, 0, false);
+        Check("Player3DMarkerPlanner no offset: world (100,200,300) -> render (1,3,-2), default size",
+            noOffset is { RenderX: 1f, RenderY: 3f, RenderZ: -2f, Size: 0.9f },
+            $"got={noOffset}");
+
+        var withOffset = Player3DMarkerPlanner.Plan(100f, 200f, 300f, 100, 200, true);
+        Check("Player3DMarkerPlanner with offset (100,200): world (100,200,300) -> render (0,3,0)",
+            withOffset is { RenderX: 0f, RenderY: 3f, RenderZ: 0f, Size: 0.9f },
+            $"got={withOffset}");
+
+        var onlyXNull = Player3DMarkerPlanner.Plan(null, 200f, 300f, 0, 0, false);
+        var onlyYNull = Player3DMarkerPlanner.Plan(100f, null, 300f, 0, 0, false);
+        var onlyZNull = Player3DMarkerPlanner.Plan(100f, 200f, null, 0, 0, false);
+        Check("Player3DMarkerPlanner any null coord -> null",
+            onlyXNull is null && onlyYNull is null && onlyZNull is null,
+            $"xNull={onlyXNull} yNull={onlyYNull} zNull={onlyZNull}");
+
+        var customSize = Player3DMarkerPlanner.Plan(0f, 0f, 0f, 0, 0, false, 1.5f);
+        Check("Player3DMarkerPlanner custom size is preserved",
+            customSize is { Size: 1.5f },
+            $"got={customSize}");
+
+        var a = Player3DMarkerPlanner.Plan(123f, -456f, 789f, 10, 20, true, 1.2f);
+        var b = Player3DMarkerPlanner.Plan(123f, -456f, 789f, 10, 20, true, 1.2f);
+        Check("Player3DMarkerPlanner deterministic",
+            a == b && a is not null,
+            $"a={a} b={b}");
+
+        var nan = Player3DMarkerPlanner.Plan(float.NaN, float.PositiveInfinity, float.NegativeInfinity, 0, 0, false);
+        Check("Player3DMarkerPlanner NaN/Infinity pass through (no sanitizing)",
+            nan is not null
+            && float.IsNaN(nan.RenderX)
+            && float.IsNegativeInfinity(nan.RenderY)
+            && float.IsNegativeInfinity(nan.RenderZ),
+            $"got={nan}");
+
+        Check("Player3DMarkerPlanner DefaultSize == 0.9f",
+            Math.Abs(Player3DMarkerPlanner.DefaultSize - 0.9f) < 0.0001f,
+            $"got={Player3DMarkerPlanner.DefaultSize}");
     }
 
     private static void ScenePickGuardChecks()

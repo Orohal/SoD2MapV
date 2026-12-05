@@ -27,6 +27,7 @@ public sealed class MapViewport3D : GLControl
     private readonly MeshAssetService _assetService = new();
     private readonly List<RenderMarker> _fallbackMarkers = new();
     private readonly List<RenderMarker> _selectedMarkers = new();
+    private RenderMarker? _playerMarker;
     private readonly List<MeshRenderInstance> _instances = new();
     private readonly List<(MapObject Object, Vector3 Position)> _pickPoints = new();
     private readonly Dictionary<int, MapObject> _pickIdOwners = new();
@@ -213,6 +214,15 @@ public sealed class MapViewport3D : GLControl
 
     public void RefreshScene() => RebuildScene();
 
+    public void SetPlayerMarker(Player3DMarker? marker)
+    {
+        _playerMarker = marker is null
+            ? null
+            : new RenderMarker(new Vector3(marker.RenderX, marker.RenderY, marker.RenderZ),
+                ToVector(Color.FromArgb(0, 255, 180)), marker.Size);
+        Invalidate();
+    }
+
     public void ZoomBy(float delta)
     {
         _camera.Zoom(delta);
@@ -251,7 +261,9 @@ public sealed class MapViewport3D : GLControl
     {
         if (!_glReady) return;
         MakeCurrent();
-        _renderer.Render(_camera, _fallbackMarkers, _selectedMarkers, _instances,
+        _renderer.Render(_camera, _fallbackMarkers, _selectedMarkers,
+            _playerMarker is { } pm ? new[] { pm } : Array.Empty<RenderMarker>(),
+            _instances,
             _camera.Target, _gridY, GetGizmoOrigin(), GetGizmoMode(), ClientSize.Width, ClientSize.Height);
         var width = Math.Max(1, ClientSize.Width);
         var height = Math.Max(1, ClientSize.Height);
@@ -305,7 +317,9 @@ public sealed class MapViewport3D : GLControl
         try
         {
             MakeCurrent();
-            _renderer.Render(_camera, _fallbackMarkers, _selectedMarkers, _instances,
+            _renderer.Render(_camera, _fallbackMarkers, _selectedMarkers,
+                _playerMarker is { } pm ? new[] { pm } : Array.Empty<RenderMarker>(),
+                _instances,
                 _camera.Target, _gridY, GetGizmoOrigin(), GetGizmoMode(), ClientSize.Width, ClientSize.Height);
             SwapBuffers();
         }

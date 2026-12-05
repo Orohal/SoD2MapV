@@ -1300,6 +1300,7 @@ public sealed class MainForm : Form
             {
                 _canvas.PlayerWorldPos = null;
                 _canvas.PlayerLabel = "Player";
+                _viewport.SetPlayerMarker(null);
                 _canvas.Invalidate();
                 if (_btnChar != null) _btnChar.Text = "📍 " + L10n.T("toolbar.showCharacter", "Figur anzeigen (P)");
                 SetStatus("Character marker hidden.");
@@ -1330,6 +1331,7 @@ public sealed class MainForm : Form
             if (pos == null)
             {
                 _canvas.PlayerWorldPos = null;
+                _viewport.SetPlayerMarker(null);
                 _canvas.Invalidate();
                 SetStatus("Character position: no PlayerBreadcrumbs found in this save.");
                 return;
@@ -1352,6 +1354,10 @@ public sealed class MainForm : Form
             var wx = resolved.WorldX;
             var wy = resolved.WorldY;
             var wz = resolved.WorldZ;
+            _viewport.SetPlayerMarker(Player3DMarkerPlanner.Plan(
+                wx, wy, wz,
+                _map?.WorldTileOffsetX ?? 0, _map?.WorldTileOffsetY ?? 0,
+                _map?.HasWorldTileOffset ?? false));
             _canvas.PlayerWorldPos = new System.Drawing.PointF(wx, wy);
             _canvas.PlayerWorldZCm = wz;
             _canvas.PlayerLabel = "Player";
