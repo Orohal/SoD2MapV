@@ -1014,6 +1014,7 @@ internal static class Program
         StatusSeverityPlannerChecks();
         TreeViewExpansionPlannerChecks();
         CanvasSpatialIndexChecks();
+        MeshTransformGuardChecks();
     }
 
     private static void CanvasSpatialIndexChecks()
@@ -3125,6 +3126,41 @@ internal static class Program
                 b.Tiles.Select(t => (t.MapPath, t.TileName, t.TileX, t.TileY, t.IsLod)))
             && a.Warnings.SequenceEqual(b.Warnings),
             $"a={string.Join(",", a.Tiles.Select(t => t.TileName))} b={string.Join(",", b.Tiles.Select(t => t.TileName))}");
+    }
+
+    private static void MeshTransformGuardChecks()
+    {
+        Console.WriteLine("MeshTransformGuard (pure semantics):");
+
+        var (sx1, sy1, sz1) = MeshTransformGuard.GuardScale(0.0001f, 5000f, float.NaN);
+        Check("MeshTransformGuard: GuardScale clamps + NaN->1",
+            sx1 == MeshTransformGuard.MinScale && sy1 == MeshTransformGuard.MaxScale && sz1 == 1f,
+            $"got=({sx1},{sy1},{sz1})");
+
+        var (sx2, sy2, sz2) = MeshTransformGuard.GuardScale(2f, 3f, 4f);
+        Check("MeshTransformGuard: GuardScale passes finite in-range",
+            sx2 == 2f && sy2 == 3f && sz2 == 4f,
+            $"got=({sx2},{sy2},{sz2})");
+
+        var (sx3, sy3, sz3) = MeshTransformGuard.GuardScale(float.PositiveInfinity, float.NegativeInfinity, 0f);
+        Check("MeshTransformGuard: GuardScale infinities -> 1",
+            sx3 == 1f && sy3 == 1f && sz3 == MeshTransformGuard.MinScale,
+            $"got=({sx3},{sy3},{sz3})");
+
+        var (qx, qy, qz, qw) = MeshTransformGuard.GuardQuaternion(0f, 0f, 0f, 2f);
+        Check("MeshTransformGuard: GuardQuaternion normalizes",
+            MathF.Abs(qw - 1f) < 1e-6f && MathF.Abs(qx) < 1e-6f,
+            $"got=({qx},{qy},{qz},{qw})");
+
+        var (dx, dy, dz, dw) = MeshTransformGuard.GuardQuaternion(0f, 0f, 0f, 0f);
+        Check("MeshTransformGuard: GuardQuaternion degenerate -> identity",
+            dx == 0f && dy == 0f && dz == 0f && dw == 1f,
+            $"got=({dx},{dy},{dz},{dw})");
+
+        var (nx, ny, nz, nw) = MeshTransformGuard.GuardQuaternion(float.NaN, 1f, 2f, 3f);
+        Check("MeshTransformGuard: GuardQuaternion non-finite -> identity",
+            nx == 0f && ny == 0f && nz == 0f && nw == 1f,
+            $"got=({nx},{ny},{nz},{nw})");
     }
 
     private static void TileWorldProjectorChecks()

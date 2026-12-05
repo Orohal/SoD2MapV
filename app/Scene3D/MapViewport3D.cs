@@ -823,10 +823,10 @@ public sealed class MapViewport3D : GLControl
 
     private static Matrix4 BuildModel(MapObject o, Vector3 position)
     {
-        var q = new Quaternion(o.QX, o.QZ, -o.QY, o.QW);
-        if (q.LengthSquared < 1e-8f) q = Quaternion.Identity;
-        else q = Quaternion.Normalize(q);
-        var scale = new Vector3(o.SX, o.SZ, o.SY);
+        var (qx, qy, qz, qw) = MeshTransformGuard.GuardQuaternion(o.QX, o.QZ, -o.QY, o.QW);
+        var q = new Quaternion(qx, qy, qz, qw);
+        var (sx, sy, sz) = MeshTransformGuard.GuardScale(o.SX, o.SZ, o.SY);
+        var scale = new Vector3(sx, sy, sz);
         return Matrix4.CreateScale(scale) * Matrix4.CreateFromQuaternion(q) * Matrix4.CreateTranslation(position);
     }
 

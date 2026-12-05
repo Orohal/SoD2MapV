@@ -15,7 +15,7 @@ oder `Control`-Typen und sind dadurch headless testbar.
 Die Grenze ist bewusst pragmatisch: Es wurde Behavior **nicht** verändert. Die
 Characterization-Tests sind Golden-Master-Checks, keine Wunschtests.
 
-## Inventar der 61 extrahierten Bausteine
+## Inventar der 62 extrahierten Bausteine
 
 Alle Dateien liegen direkt in `app/`; Mapper/Planner teilen sich die Datei mit
 ihrem DTO.
@@ -29,13 +29,13 @@ ihrem DTO.
 | **SetMap-View** (7) | `SiteEntryBuilder`, `RegionSitesPlanner`, `SetMapSitesPlanner`, `SetMapViewPlanner`, `MapStatusBuilder`, `LegendBuilder`, `MapDisplayHelpers` | Site-/Regions-Einträge, Region-/SetMap-Sites-Plan, Background/Status/Pending-Plan, Statuszeile, Legende, Kompass/Tile/Site-Labels |
 | **UI-State** (8) | `EventLogBuffer`, `SelectionRestoreResolver`, `HeightEditPlanner`, `SelectionIndexMapper`, `EditStatusFormatter`, `NudgeMapper`, `StatusSeverityPlanner`, `TreeViewExpansionPlanner` | Status-Ringpuffer, Auswahl-Restore-Matches, Höhen-Änderungsplan, Auswahl-Indizes/Primary, Edit-Aktions-Statuszeilen, 3D-Nudge-Tasten (WASD/Z) -> Weltachsen-Delta, Severity->Farbe für Statuslabel (Info/Warn/Error, rein) |
 | **Accessibility/Policy** (1) | `AccessibilityPolicyPlanner` | Reine A11y-Label-Policy (Normalize/ForControl/ForToggle/ForFavorite) — WinForms-frei, deterministisch |
-| **Scene/3D** (6) | `MeshVisibilityPlanner`, `ScenePickGuard`, `SceneExpansionPlanner`, `Player3DMarkerPlanner`, `MeshCachePolicyPlanner`, `CanvasSpatialIndex` | Mesh-Sichtbarkeits-Policy (VisibleOnly/WholeMap, Skip-Kategorien, AssetState Solid/Unknown/Rejected, Referenz-Selektion, Fallback-Marker-Policy) + 3D-Picking-Guard (WholeMap nur 2D-sichtbare Objekte selektierbar) + Scene-Expansion-Plan (Prefab/Instanced/Foliage, Budget/Priorisierung, WholeMap-only) + Mesh-Cache-LRU-Policy (Accept/Evict/ResultingBytes, deterministisch) + Canvas-Spatial-Index (Grid, Query/Build/Clear, deterministisch, WinForms-frei) |
+| **Scene/3D** (7) | `MeshVisibilityPlanner`, `ScenePickGuard`, `SceneExpansionPlanner`, `Player3DMarkerPlanner`, `MeshCachePolicyPlanner`, `CanvasSpatialIndex`, `MeshTransformGuard` | Mesh-Sichtbarkeits-Policy (VisibleOnly/WholeMap, Skip-Kategorien, AssetState Solid/Unknown/Rejected, Referenz-Selektion, Fallback-Marker-Policy) + 3D-Picking-Guard (WholeMap nur 2D-sichtbare Objekte selektierbar) + Scene-Expansion-Plan (Prefab/Instanced/Foliage, Budget/Priorisierung, WholeMap-only) + Mesh-Cache-LRU-Policy (Accept/Evict/ResultingBytes, deterministisch) + Canvas-Spatial-Index (Grid, Query/Build/Clear, deterministisch, WinForms-frei) + Mesh-Transform-Guard (Scale-Clamp Extreme, NaN/Inf->1, Quaternion-Normalisierung/Degenerat->Identity) |
 | **Character-Position** (3) | `SaveCandidateSelector`, `CharacterPositionResolver`, `PlayerStartupPlanner` | Savegame-Auswahl per Delegate, reine `world = save - shift`-Berechnung inkl. Statuszeile, Start-Plan fuer zuletzt verwendeten Save (Tile/Baum, kein Marker-Autostart) |
 | **Region/Multi-Tile** (10) | `RegionMapPlanner`, `TileWorldProjector`, `CrossTileSelectionMapper`, `RegionCompositePlanner`, `RegionTileLoadCoordinator`, `RegionEditRouter`, `RegionDisplayPlanner`, `GridRowCapPlanner`, `RegionGridCapPlanner`, `RegionStabilityPlanner` | Reine Region/Tile-Planung, Tile↔World-Offset-Projektion, tile-übergreifende Objekt-Refs/Restore, reiner Region-Composit-Plan (Tile-Status + World-Projektion + tile-qualifizierte Auswahl), reiner Edit-Router (pro Quell-Tile, Deleted-Vorrang, kein Cross-Tile-Patch), reiner Region-Display-Plan (ObjectsByTile gruppiert, Warnings kopiert, WorldX/Y unverändert, DisplayPosition), generischer Grid-Cap-Plan (Limit/DisplayedCount/Status) für große Objektlisten, Regions-Grid-Cap als kompatibler Wrapper, Region-Stability-Policy (Publish-Guard + NaN/Inf-Skip-Status, rein). |
 | **Background/Calibration** (1) | `BackgroundFitPlanner` | Reiner Auto-Fit-Planer (Masken-Rasterisierung/Distanztransform, 4 Orientierungen, Scale/Offset-Suche) für Hintergrund-Kalibrierung — UI übernimmt nur per Preview/Bestätigung. |
 | **Config / Validation** (3) | `AppDataPathPlanner`, `AesKeyValidator`, `L10nKeyAudit` | LocalAppData-Pfadplanung/Migration für Override-Dateien, AES-Hex-64-Validierung, L10n-Key-Paritäts-Audit (de/en) |
 
-Jede der 60 Service-Klassen hat eine eigene Datei `app/<Name>.cs`. Die rein
+Jede der 61 Service-Klassen hat eine eigene Datei `app/<Name>.cs`. Die rein
 internen Mapper/Planner (`SessionCaptureMapper`, `SessionRestoreMapper`,
 `SessionRestorePlanner`) sind weitere Einheiten in denselben Dateien.
 
@@ -110,7 +110,8 @@ Checks):
 | StatusSeverityPlanner | 4 | ForeColor(Info/Warn/Error) unterschiedlich, Error=IndianRed, Warn=Goldenrod, deterministisch |
 | TreeViewExpansionPlanner | 4 | BuildPath(Root/Child, Whitespace->#index) + ToSet-Dedupe |
 | CanvasSpatialIndex | 6 | Build/Query (3 Punkte + Rect), leeres Rect, Dedup gleicher Punkt/anderer Index, Clear leert Count+Query, cellSize<=0 defensiv kein Crash/korrekte Counts |
-Summe dieser Baseline: 12 + 316 = **328**. Das Gate prüft `>= 328` als Minimum —
+| MeshTransformGuard | 6 | GuardScale (Clamp Extremwerte, NaN->1, Infinity->1, pass-through in-range), GuardQuaternion (Normalisierung, degeneriert->Identity, non-finite->Identity) |
+Summe dieser Baseline: 12 + 322 = **334**. Das Gate prüft `>= 334` als Minimum —
 Der 3D-Nudge im Viewport (WASD/Z, nur bei fokussiertem 3D-Viewport, Weltachsen, Shift=10 cm / normal 100 cm, Shift+Z nach unten) ist damit golden-getestet.
 die Zahl ist bewusst kein Exact-Match, damit neue Checks den Gate nicht brechen.
 `PakExportPaths.Resolve` ist nicht direkt charakterisiert (benötigt echten
@@ -127,7 +128,7 @@ damit die Assertions **immer** laufen und verständliche Fehlermeldungen liefern
 | Assertion | Bedingung | Zweck |
 |---|---|---|
 | SelfTest | Ergebnis-Zeile vorhanden, Exit 0, `>= 49 bestanden, 0 fehlgeschlagen` | Bestehendes Verhalten bleibt intakt |
-| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 328 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
+| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 334 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
 | WinForms-Freiheit | 59 explizit gelistete Service-Dateien ohne `System.Windows.Forms` / `Control` | Kein Rückfall in UI-abhängige Services |
 | MainForm-Größe | `(Get-Content app/MainForm.cs).Count -le 1962` | Wächter gegen erneutes Aufblähen (Baseline nach PR #1) |
 

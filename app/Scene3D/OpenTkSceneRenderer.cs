@@ -78,8 +78,11 @@ public sealed class OpenTkSceneRenderer : IDisposable
         {
             vec4 world = vec4(aPosition, 1.0) * aModel;
             gl_Position = world * uViewProjection;
-            mat3 normalMatrix = transpose(inverse(mat3(aModel)));
-            vNormal = normalize(normalMatrix * aNormal);
+            mat3 m = mat3(aModel);
+            float det = determinant(m);
+            mat3 normalMatrix = (abs(det) < 1e-6) ? mat3(1.0) : transpose(inverse(m));
+            vec3 n = normalMatrix * aNormal;
+            vNormal = (length(n) > 1e-6) ? normalize(n) : vec3(0.0, 1.0, 0.0);
             vUv = aUv;
             vColor = aColor;
             vTint = aTint;
