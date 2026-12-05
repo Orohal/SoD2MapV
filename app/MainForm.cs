@@ -9,7 +9,7 @@ using System.Windows.Forms;
 
 namespace SoD2MapViewer;
 
-public sealed class MainForm : Form
+public sealed partial class MainForm : Form
 {
     private MapLoader _loader = new();   // C25: replaceable so old providers can be disposed
     private static readonly string DefaultGameDir = @"D:\Games\State of Decay 2\StateOfDecay2";
@@ -282,7 +282,7 @@ public sealed class MainForm : Form
         _controller.EditingChanged += enabled =>
         {
             _syncingMode = true;
-            try { _canvas.EditingEnabled = enabled; }
+            try { _canvas.EditingEnabled = (_regionDisplay == null) ? enabled : false; }
             finally { _syncingMode = false; }
             UpdateInfo();
         };
@@ -458,6 +458,7 @@ public sealed class MainForm : Form
         _chkSites = UiTheme.Check(L10n.T("toolbar.sites", "Sites (tgc)"));
         _chkSites.CheckedChanged += (s, e) => { _canvas.ShowSites = _chkSites.Checked; _canvas.Invalidate(); };
         _chkView3D = UiTheme.Check(L10n.T("toolbar.view3d", "3D-Ansicht"));
+        InitRegionToolbar();
         _chkWholeMap3D = UiTheme.Check(L10n.T("toolbar.wholeMap3D", "Ganze Karte (Mesh)"));
         _chkWholeMap3D.Enabled = _chkView3D.Checked;
         _chkWholeMap3D.CheckedChanged += (s, e) =>
@@ -522,7 +523,7 @@ public sealed class MainForm : Form
         rowTools.Controls.AddRange(new Control[]
         {
             UiTheme.Label(L10n.T("toolbar.mode", "Modus"), bold: true), _btnModeMove, _btnModeRotate, _btnModeScale, _cmbSnap,
-            UiTheme.Label(L10n.T("toolbar.view", "Ansicht"), bold: true), _chkBg, _chkSites, _chkView3D, _chkWholeMap3D, _chkEditBg, _chkEdit, btnHelp,
+            UiTheme.Label(L10n.T("toolbar.view", "Ansicht"), bold: true), _chkBg, _chkSites, _chkView3D, _chkWholeRegion, _chkWholeMap3D, _chkEditBg, _chkEdit, btnHelp,
             UiTheme.Label(L10n.T("toolbar.language", "Sprache"), bold: true), btnLang, btnUpdate,
         });
         // C23: tooltips for every toolbar action.
@@ -959,7 +960,7 @@ public sealed class MainForm : Form
         // selecting one loads its tile automatically
         if (e.Node?.Tag is string rtag && rtag.StartsWith("region:", StringComparison.Ordinal))
         {
-            await PopulateRegionSites(rtag["region:".Length..]);
+            await HandleRegionNodeAsync(rtag["region:".Length..]);
             return;
         }
         if (e.Node?.Tag is not string path) return; // group nodes have no Tag
@@ -1034,6 +1035,7 @@ public sealed class MainForm : Form
 
     private void SetMap(MapModel model)
     {
+        ClearRegionDisplayState();
         _map = model;
         _controller.SetModel(model);
         _viewport.ResetForMap(_loader.Provider);
@@ -1117,6 +1119,11 @@ public sealed class MainForm : Form
 
     private void ApplyFilter()
     {
+        if (_regionDisplay != null)
+        {
+            ApplyRegionFilter();
+            return;
+        }
         if (_map == null) return;
         var result = ObjectFilterQuery.Apply(
             _map.Objects,
@@ -1141,7 +1148,12 @@ public sealed class MainForm : Form
         _cmbHouses.SelectedIndex = 0;
         _houseComboUpdating = false;
 
-        var binding = new BindingList<MapObject>(_visible) { AllowNew = false };
+        BindVisible(_visible);
+    }
+
+    private void BindVisible(IReadOnlyList<MapObject> visible)
+    {
+        var binding = new BindingList<MapObject>(visible.ToList()) { AllowNew = false };
         _source.DataSource = binding;
         if (_grid.DataSource == null)
         {
@@ -1155,8 +1167,8 @@ public sealed class MainForm : Form
         }
         BalanceColumns();
         UiTheme.ApplyGrid(_grid);
-        _canvas.SetObjects(_visible);
-        _controller.SetVisible(_visible);
+        _canvas.SetObjects(visible);
+        _controller.SetVisible(visible);
         _viewport?.Invalidate();
     }
 
@@ -1576,6 +1588,8 @@ public sealed class MainForm : Form
             .ToList();
         var primary = selected.Count > 0 ? selected[0] : null;
         _controller.SetSelection(selected, primary);
+        if (_regionMode && _regionDisplay != null && !_routingRegionSelection && primary != null)
+            _ = RouteRegionSelectionAsync();
     }
 
     /// <summary>Controller-originated selection: update both views without feedback loops.</summary>
@@ -1619,6 +1633,8 @@ public sealed class MainForm : Form
             : null;
         var mapped = SelectionIndexMapper.FromGrid(rows, currentRow, _visible);
         _controller.SetSelection(mapped.Selected, mapped.Primary);
+        if (_regionMode && _regionDisplay != null && !_routingRegionSelection && mapped.Primary != null)
+            _ = RouteRegionSelectionAsync();
     }
 
     private void SetStatus(string text)

@@ -229,9 +229,30 @@ namespace SoD2MapViewer;
         base.Dispose(disposing);
     }
 
+    private IReadOnlyList<(float X, float Y)>? _displayPositions;
+
+    /// <summary>
+    /// Optional overlay positions (world-space) for drawing/hit-testing/selection.
+    /// Same length/order as <see cref="Objects"/>. Null = use object-local X/Y (default).
+    /// </summary>
+    public void SetDisplayPositions(IReadOnlyList<(float X, float Y)>? positions)
+    {
+        _displayPositions = positions;
+        Invalidate();
+    }
+
+    private (float X, float Y) PosOf(int index)
+    {
+        if (_displayPositions != null && index >= 0 && index < _displayPositions.Count)
+            return _displayPositions[index];
+        var o = Objects[index];
+        return (o.X, o.Y);
+    }
+
     public void SetObjects(IReadOnlyList<MapObject> objects)
     {
         Objects = objects;
+        _displayPositions = null;
         _selected = -1;
         _selectedSite = -1;
         _multi.Clear();
@@ -262,7 +283,10 @@ namespace SoD2MapViewer;
         foreach (var i in list.Skip(1)) _multi.Add(i);
         _selectedSite = -1;
         if (centerOnSelection && _selected >= 0)
-            _center = new PointF(Objects[_selected].X, Objects[_selected].Y);
+        {
+            var p = PosOf(_selected);
+            _center = new PointF(p.X, p.Y);
+        }
         Invalidate();
     }
 
@@ -317,6 +341,7 @@ namespace SoD2MapViewer;
     {
         if (anchorIndex < 0 || anchorIndex >= Objects.Count) return;
         var a = Objects[anchorIndex];
+        var ap = PosOf(anchorIndex);
         _selected = anchorIndex;
         _selectedSite = -1;
         _multi.Clear();
@@ -326,7 +351,8 @@ namespace SoD2MapViewer;
             if (i == anchorIndex) continue;
             var o = Objects[i];
             if (!o.HasTransform) continue;
-            float dx = o.X - a.X, dy = o.Y - a.Y;
+            var p = PosOf(i);
+            float dx = p.X - ap.X, dy = p.Y - ap.Y;
             if (dx * dx + dy * dy <= r2) _multi.Add(i);
         }
         SelectionChanged?.Invoke(anchorIndex);
@@ -345,10 +371,11 @@ namespace SoD2MapViewer;
             if (i < 0 || i >= Objects.Count) continue;
             var o = Objects[i];
             if (!o.HasTransform) continue;
-            if (o.X < minX) minX = o.X;
-            if (o.Y < minY) minY = o.Y;
-            if (o.X > maxX) maxX = o.X;
-            if (o.Y > maxY) maxY = o.Y;
+            var p = PosOf(i);
+            if (p.X < minX) minX = p.X;
+            if (p.Y < minY) minY = p.Y;
+            if (p.X > maxX) maxX = p.X;
+            if (p.Y > maxY) maxY = p.Y;
         }
         if (minX > maxX) return;
         _center = new PointF((minX + maxX) / 2f, (minY + maxY) / 2f);
@@ -416,13 +443,15 @@ namespace SoD2MapViewer;
     {
         if (Objects.Count == 0) return;
         float minX = float.MaxValue, minY = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue;
-        foreach (var o in Objects)
+        for (int i = 0; i < Objects.Count; i++)
         {
+            var o = Objects[i];
             if (!o.HasTransform) continue;
-            if (o.X < minX) minX = o.X;
-            if (o.Y < minY) minY = o.Y;
-            if (o.X > maxX) maxX = o.X;
-            if (o.Y > maxY) maxY = o.Y;
+            var p = PosOf(i);
+            if (p.X < minX) minX = p.X;
+            if (p.Y < minY) minY = p.Y;
+            if (p.X > maxX) maxX = p.X;
+            if (p.Y > maxY) maxY = p.Y;
         }
         if (minX > maxX) return;
         _center = new PointF((minX + maxX) / 2f, (minY + maxY) / 2f);
@@ -610,7 +639,8 @@ namespace SoD2MapViewer;
         {
             var o = Objects[i];
             if (!o.HasTransform || o.Deleted) continue;
-            var p = WorldToScreen(o.X, o.Y);
+            var pos = PosOf(i);
+            var p = WorldToScreen(pos.X, pos.Y);
             if (!InSiteBoxScreen(siteIndex, p)) continue;
             if (first < 0) first = i;
             _multi.Add(i);
@@ -697,7 +727,8 @@ namespace SoD2MapViewer;
         {
             var o = Objects[i];
             if (!o.HasTransform) continue;
-            var p = WorldToScreen(o.X, o.Y);
+            var pos = PosOf(i);
+            var p = WorldToScreen(pos.X, pos.Y);
             if (p.X < -30 || p.Y < -30 || p.X > Width + 30 || p.Y > Height + 30) continue;
 
             var cat = ClassCategory.From(o.ClassName);
@@ -771,7 +802,8 @@ namespace SoD2MapViewer;
                 if (i < 0 || i >= Objects.Count) continue;
                 var mo = Objects[i];
                 if (!mo.HasTransform) continue;
-                var sp = WorldToScreen(mo.X, mo.Y);
+                var mp = PosOf(i);
+                var sp = WorldToScreen(mp.X, mp.Y);
                 minX = MathF.Min(minX, sp.X); minY = MathF.Min(minY, sp.Y);
                 maxX = MathF.Max(maxX, sp.X); maxY = MathF.Max(maxY, sp.Y);
                 ok = true;
@@ -1003,7 +1035,8 @@ namespace SoD2MapViewer;
         {
             var o = Objects[i];
             if (!o.HasTransform) continue;
-            var s = WorldToScreen(o.X, o.Y);
+            var pos = PosOf(i);
+            var s = WorldToScreen(pos.X, pos.Y);
             float d = (s.X - p.X) * (s.X - p.X) + (s.Y - p.Y) * (s.Y - p.Y);
             if (d < bd) { bd = d; best = i; }
         }
@@ -1074,7 +1107,8 @@ namespace SoD2MapViewer;
                 {
                     var o = Objects[i];
                     if (!o.HasTransform) continue;
-                    var s = WorldToScreen(o.X, o.Y);
+                    var pos = PosOf(i);
+                    var s = WorldToScreen(pos.X, pos.Y);
                     if (r.Contains(s)) { _multi.Add(i); count++; }
                 }
                 _selected = _multi.Count > 0 ? _multi.Min() : _selected;

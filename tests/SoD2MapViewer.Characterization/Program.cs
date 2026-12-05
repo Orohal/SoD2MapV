@@ -993,6 +993,7 @@ internal static class Program
         CrossTileSelectionMapperChecks();
         RegionCompositePlannerChecks();
         RegionEditRouterChecks();
+        RegionDisplayPlannerChecks();
         PlayerMapLocatorContainmentChecks();
         PlayerStartupPlannerChecks();
         Player3DMarkerPlannerChecks();
@@ -3014,6 +3015,116 @@ internal static class Program
             && r10.Routes[1].TilePath == tileB
             && r10.Routes[1].Message == "deleted object cannot be edited",
             $"r0={r10.Routes.ElementAtOrDefault(0)?.Kind}/{r10.Routes.ElementAtOrDefault(0)?.TilePath} r1={r10.Routes.ElementAtOrDefault(1)?.Kind}/{r10.Routes.ElementAtOrDefault(1)?.TilePath}");
+    }
+
+    private static void RegionDisplayPlannerChecks()
+    {
+        Console.WriteLine("RegionDisplayPlanner (pure semantics):");
+
+        static MapObject Obj(string name, int export = 0, int comp = 0)
+            => new MapObject { Name = name, ExportIndex = export, ComponentExportIndex = comp };
+
+        static CompositeObjectView View(MapObject obj, string tilePath, string tileName, float worldX = 0f, float worldY = 0f, bool selected = false)
+            => new CompositeObjectView(obj, tilePath, tileName, worldX, worldY, selected);
+
+        static RegionCompositePlan Composite(IReadOnlyList<CompositeObjectView> views, IReadOnlyList<string>? warnings = null)
+            => new RegionCompositePlan(views, new List<TileCompositeStatus>(), warnings ?? new List<string>());
+
+        // 1. Zwei Tiles/Objekte -> ObjectsByTile korrekt gruppiert, Reihenfolge stabil.
+        var a1 = Obj("A1", 1, 1);
+        var b1 = Obj("B1", 2, 2);
+        var a2 = Obj("A2", 3, 3);
+        var views = new List<CompositeObjectView>
+        {
+            View(a1, "/maps/A.umap", "A_X0_Y0", 10f, 20f),
+            View(b1, "/maps/B.umap", "B_X1_Y0", 30f, 40f),
+            View(a2, "/maps/A.umap", "A_X0_Y0", 50f, 60f),
+        };
+        var plan = RegionDisplayPlanner.Build(Composite(views));
+        var keys = plan.ObjectsByTile.Keys.ToList();
+        var aList = plan.ObjectsByTile.TryGetValue("/maps/A.umap", out var aObjs) ? aObjs : null;
+        var bList = plan.ObjectsByTile.TryGetValue("/maps/B.umap", out var bObjs) ? bObjs : null;
+        Check("RegionDisplayPlanner two tiles/objects grouped by tile, order stable",
+            plan.Objects.Count == 3
+            && ReferenceEquals(plan.Objects[0], views[0])
+            && ReferenceEquals(plan.Objects[1], views[1])
+            && ReferenceEquals(plan.Objects[2], views[2])
+            && keys.Count == 2
+            && string.Equals(keys[0], "/maps/A.umap", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(keys[1], "/maps/B.umap", StringComparison.OrdinalIgnoreCase)
+            && aList != null && bList != null
+            && aList.Count == 2 && bList.Count == 1
+            && ReferenceEquals(aList[0], a1)
+            && ReferenceEquals(aList[1], a2)
+            && ReferenceEquals(bList[0], b1),
+            $"keys={string.Join("|", keys)} a={aList?.Count} b={bList?.Count} orderA0={aList?.FirstOrDefault()?.Name} orderA1={aList?.ElementAtOrDefault(1)?.Name}");
+
+        // 2. Gleiche Tile-Pfade case-insensitiv -> ein Key.
+        var c1 = Obj("C1", 10, 10);
+        var c2 = Obj("C2", 11, 11);
+        var caseViews = new List<CompositeObjectView>
+        {
+            View(c1, "/Maps/Case.umap", "Case", 1f, 2f),
+            View(c2, "/maps/case.umap", "Case", 3f, 4f),
+        };
+        var casePlan = RegionDisplayPlanner.Build(Composite(caseViews));
+        var caseKeys = casePlan.ObjectsByTile.Keys.ToList();
+        var caseList = casePlan.ObjectsByTile.TryGetValue("/MAPS/CASE.UMAP", out var caseObjs) ? caseObjs : null;
+        Check("RegionDisplayPlanner same tile path case-insensitively -> one key, both objects in order",
+            caseKeys.Count == 1
+            && caseList != null
+            && caseList.Count == 2
+            && ReferenceEquals(caseList[0], c1)
+            && ReferenceEquals(caseList[1], c2)
+            && casePlan.ObjectsByTile.ContainsKey("/Maps/Case.umap")
+            && casePlan.ObjectsByTile.ContainsKey("/maps/case.umap"),
+            $"keys={string.Join("|", caseKeys)} count={caseList?.Count}");
+
+        // 3. Warnings kopiert, nicht aliasiert (Input-Liste ändern ändert Plan nicht).
+        var warnSource = new List<string> { "w1", "w2" };
+        var warnPlan = RegionDisplayPlanner.Build(Composite(new List<CompositeObjectView>(), warnSource));
+        warnSource.Add("mutated");
+        warnSource[0] = "changed";
+        Check("RegionDisplayPlanner warnings copied, not aliased",
+            warnPlan.Warnings.Count == 2
+            && warnPlan.Warnings[0] == "w1"
+            && warnPlan.Warnings[1] == "w2",
+            $"warnings={string.Join("|", warnPlan.Warnings)}");
+
+        // 4. Null -> leerer Plan.
+        var nullPlan = RegionDisplayPlanner.Build(null);
+        Check("RegionDisplayPlanner null composite -> empty plan",
+            nullPlan.Objects.Count == 0
+            && nullPlan.ObjectsByTile.Count == 0
+            && nullPlan.Warnings.Count == 0,
+            $"objs={nullPlan.Objects.Count} tiles={nullPlan.ObjectsByTile.Count} warnings={nullPlan.Warnings.Count}");
+
+        // 5. Leere Composite -> leerer Plan.
+        var emptyPlan = RegionDisplayPlanner.Build(Composite(new List<CompositeObjectView>(), new List<string>()));
+        Check("RegionDisplayPlanner empty composite -> empty plan",
+            emptyPlan.Objects.Count == 0
+            && emptyPlan.ObjectsByTile.Count == 0
+            && emptyPlan.Warnings.Count == 0,
+            $"objs={emptyPlan.Objects.Count} tiles={emptyPlan.ObjectsByTile.Count} warnings={emptyPlan.Warnings.Count}");
+
+        // 6. CompositeObjectView.WorldX/Y unverändert durchgereicht (kein Runden/Mutation) + DisplayPosition.
+        var objW = Obj("W", 5, 6);
+        var viewW = View(objW, "/maps/W.umap", "W", 123456.789f, -98765.4321f, selected: true);
+        var planW = RegionDisplayPlanner.Build(Composite(new List<CompositeObjectView> { viewW }));
+        var outW = planW.Objects[0];
+        var pos = RegionDisplayPlanner.DisplayPosition(outW);
+        var posNull = RegionDisplayPlanner.DisplayPosition(null);
+        Check("RegionDisplayPlanner WorldX/Y passed through unchanged (no rounding/mutation) + DisplayPosition",
+            planW.Objects.Count == 1
+            && ReferenceEquals(outW, viewW)
+            && outW.WorldX == 123456.789f
+            && outW.WorldY == -98765.4321f
+            && pos.X == 123456.789f
+            && pos.Y == -98765.4321f
+            && ReferenceEquals(outW.Object, objW)
+            && outW.Selected
+            && posNull.X == 0f && posNull.Y == 0f,
+            $"wx={outW.WorldX} wy={outW.WorldY} pos={pos.X},{pos.Y} posNull={posNull.X},{posNull.Y} sameRef={ReferenceEquals(outW, viewW)}");
     }
 }
 
