@@ -179,5 +179,8 @@
   "toolbar.autoFitBg.tip": "Automatically fit the background to the region's TGC sites (preview before applying)",
   "toolbar.update": "Update?",
   "toolbar.wholeMap3D": "Whole map (mesh)",
-  "toolbar.wholeRegion": "Whole region"
+  "toolbar.wholeRegion": "Whole region",
+  "keys.wasdZ": "WASD / Z / Y",
+  "help.nudge3d": "Move 3D object with WASD, Z/Y for height",
+  "keys.editCheck3d": "3D checkbox"
 }

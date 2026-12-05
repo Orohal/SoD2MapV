@@ -15,7 +15,7 @@ oder `Control`-Typen und sind dadurch headless testbar.
 Die Grenze ist bewusst pragmatisch: Es wurde Behavior **nicht** verändert. Die
 Characterization-Tests sind Golden-Master-Checks, keine Wunschtests.
 
-## Inventar der 58 extrahierten Bausteine
+## Inventar der 59 extrahierten Bausteine
 
 Alle Dateien liegen direkt in `app/`; Mapper/Planner teilen sich die Datei mit
 ihrem DTO.
@@ -28,6 +28,7 @@ ihrem DTO.
 | **Lade-Steuerung** (2) | `MapLoadCoordinator`, `MapLoadSafetyPlanner` | CTS/Sequenz-Guard, Stale/Cancel/Exception/Disposed, UI-Re-Enable; defensive RootComponent-/Index-Guards für den Map-Parse |
 | **SetMap-View** (7) | `SiteEntryBuilder`, `RegionSitesPlanner`, `SetMapSitesPlanner`, `SetMapViewPlanner`, `MapStatusBuilder`, `LegendBuilder`, `MapDisplayHelpers` | Site-/Regions-Einträge, Region-/SetMap-Sites-Plan, Background/Status/Pending-Plan, Statuszeile, Legende, Kompass/Tile/Site-Labels |
 | **UI-State** (6) | `EventLogBuffer`, `SelectionRestoreResolver`, `HeightEditPlanner`, `SelectionIndexMapper`, `EditStatusFormatter`, `NudgeMapper` | Status-Ringpuffer, Auswahl-Restore-Matches, Höhen-Änderungsplan, Auswahl-Indizes/Primary, Edit-Aktions-Statuszeilen, 3D-Nudge-Tasten (WASD/Z) -> Weltachsen-Delta |
+| **Accessibility/Policy** (1) | `AccessibilityPolicyPlanner` | Reine A11y-Label-Policy (Normalize/ForControl/ForToggle/ForFavorite) — WinForms-frei, deterministisch |
 | **Scene/3D** (5) | `MeshVisibilityPlanner`, `ScenePickGuard`, `SceneExpansionPlanner`, `Player3DMarkerPlanner`, `MeshCachePolicyPlanner` | Mesh-Sichtbarkeits-Policy (VisibleOnly/WholeMap, Skip-Kategorien, AssetState Solid/Unknown/Rejected, Referenz-Selektion, Fallback-Marker-Policy) + 3D-Picking-Guard (WholeMap nur 2D-sichtbare Objekte selektierbar) + Scene-Expansion-Plan (Prefab/Instanced/Foliage, Budget/Priorisierung, WholeMap-only) + Mesh-Cache-LRU-Policy (Accept/Evict/ResultingBytes, deterministisch) |
 | **Character-Position** (3) | `SaveCandidateSelector`, `CharacterPositionResolver`, `PlayerStartupPlanner` | Savegame-Auswahl per Delegate, reine `world = save - shift`-Berechnung inkl. Statuszeile, Start-Plan fuer zuletzt verwendeten Save (Tile/Baum, kein Marker-Autostart) |
 | **Region/Multi-Tile** (10) | `RegionMapPlanner`, `TileWorldProjector`, `CrossTileSelectionMapper`, `RegionCompositePlanner`, `RegionTileLoadCoordinator`, `RegionEditRouter`, `RegionDisplayPlanner`, `GridRowCapPlanner`, `RegionGridCapPlanner`, `RegionStabilityPlanner` | Reine Region/Tile-Planung, Tile↔World-Offset-Projektion, tile-übergreifende Objekt-Refs/Restore, reiner Region-Composit-Plan (Tile-Status + World-Projektion + tile-qualifizierte Auswahl), reiner Edit-Router (pro Quell-Tile, Deleted-Vorrang, kein Cross-Tile-Patch), reiner Region-Display-Plan (ObjectsByTile gruppiert, Warnings kopiert, WorldX/Y unverändert, DisplayPosition), generischer Grid-Cap-Plan (Limit/DisplayedCount/Status) für große Objektlisten, Regions-Grid-Cap als kompatibler Wrapper, Region-Stability-Policy (Publish-Guard + NaN/Inf-Skip-Status, rein). |
@@ -38,7 +39,7 @@ Jede der 58 Service-Klassen hat eine eigene Datei `app/<Name>.cs`. Die rein
 internen Mapper/Planner (`SessionCaptureMapper`, `SessionRestoreMapper`,
 `SessionRestorePlanner`) sind weitere Einheiten in denselben Dateien.
 
-## Golden-Test-Mapping - 302 Characterization-Checks
+## Golden-Test-Mapping - 308 Characterization-Checks
 
 `tests/SoD2MapViewer.Characterization` prüft die **12 bestehenden Goldens** und
 die extrahierten Service-Semantiken (inkl. der 9 neuen `SelectionIndexMapper`-
@@ -105,7 +106,8 @@ Checks):
 | AesKeyValidator | 2 | 64 Hex gültig, 63/65/ungültig/null/leer abgelehnt |
 | L10nKeyAudit | 7 | 6 Golden (vorhanden/fehlend-de/fehlend-en/unused/null+leer/deterministisch+sortiert) + 1 echter Datei-Paritäts-Check (`app/lang_de.json` + `app/lang_en.json` vs. `L10n.T`-Literale in `app/*.cs`; Missing = Fail, Unused = Info) |
 | UmapPatcher NaN/Inf-Guard | 1 | `PatchLocation` NaN/Infinity -> Fehler + Daten unverändert; finite Replacement weiter gültig |
-Summe dieser Baseline: 12 + 290 = **302**. Das Gate prüft `>= 302` als Minimum -
+| AccessibilityPolicyPlanner | 6 | Normalize (Mnemonic/Ellipsis/Trim/leer), ForControl (null/Tooltip/leer), ForToggle (aktiv/inaktiv + Hint), ForFavorite (Stern/Description), Determinismus |
+Summe dieser Baseline: 12 + 296 = **308**. Das Gate prüft `>= 308` als Minimum -
 Der 3D-Nudge im Viewport (WASD/Z, nur bei fokussiertem 3D-Viewport, Weltachsen, Shift=10 cm / normal 100 cm, Shift+Z nach unten) ist damit golden-getestet.
 die Zahl ist bewusst kein Exact-Match, damit neue Checks den Gate nicht brechen.
 `PakExportPaths.Resolve` ist nicht direkt charakterisiert (benötigt echten
@@ -122,7 +124,7 @@ damit die Assertions **immer** laufen und verständliche Fehlermeldungen liefern
 | Assertion | Bedingung | Zweck |
 |---|---|---|
 | SelfTest | Ergebnis-Zeile vorhanden, Exit 0, `>= 49 bestanden, 0 fehlgeschlagen` | Bestehendes Verhalten bleibt intakt |
-| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 302 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
+| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 308 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
 | WinForms-Freiheit | 55 explizit gelistete Service-Dateien ohne `System.Windows.Forms` / `Control` | Kein Rückfall in UI-abhängige Services |
 | MainForm-Größe | `(Get-Content app/MainForm.cs).Count -le 1962` | Wächter gegen erneutes Aufblähen (Baseline nach PR #1) |
 

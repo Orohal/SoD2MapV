@@ -1010,6 +1010,7 @@ internal static class Program
         AesKeyValidatorChecks();
         UmapPatchInputChecks();
         MeshCachePolicyPlannerChecks();
+        AccessibilityPolicyPlannerChecks();
     }
 
     private static void MapLoadSafetyPlannerChecks()
@@ -3965,6 +3966,57 @@ internal static class Program
         Check("MeshCachePolicyPlanner empty entries, fits -> accept, no eviction, resulting=incoming",
             r6.Accept && r6.EvictKeys.Count == 0 && r6.ResultingBytes == 50,
             $"accept={r6.Accept} evict=[{string.Join(",", r6.EvictKeys)}] resulting={r6.ResultingBytes}");
+    }
+
+    private static void AccessibilityPolicyPlannerChecks()
+    {
+        Console.WriteLine("AccessibilityPolicyPlanner (pure semantics):");
+
+        // 1. Mnemonic + Ellipsis entfernen.
+        Check("AccessibilityPolicyPlanner.Normalize: '&Auto-Fit…' -> 'Auto-Fit'",
+            AccessibilityPolicyPlanner.Normalize("&Auto-Fit\u2026") == "Auto-Fit",
+            $"got='{AccessibilityPolicyPlanner.Normalize("&Auto-Fit\u2026")}'");
+
+        // 2. ForControl null/leer -> leer/null; normaler Text + Tooltip.
+        var cNull = AccessibilityPolicyPlanner.ForControl(null, null);
+        var cTip = AccessibilityPolicyPlanner.ForControl("&Speichern", "Tipp");
+        var cEmptyTip = AccessibilityPolicyPlanner.ForControl("X", "  ");
+        Check("AccessibilityPolicyPlanner.ForControl: null/leer und Tooltip-Mapping",
+            cNull.Name == string.Empty && cNull.Description == null
+            && cTip.Name == "Speichern" && cTip.Description == "Tipp"
+            && cEmptyTip.Description == null,
+            $"null=({cNull.Name},{cNull.Description}) tip=({cTip.Name},{cTip.Description}) emptyTip=({cEmptyTip.Name},{cEmptyTip.Description})");
+
+        // 3. ForToggle aktiv/inaktiv.
+        var tOn = AccessibilityPolicyPlanner.ForToggle("Raster", true);
+        var tOff = AccessibilityPolicyPlanner.ForToggle("Raster", false);
+        Check("AccessibilityPolicyPlanner.ForToggle: aktiv markiert, inaktiv nicht",
+            tOn.Name == "Raster (aktiv)" && tOff.Name == "Raster",
+            $"on='{tOn.Name}' off='{tOff.Name}'");
+
+        // 4. ForToggle mit activeHint -> Description gesetzt.
+        var tHint = AccessibilityPolicyPlanner.ForToggle("&3D", true, "3D-Ansicht umschalten");
+        var tHintOff = AccessibilityPolicyPlanner.ForToggle("&3D", false, "3D-Ansicht umschalten");
+        Check("AccessibilityPolicyPlanner.ForToggle: activeHint wird als Description gesetzt",
+            tHint.Description == "3D-Ansicht umschalten" && tHintOff.Description == "3D-Ansicht umschalten" && tHint.Name == "3D (aktiv)",
+            $"on=({tHint.Name},{tHint.Description}) off=({tHintOff.Name},{tHintOff.Description})");
+
+        // 5. ForFavorite.
+        var fav = AccessibilityPolicyPlanner.ForFavorite("Karte A", true);
+        var notFav = AccessibilityPolicyPlanner.ForFavorite("Karte A", false);
+        Check("AccessibilityPolicyPlanner.ForFavorite: Stern/Description nur bei Favorit",
+            fav.Name == "\u2605 Karte A" && fav.Description == "Favorit"
+            && notFav.Name == "Karte A" && notFav.Description == null,
+            $"fav=({fav.Name},{fav.Description}) notFav=({notFav.Name},{notFav.Description})");
+
+        // 6. Determinismus/Leer.
+        var nEmpty = AccessibilityPolicyPlanner.Normalize("");
+        var nDots = AccessibilityPolicyPlanner.Normalize("...");
+        var nTrim = AccessibilityPolicyPlanner.Normalize("  &A  ");
+        var nTrim2 = AccessibilityPolicyPlanner.Normalize("  &A  ");
+        Check("AccessibilityPolicyPlanner.Normalize: leer/...'/'  &A  ' deterministisch",
+            nEmpty == string.Empty && nDots == string.Empty && nTrim == "A" && nTrim2 == nTrim,
+            $"empty='{nEmpty}' dots='{nDots}' trim='{nTrim}' trim2='{nTrim2}'");
     }
 }
 

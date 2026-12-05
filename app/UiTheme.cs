@@ -78,63 +78,93 @@ public static class UiTheme
                 yield return c;
     }
 
-    public static Button Button(string text) => new()
+    public static Button Button(string text)
     {
-        Text = text,
-        AutoSize = true,
-        Height = 30,
-        FlatStyle = FlatStyle.Flat,
-        BackColor = Surface,
-        ForeColor = Text,
-        Font = UiFont,
-        Margin = new Padding(2, 2, 8, 2),
-        Padding = new Padding(6, 0, 6, 0),
-        Cursor = Cursors.Hand,
-    };
+        var a = AccessibilityPolicyPlanner.ForControl(text);
+        return new()
+        {
+            Text = text,
+            AutoSize = true,
+            Height = 30,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Surface,
+            ForeColor = Text,
+            Font = UiFont,
+            Margin = new Padding(2, 2, 8, 2),
+            Padding = new Padding(6, 0, 6, 0),
+            Cursor = Cursors.Hand,
+            AccessibleName = a.Name,
+            AccessibleDescription = a.Description,
+        };
+    }
 
-    public static Label Label(string text, bool bold = false) => new()
+    public static Label Label(string text, bool bold = false)
     {
-        Text = text,
-        AutoSize = true,
-        ForeColor = bold ? Accent : TextDim,
-        Font = bold ? GroupFont : UiFont,
-        Margin = new Padding(4, 8, 4, 0),
-    };
+        var a = AccessibilityPolicyPlanner.ForControl(text);
+        return new()
+        {
+            Text = text,
+            AutoSize = true,
+            ForeColor = bold ? Accent : TextDim,
+            Font = bold ? GroupFont : UiFont,
+            Margin = new Padding(4, 8, 4, 0),
+            AccessibleName = a.Name,
+            AccessibleDescription = a.Description,
+        };
+    }
 
-    public static CheckBox Check(string text, bool checkedInitially = false) => new()
+    public static CheckBox Check(string text, bool checkedInitially = false)
     {
-        Text = text,
-        AutoSize = true,
-        Checked = checkedInitially,
-        ForeColor = Text,
-        Font = UiFont,
-        Margin = new Padding(4, 6, 8, 2),
-        Padding = new Padding(0, 2, 0, 0),
-    };
+        var a = AccessibilityPolicyPlanner.ForControl(text);
+        return new()
+        {
+            Text = text,
+            AutoSize = true,
+            Checked = checkedInitially,
+            ForeColor = Text,
+            Font = UiFont,
+            Margin = new Padding(4, 6, 8, 2),
+            Padding = new Padding(0, 2, 0, 0),
+            AccessibleName = a.Name,
+            AccessibleDescription = a.Description,
+        };
+    }
 
-    public static Label InfoLabel(string text, int width) => new()
+    public static Label InfoLabel(string text, int width)
     {
-        Text = text,
-        AutoSize = false,
-        Width = width,
-        Dock = DockStyle.Left,
-        TextAlign = ContentAlignment.MiddleLeft,
-        ForeColor = TextDim,
-        Font = UiFont,
-        Padding = new Padding(8, 0, 2, 0),
-    };
+        var a = AccessibilityPolicyPlanner.ForControl(text);
+        return new()
+        {
+            Text = text,
+            AutoSize = false,
+            Width = width,
+            Dock = DockStyle.Left,
+            TextAlign = ContentAlignment.MiddleLeft,
+            ForeColor = TextDim,
+            Font = UiFont,
+            Padding = new Padding(8, 0, 2, 0),
+            AccessibleName = a.Name,
+            AccessibleDescription = a.Description,
+        };
+    }
 
-    public static TextBox Field(int width, string placeholder = "") => new()
+    public static TextBox Field(int width, string placeholder = "")
     {
-        Width = width,
-        Height = 30,
-        PlaceholderText = placeholder,
-        Font = UiFont,
-        BackColor = Panel,
-        ForeColor = Text,
-        BorderStyle = BorderStyle.FixedSingle,
-        Margin = new Padding(2, 2, 8, 2),
-    };
+        var a = AccessibilityPolicyPlanner.ForControl(placeholder, placeholder);
+        return new()
+        {
+            Width = width,
+            Height = 30,
+            PlaceholderText = placeholder,
+            Font = UiFont,
+            BackColor = Panel,
+            ForeColor = Text,
+            BorderStyle = BorderStyle.FixedSingle,
+            Margin = new Padding(2, 2, 8, 2),
+            AccessibleName = a.Name,
+            AccessibleDescription = a.Description,
+        };
+    }
 
     private sealed class DarkMenuColors : ProfessionalColorTable
     {
@@ -177,6 +207,7 @@ public static class UiTheme
 
     public static ComboBox Combo(int width, params string[] items)
     {
+        var a = AccessibilityPolicyPlanner.ForControl(null);
         var cb = new ComboBox
         {
             Width = width,
@@ -187,6 +218,8 @@ public static class UiTheme
             ForeColor = Text,
             Font = UiFont,
             Margin = new Padding(2, 2, 8, 2),
+            AccessibleName = a.Name,
+            AccessibleDescription = a.Description,
         };
         cb.Items.AddRange(items);
         return cb;
@@ -210,12 +243,13 @@ public sealed class ShortcutHelpDialog : Form
         (L10n.T("keys.esc", "Esc"), L10n.T("help.clearSelection", "Auswahl aufheben")),
         (L10n.T("keys.wheel", "Mausrad / Doppelklick"), L10n.T("help.zoom", "Zoomen")),
         (L10n.T("keys.plusMinus", "+ / -"), L10n.T("help.zoom3d", "3D-Kamera zoomen")),
+        (L10n.T("keys.wasdZ", "WASD / Z / Y"), L10n.T("help.nudge3d", "3D-Objekt mit WASD bewegen, Z/Y für Höhe")),
         (L10n.T("keys.drag", "Ziehen"), L10n.T("help.pan", "Ansicht verschieben (bzw. Objekt im Bearbeitungsmodus)")),
         (L10n.T("keys.ctrlClick", "Strg+Klick"), L10n.T("help.multiSelect", "Mehrfachauswahl umschalten")),
         (L10n.T("keys.shiftDrag", "Shift+Ziehen"), L10n.T("help.boxSelect", "Auswahlrechteck")),
         (L10n.T("keys.rightClick", "Rechtsklick"), L10n.T("help.rightClick", "Hausgruppe auswählen / Objektmenü / Position einfügen")),
         (L10n.T("keys.editCheck", "Bearbeiten-Checkbox"), L10n.T("help.editEnable", "Objekte ziehen erst aktivieren")),
-        ("3D", L10n.T("help.view3d", "3D-Ansicht ein-/ausschalten")),
+        (L10n.T("keys.editCheck3d", "3D-Checkbox"), L10n.T("help.view3d", "3D-Ansicht ein-/ausschalten")),
     };
 
     public ShortcutHelpDialog()

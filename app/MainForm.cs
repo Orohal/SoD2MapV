@@ -414,6 +414,7 @@ public sealed partial class MainForm : Form
         _btnModeMove = UiTheme.Button(L10n.T("toolbar.move", "Bewegen (M)"));
         _btnModeRotate = UiTheme.Button(L10n.T("toolbar.rotate", "Drehen (R)"));
         _btnModeScale = UiTheme.Button(L10n.T("toolbar.scale", "Skalieren (S)"));
+        foreach (var b in new[] { _btnModeMove, _btnModeRotate, _btnModeScale }) b.AccessibleRole = AccessibleRole.CheckButton;
         _btnModeMove.Click += (s, e) => SetMode(MapEditMode.Move);
         _btnModeRotate.Click += (s, e) => SetMode(MapEditMode.Rotate);
         _btnModeScale.Click += (s, e) => SetMode(MapEditMode.Scale);
@@ -602,7 +603,12 @@ public sealed partial class MainForm : Form
             Font = UiTheme.DataFont,
             IntegralHeight = false,
         };
+        _favList.AccessibleName = AccessibilityPolicyPlanner.ForControl(L10n.T("favorites.title", "? Favoriten")).Name;
         _favList.DoubleClick += async (s, e) => await ActivateFavoriteEntry();
+        _favList.KeyDown += async (s, e) =>
+        {
+            if (e.KeyCode is Keys.Enter or Keys.Return) { e.Handled = true; await ActivateFavoriteEntry(); }
+        };
         _favEmpty = new Label
         {
             Dock = DockStyle.Fill,
@@ -1846,6 +1852,9 @@ public sealed partial class MainForm : Form
         button.ForeColor = active ? Color.White : UiTheme.Text;
         button.FlatAppearance.BorderColor = active ? UiTheme.Accent : UiTheme.Surface;
         button.FlatAppearance.BorderSize = active ? 2 : 1;
+        var a = AccessibilityPolicyPlanner.ForToggle(button.Text, active);
+        button.AccessibleName = a.Name;
+        button.AccessibleDescription = a.Description;
     }
 
     private void UpdateInfo()
