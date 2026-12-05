@@ -956,16 +956,24 @@ public sealed partial class MainForm : Form
 
     private async void MapTreeSelected(object? sender, TreeViewEventArgs e)
     {
-        // region group node: populate the Site dropdown with ALL sites of the region (region-wide list);
-        // selecting one loads its tile automatically
-        if (e.Node?.Tag is string rtag && rtag.StartsWith("region:", StringComparison.Ordinal))
+        try
         {
-            await HandleRegionNodeAsync(rtag["region:".Length..]);
-            return;
+            // region group node: populate the Site dropdown with ALL sites of the region (region-wide list);
+            // selecting one loads its tile automatically
+            if (e.Node?.Tag is string rtag && rtag.StartsWith("region:", StringComparison.Ordinal))
+            {
+                await HandleRegionNodeAsync(rtag["region:".Length..]);
+                return;
+            }
+            if (e.Node?.Tag is not string path) return; // group nodes have no Tag
+            if (string.Equals(_map?.Path, path, StringComparison.OrdinalIgnoreCase)) return;
+            await LoadMapPathAsync(path);
         }
-        if (e.Node?.Tag is not string path) return; // group nodes have no Tag
-        if (string.Equals(_map?.Path, path, StringComparison.OrdinalIgnoreCase)) return;
-        await LoadMapPathAsync(path);
+        catch (Exception ex)
+        {
+            AppLog.Warn("MapTreeSelected", ex);
+            SetStatus($"Fehler beim Laden: {ex.Message}");
+        }
     }
 
     private async Task LoadMapPathAsync(string path)

@@ -244,7 +244,19 @@ namespace SoD2MapViewer;
     private (float X, float Y) PosOf(int index)
     {
         if (_displayPositions != null && index >= 0 && index < _displayPositions.Count)
-            return _displayPositions[index];
+        {
+            var p = _displayPositions[index];
+            if (float.IsFinite(p.X) && float.IsFinite(p.Y))
+                return p;
+            // Deterministic fallback: non-finite overlay coords must not leak into GDI+ paint.
+            if (index >= 0 && index < Objects.Count)
+            {
+                var obj = Objects[index];
+                if (float.IsFinite(obj.X) && float.IsFinite(obj.Y))
+                    return (obj.X, obj.Y);
+            }
+            return (_center.X, _center.Y);
+        }
         var o = Objects[index];
         return (o.X, o.Y);
     }

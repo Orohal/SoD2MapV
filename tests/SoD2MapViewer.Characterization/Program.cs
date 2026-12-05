@@ -995,6 +995,7 @@ internal static class Program
         RegionEditRouterChecks();
         RegionDisplayPlannerChecks();
         RegionGridCapChecks();
+        RegionStabilityPlannerChecks();
         PlayerMapLocatorContainmentChecks();
         PlayerStartupPlannerChecks();
         Player3DMarkerPlannerChecks();
@@ -3174,6 +3175,76 @@ internal static class Program
             capCustom.Limit == 10 && capCustom.TotalCount == 25 && capCustom.DisplayedCount == 10
             && capCustom.Status == expectedCustom,
             $"limit={capCustom.Limit} total={capCustom.TotalCount} displayed={capCustom.DisplayedCount} status='{capCustom.Status}' expected='{expectedCustom}'");
+    }
+
+    private static void RegionStabilityPlannerChecks()
+    {
+        Console.WriteLine("RegionStabilityPlanner (pure semantics):");
+
+        static MapObject Obj(string name) => new MapObject { Name = name };
+        static CompositeObjectView View(MapObject obj, float worldX, float worldY)
+            => new CompositeObjectView(obj, "/maps/T.umap", "T", worldX, worldY, false);
+
+        // 1. regionMode=true, cancelled=false, disposed=false, loadInProgress=false, 2 gültige Views
+        var ok = RegionStabilityPlanner.Evaluate(
+            regionMode: true, cancelled: false, disposed: false, loadInProgress: false,
+            new List<CompositeObjectView> { View(Obj("A"), 1f, 2f), View(Obj("B"), 3f, 4f) });
+        Check("RegionStabilityPlanner active region, 2 finite views -> publish allowed, skipped 0, empty status",
+            ok.PublishAllowed && ok.SkippedNonFinite == 0 && ok.Status == string.Empty,
+            $"publish={ok.PublishAllowed} skipped={ok.SkippedNonFinite} status='{ok.Status}'");
+
+        // 2. regionMode=false -> PublishAllowed=false.
+        var notRegion = RegionStabilityPlanner.Evaluate(
+            regionMode: false, cancelled: false, disposed: false, loadInProgress: false,
+            new List<CompositeObjectView> { View(Obj("A"), 1f, 2f) });
+        Check("RegionStabilityPlanner regionMode=false -> publish blocked",
+            !notRegion.PublishAllowed,
+            $"publish={notRegion.PublishAllowed} skipped={notRegion.SkippedNonFinite} status='{notRegion.Status}'");
+
+        // 3. cancelled=true -> false.
+        var cancelled = RegionStabilityPlanner.Evaluate(
+            regionMode: true, cancelled: true, disposed: false, loadInProgress: false,
+            new List<CompositeObjectView> { View(Obj("A"), 1f, 2f) });
+        Check("RegionStabilityPlanner cancelled=true -> publish blocked",
+            !cancelled.PublishAllowed,
+            $"publish={cancelled.PublishAllowed}");
+
+        // 4. disposed=true -> false.
+        var disposed = RegionStabilityPlanner.Evaluate(
+            regionMode: true, cancelled: false, disposed: true, loadInProgress: false,
+            new List<CompositeObjectView> { View(Obj("A"), 1f, 2f) });
+        Check("RegionStabilityPlanner disposed=true -> publish blocked",
+            !disposed.PublishAllowed,
+            $"publish={disposed.PublishAllowed}");
+
+        // 5. loadInProgress=true -> false.
+        var inProgress = RegionStabilityPlanner.Evaluate(
+            regionMode: true, cancelled: false, disposed: false, loadInProgress: true,
+            new List<CompositeObjectView> { View(Obj("A"), 1f, 2f) });
+        Check("RegionStabilityPlanner loadInProgress=true -> publish blocked",
+            !inProgress.PublishAllowed,
+            $"publish={inProgress.PublishAllowed}");
+
+        // 6. 3 Views, 1 mit NaN -> Skipped=1, Status enthält „1“.
+        var withNaN = RegionStabilityPlanner.Evaluate(
+            regionMode: true, cancelled: false, disposed: false, loadInProgress: false,
+            new List<CompositeObjectView>
+            {
+                View(Obj("A"), 1f, 2f),
+                View(Obj("B"), float.NaN, 4f),
+                View(Obj("C"), 5f, 6f),
+            });
+        Check("RegionStabilityPlanner 3 views with 1 NaN -> skipped 1, status contains '1'",
+            withNaN.PublishAllowed && withNaN.SkippedNonFinite == 1 && withNaN.Status.Contains("1"),
+            $"publish={withNaN.PublishAllowed} skipped={withNaN.SkippedNonFinite} status='{withNaN.Status}'");
+
+        // 7. null Views -> Skipped=0, Status leer, PublishAllowed korrekt.
+        var nullViews = RegionStabilityPlanner.Evaluate(
+            regionMode: true, cancelled: false, disposed: false, loadInProgress: false,
+            null);
+        Check("RegionStabilityPlanner null views -> skipped 0, empty status, publish allowed by flags",
+            nullViews.PublishAllowed && nullViews.SkippedNonFinite == 0 && nullViews.Status == string.Empty,
+            $"publish={nullViews.PublishAllowed} skipped={nullViews.SkippedNonFinite} status='{nullViews.Status}'");
     }
 }
 

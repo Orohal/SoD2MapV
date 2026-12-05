@@ -10,6 +10,7 @@ namespace SoD2MapViewer;
 public sealed partial class MainForm
 {
     private bool _regionMode;
+    private bool _regionLoadInProgress;
     private RegionMapPlan? _regionPlan;
     private RegionCompositePlan? _regionComposite;
     private RegionDisplayPlan? _regionDisplay;
@@ -21,8 +22,21 @@ public sealed partial class MainForm
     private void InitRegionToolbar()
     {
         _chkWholeRegion = UiTheme.Check(L10n.T("toolbar.wholeRegion", "Ganze Region"));
-        _chkWholeRegion.CheckedChanged += async (s, e) => await WholeRegionToggledAsync();
+        _chkWholeRegion.CheckedChanged += WholeRegionCheckedChanged;
         _tips.SetToolTip(_chkWholeRegion, "Alle Basis-Tiles der Region anzeigen; Bearbeitung wird auf das Quell-Tile geleitet");
+    }
+
+    private async void WholeRegionCheckedChanged(object? sender, EventArgs e)
+    {
+        try
+        {
+            await WholeRegionToggledAsync();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("WholeRegionToggle", ex);
+            SetStatus($"Regionsansicht-Fehler: {ex.Message}");
+        }
     }
 
     private async Task HandleRegionNodeAsync(string regionKey)
@@ -47,22 +61,33 @@ public sealed partial class MainForm
 
     private async Task WholeRegionToggledAsync()
     {
-        _regionMode = _chkWholeRegion.Checked;
-        if (_regionMode)
+        try
         {
-            if (_mapTree.SelectedNode?.Tag is string rtag && rtag.StartsWith("region:", StringComparison.Ordinal))
-                await LoadRegionComposite(rtag["region:".Length..]);
-            else
-                SetStatus("Regionsansicht: bitte einen Regionsknoten ausw�hlen.");
-            return;
-        }
+            _regionMode = _chkWholeRegion.Checked;
+            if (_regionMode)
+            {
+                if (_mapTree.SelectedNode?.Tag is string rtag && rtag.StartsWith("region:", StringComparison.Ordinal))
+                    await LoadRegionComposite(rtag["region:".Length..]);
+                else
+                    SetStatus("Regionsansicht: bitte einen Regionsknoten auswählen.");
+                return;
+            }
 
-        ClearRegionDisplayState();
-        ApplyFilter();
+            if (_regionLoadInProgress)
+                _regionLoadCoordinator.Cancel();
+            ClearRegionDisplayState();
+            ApplyFilter();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("WholeRegionToggle", ex);
+            SetStatus($"Regionsansicht-Fehler: {ex.Message}");
+        }
     }
 
     private async Task LoadRegionComposite(string regionKey)
     {
+        _regionLoadInProgress = true;
         try
         {
             var plan = RegionMapPlanner.Build(regionKey, _loader.MapPaths, includeLods: false);
@@ -111,13 +136,21 @@ public sealed partial class MainForm
             _regionComposite = RegionCompositePlanner.Build(plan, pairs, selectedRefs);
             var display = RegionDisplayPlanner.Build(_regionComposite);
 
+            var policy = RegionStabilityPlanner.Evaluate(_regionMode, outcome.Cancelled, IsDisposed, false, display.Objects);
+            if (!policy.PublishAllowed)
+                return;
+
             string? gridStatus = null;
             _routingRegionSelection = true;
             try
             {
-                _visible = display.Objects.Select(v => v.Object).ToList();
+                var usable = display.Objects
+                    .Where(v => v != null && float.IsFinite(v.WorldX) && float.IsFinite(v.WorldY))
+                    .ToList();
+                _visible = usable.Select(v => v.Object).ToList();
                 gridStatus = BindVisible(_visible, RegionGridCapPlanner.DefaultLimit);
-                _canvas.SetDisplayPositions(display.Objects.Select(v => (v.WorldX, v.WorldY)).ToList());
+                _canvas.SetDisplayPositions(usable.Select(v => (v.WorldX, v.WorldY)).ToList());
+                _canvas.Fit();
                 _canvas.EditingEnabled = false; // composite is routed overview; no cross-tile patching
                 _regionDisplay = display;
             }
@@ -129,7 +162,8 @@ public sealed partial class MainForm
             var warnText = loadWarnings.Count > 0 ? $" Warnungen: {loadWarnings.Count}." : string.Empty;
             var planWarn = _regionDisplay.Warnings.Count > 0 ? $" Plan-Hinweise: {_regionDisplay.Warnings.Count}." : string.Empty;
             var gridText = string.IsNullOrEmpty(gridStatus) ? string.Empty : $"{gridStatus}. ";
-            SetStatus($"Region '{plan.RegionDisplay}': {gridText}{_regionDisplay.Objects.Count} Objekt(e) aus {_regionModels.Count}/{plan.Tiles.Count} Tile(s).{warnText}{planWarn} Bearbeitung wird auf Quell-Tile geleitet.");
+            var policyText = string.IsNullOrEmpty(policy.Status) ? string.Empty : $" {policy.Status}";
+            SetStatus($"Region '{plan.RegionDisplay}': {gridText}{_regionDisplay.Objects.Count} Objekt(e) aus {_regionModels.Count}/{plan.Tiles.Count} Tile(s).{warnText}{planWarn}{policyText} Bearbeitung wird auf Quell-Tile geleitet.");
         }
         catch (Exception ex)
         {
@@ -137,6 +171,7 @@ public sealed partial class MainForm
         }
         finally
         {
+            _regionLoadInProgress = false;
             if (!IsDisposed)
             {
                 _mapTree.Enabled = true;
@@ -244,7 +279,10 @@ public sealed partial class MainForm
 
     private void ApplyRegionFilter()
     {
-        var all = _regionDisplay!.Objects.Select(v => v.Object).ToList();
+        var all = _regionDisplay!.Objects
+            .Where(v => v != null && float.IsFinite(v.WorldX) && float.IsFinite(v.WorldY))
+            .Select(v => v.Object)
+            .ToList();
         var result = ObjectFilterQuery.Apply(
             all,
             _search.Text,
@@ -257,6 +295,7 @@ public sealed partial class MainForm
         foreach (var v in _regionDisplay.Objects)
         {
             if (v?.Object == null) continue;
+            if (!float.IsFinite(v.WorldX) || !float.IsFinite(v.WorldY)) continue;
             if (!posByObj.ContainsKey(v.Object))
                 posByObj[v.Object] = (v.WorldX, v.WorldY);
         }
@@ -264,6 +303,7 @@ public sealed partial class MainForm
         foreach (var o in _visible)
             pos.Add(posByObj.TryGetValue(o, out var p) ? p : (o.X, o.Y));
         _canvas.SetDisplayPositions(pos);
+        _canvas.Fit();
         _canvas.EditingEnabled = false;
     }
 }

@@ -15,6 +15,8 @@ public sealed class RegionTileLoadCoordinator
     private CancellationTokenSource? _cts;
     private int _sequence;
 
+    public void Cancel() => _cts?.Cancel();
+
     public async Task<RegionTileLoadOutcome> RunAsync(
         IReadOnlyList<string> paths,
         Func<string, CancellationToken, Task<MapModel>> load,

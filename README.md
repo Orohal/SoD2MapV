@@ -86,7 +86,7 @@ auch manuell prüfen und die Release-Seite im Browser öffnen.
   und SelfTest (49 Checks). Fehlschlag blockiert den Merge.
 - **`.github/workflows/refactor-gate.yml`** — bei PRs mit Änderungen an `app/*.cs`,
   `app/SoD2MapViewer.csproj`, den Testprojekten oder den Workflows (sowie manuell):
-  Build, SelfTest (49 Checks) und die 246 Characterization-Checks. Zusätzlich wird
+  Build, SelfTest (49 Checks) und die 253 Characterization-Checks. Zusätzlich wird
   geprüft, dass die extrahierten Services WinForms-frei bleiben und `MainForm.cs`
   die Baseline von 1962 Zeilen nicht überschreitet. Siehe
   [Architecture-Refactor.md](docs/Architecture-Refactor.md).
