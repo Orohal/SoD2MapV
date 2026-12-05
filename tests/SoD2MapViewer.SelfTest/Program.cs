@@ -169,6 +169,26 @@ internal static class Program
         Check("exported delete remains export candidate",
             controller.Model!.Objects.Any(o => o.Deleted));
 
+        var lifecycleModel = new MapModel { Path = "lifecycle.umap", Objects = new List<MapObject> { a } };
+        var lifecycleController = new MapEditController();
+        lifecycleController.SetModel(lifecycleModel);
+        lifecycleController.SetVisible(lifecycleModel.Objects);
+
+        var newObj = new MapObject { Name = "NewObj", X = 1f, Y = 2f, Z = 3f, QW = 1f, SX = 1f, SY = 1f, SZ = 1f };
+        var addRes = lifecycleController.CommitAdd(new[] { newObj });
+        Check("add committed", addRes.Count == 1 && lifecycleModel.Objects.Contains(newObj) && lifecycleController.UndoDepth == 1);
+        lifecycleController.Undo();
+        Check("undo removes added object", !lifecycleModel.Objects.Contains(newObj) && lifecycleController.CanRedo);
+        lifecycleController.Redo();
+        Check("redo re-adds object", lifecycleModel.Objects.Contains(newObj));
+
+        var remRes = lifecycleController.CommitRemove(new[] { newObj });
+        Check("remove committed", remRes.Count == 1 && !lifecycleModel.Objects.Contains(newObj) && lifecycleController.UndoDepth == 2);
+        lifecycleController.Undo();
+        Check("undo restores removed object", lifecycleModel.Objects.Contains(newObj));
+        lifecycleController.Redo();
+        Check("redo removes object again", !lifecycleModel.Objects.Contains(newObj));
+
         var c = new MapObject { Name = "C", X = 1f, Y = 2f, Z = 3f, QW = 1f, SX = 1f, SY = 1f, SZ = 1f };
         var cModel = new MapModel { Path = "rotate-scale.umap", Objects = new List<MapObject> { c } };
         var cController = new MapEditController();

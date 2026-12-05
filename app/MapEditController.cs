@@ -19,7 +19,7 @@ public enum MapEditMode
 /// </summary>
 public sealed class MapEditController
 {
-    internal sealed class TransformState
+    public sealed class TransformState
     {
         public MapObject Object = null!;
         public float X, Y, Z;
@@ -43,13 +43,6 @@ public sealed class MapEditController
             Object.SX = SX; Object.SY = SY; Object.SZ = SZ;
             Object.Deleted = Deleted;
         }
-    }
-
-    private sealed class EditCommand
-    {
-        public List<(TransformState Before, TransformState After)> Items = new();
-        public string Kind = "";
-        public string Detail = "";
     }
 
     public sealed class EditResult
@@ -104,8 +97,8 @@ public sealed class MapEditController
         }
     }
 
-    private readonly Stack<EditCommand> _undo = new();
-    private readonly Stack<EditCommand> _redo = new();
+    private readonly Stack<IEditCommand> _undo = new();
+    private readonly Stack<IEditCommand> _redo = new();
     private readonly Dictionary<MapObject, TransformState> _baseline = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<MapObject> _selection = new(ReferenceEqualityComparer.Instance);
 
@@ -320,10 +313,60 @@ public sealed class MapEditController
         return Commit("delete", detail, items);
     }
 
+    public EditResult CommitAdd(IEnumerable<MapObject> objects)
+    {
+        var list = (objects ?? Enumerable.Empty<MapObject>()).Where(o => o is not null).Distinct().ToList();
+        if (list.Count == 0) return new EditResult();
+        foreach (var o in list) AddObjectToModel(o);
+        var detail = list.Count == 1 ? list[0].Name : $"{list.Count} Objekt(e) hinzugefügt";
+        var cmd = new ObjectLifecycleEditCommand { Kind = "add", Detail = detail, Objects = list, IsAdd = true };
+        _undo.Push(cmd);
+        _redo.Clear();
+        RefreshFlags();
+        History?.Invoke("add", detail);
+        RaiseState();
+        RaiseUndoRedo();
+        return new EditResult { Kind = "add", Detail = detail, Count = list.Count };
+    }
+
+    public EditResult CommitRemove(IEnumerable<MapObject> objects)
+    {
+        if (_model is null) return new EditResult();
+        var list = (objects ?? Enumerable.Empty<MapObject>())
+            .Where(o => o is not null && _model.Objects.Contains(o))
+            .Distinct()
+            .ToList();
+        if (list.Count == 0) return new EditResult();
+        foreach (var o in list) RemoveObjectFromModel(o);
+        var detail = list.Count == 1 ? list[0].Name : $"{list.Count} Objekt(e) entfernt";
+        var cmd = new ObjectLifecycleEditCommand { Kind = "remove", Detail = detail, Objects = list, IsAdd = false };
+        _undo.Push(cmd);
+        _redo.Clear();
+        RefreshFlags();
+        History?.Invoke("remove", detail);
+        RaiseState();
+        RaiseUndoRedo();
+        return new EditResult { Kind = "remove", Detail = detail, Count = list.Count };
+    }
+
+    internal void AddObjectToModel(MapObject o)
+    {
+        if (_model is null || o is null) return;
+        if (!_model.Objects.Contains(o)) _model.Objects.Add(o);
+        if (!_baseline.ContainsKey(o)) _baseline[o] = TransformState.From(o);
+    }
+
+    internal void RemoveObjectFromModel(MapObject o)
+    {
+        if (_model is null || o is null) return;
+        _model.Objects.Remove(o);
+        _baseline.Remove(o);
+    }
+
     private EditResult Commit(string kind, string detail, IReadOnlyList<(TransformState Before, TransformState After)> items)
     {
         if (items.Count == 0) return new EditResult();
-        _undo.Push(new EditCommand { Kind = kind, Detail = detail, Items = items.ToList() });
+        _undo.Push(new TransformEditCommand { Kind = kind, Detail = detail, Items = items.ToList() });
         _redo.Clear();
         RefreshFlags();
         History?.Invoke(kind, detail);
@@ -360,28 +403,26 @@ public sealed class MapEditController
     {
         if (_undo.Count == 0) return null;
         var cmd = _undo.Pop();
-        foreach (var item in cmd.Items)
-            item.Before.Apply();
+        cmd.ApplyBefore(this);
         _redo.Push(cmd);
         RefreshFlags();
         History?.Invoke("undo", cmd.Detail);
         RaiseState();
         RaiseUndoRedo();
-        return new EditResult { Kind = "undo", Detail = cmd.Detail, Count = cmd.Items.Count };
+        return new EditResult { Kind = "undo", Detail = cmd.Detail, Count = cmd.Count };
     }
 
     public EditResult? Redo()
     {
         if (_redo.Count == 0) return null;
         var cmd = _redo.Pop();
-        foreach (var item in cmd.Items)
-            item.After.Apply();
+        cmd.ApplyAfter(this);
         _undo.Push(cmd);
         RefreshFlags();
         History?.Invoke("redo", cmd.Detail);
         RaiseState();
         RaiseUndoRedo();
-        return new EditResult { Kind = "redo", Detail = cmd.Detail, Count = cmd.Items.Count };
+        return new EditResult { Kind = "redo", Detail = cmd.Detail, Count = cmd.Count };
     }
 
     /// <summary>
