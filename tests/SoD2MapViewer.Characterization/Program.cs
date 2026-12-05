@@ -783,6 +783,7 @@ internal static class Program
         TileWorldProjectorChecks();
         CrossTileSelectionMapperChecks();
         RegionCompositePlannerChecks();
+        RegionEditRouterChecks();
         RegionTileLoadCoordinatorChecks().GetAwaiter().GetResult();
     }
 
@@ -2532,4 +2533,172 @@ internal static class Program
             && float.IsPositiveInfinity(nanPlan.Objects[0].WorldY),
             $"world=({nanPlan.Objects.FirstOrDefault()?.WorldX},{nanPlan.Objects.FirstOrDefault()?.WorldY}) local=({nanObj.X},{nanObj.Y})");
     }
+    private static void RegionEditRouterChecks()
+    {
+        Console.WriteLine("RegionEditRouter (pure semantics):");
+
+        static MapObject Obj(string name, int export, int comp, bool deleted = false)
+            => new MapObject { Name = name, ExportIndex = export, ComponentExportIndex = comp, Deleted = deleted };
+
+        static CompositeObjectView View(MapObject obj, string tilePath, string tileName, bool selected)
+            => new CompositeObjectView(obj, tilePath, tileName, 0f, 0f, selected);
+
+        static RegionCompositePlan Plan(params CompositeObjectView[] views)
+            => new RegionCompositePlan(new List<CompositeObjectView>(views), new List<TileCompositeStatus>(), new List<string>());
+
+        var objA = Obj("Crate", 10, 20);
+        var tileA = "/maps/A.umap";
+        var nameA = "A_X0_Y0";
+        var byTileA = new Dictionary<string, IReadOnlyList<MapObject>>(StringComparer.OrdinalIgnoreCase)
+        {
+            [tileA] = new List<MapObject> { objA },
+        };
+
+        // 1. Ein selektiertes Objekt, sourceTileLoaded=true -> Editable, Message/Ref korrekt.
+        var r1 = RegionEditRouter.Build(Plan(View(objA, tileA, nameA, true)), byTileA, sourceTileLoaded: true);
+        Check("RegionEditRouter selected + source loaded -> Editable with correct message/ref",
+            r1.Routes.Count == 1
+            && r1.Warnings.Count == 0
+            && r1.Routes[0].Kind == EditRouteKind.Editable
+            && r1.Routes[0].TilePath == tileA
+            && r1.Routes[0].TileName == nameA
+            && ReferenceEquals(r1.Routes[0].Object, objA)
+            && r1.Routes[0].Ref.TilePath == tileA
+            && r1.Routes[0].Ref.ObjectName == "Crate"
+            && r1.Routes[0].Ref.ExportIndex == 10
+            && r1.Routes[0].Ref.ComponentExportIndex == 20
+            && r1.Routes[0].Message == "edit: Crate @ A_X0_Y0",
+            $"count={r1.Routes.Count} kind={r1.Routes.FirstOrDefault()?.Kind} msg={r1.Routes.FirstOrDefault()?.Message} warnings={string.Join("|", r1.Warnings)}");
+
+        // 2. sourceTileLoaded=false -> NeedsSourceTileLoad.
+        var r2 = RegionEditRouter.Build(Plan(View(objA, tileA, nameA, true)), byTileA, sourceTileLoaded: false);
+        Check("RegionEditRouter source not loaded -> NeedsSourceTileLoad",
+            r2.Routes.Count == 1
+            && r2.Routes[0].Kind == EditRouteKind.NeedsSourceTileLoad
+            && r2.Routes[0].Message == "load source tile A_X0_Y0 to edit Crate"
+            && r2.Warnings.Count == 0,
+            $"kind={r2.Routes.FirstOrDefault()?.Kind} msg={r2.Routes.FirstOrDefault()?.Message} warnings={string.Join("|", r2.Warnings)}");
+
+        // 3. Deleted -> Blocked (auch bei loaded=true), Vorrang vor Editable.
+        var deleted = Obj("Crate", 10, 20, deleted: true);
+        var r3 = RegionEditRouter.Build(Plan(View(deleted, tileA, nameA, true)), byTileA, sourceTileLoaded: true);
+        Check("RegionEditRouter deleted -> Blocked even when loaded (priority over Editable)",
+            r3.Routes.Count == 1
+            && r3.Routes[0].Kind == EditRouteKind.Blocked
+            && r3.Routes[0].Message == "deleted object cannot be edited"
+            && r3.Routes[0].Ref.ObjectName == "Crate"
+            && r3.Routes[0].Ref.ExportIndex == 10
+            && r3.Routes[0].Ref.ComponentExportIndex == 20,
+            $"kind={r3.Routes.FirstOrDefault()?.Kind} msg={r3.Routes.FirstOrDefault()?.Message}");
+
+        // 4. Zwei selektierte Objekte in verschiedenen Tiles -> 2 Routes in Composite-Reihenfolge, TilePath korrekt.
+        var objB = Obj("Lamp", 30, 31);
+        var tileB = "/maps/B.umap";
+        var nameB = "B_X1_Y0";
+        var byTileAB = new Dictionary<string, IReadOnlyList<MapObject>>(StringComparer.OrdinalIgnoreCase)
+        {
+            [tileA] = new List<MapObject> { objA },
+            [tileB] = new List<MapObject> { objB },
+        };
+        var r4 = RegionEditRouter.Build(
+            Plan(View(objA, tileA, nameA, true), View(objB, tileB, nameB, true)),
+            byTileAB,
+            sourceTileLoaded: true);
+        Check("RegionEditRouter two selected objects in different tiles -> 2 routes in composite order",
+            r4.Routes.Count == 2
+            && ReferenceEquals(r4.Routes[0].Object, objA)
+            && ReferenceEquals(r4.Routes[1].Object, objB)
+            && r4.Routes[0].TilePath == tileA
+            && r4.Routes[1].TilePath == tileB
+            && r4.Routes[0].Kind == EditRouteKind.Editable
+            && r4.Routes[1].Kind == EditRouteKind.Editable,
+            $"count={r4.Routes.Count} paths={string.Join(",", r4.Routes.Select(x => x.TilePath))}");
+
+        // 5. Nicht-selektierte Objekte -> keine Route.
+        var r5 = RegionEditRouter.Build(
+            Plan(View(objA, tileA, nameA, false), View(objB, tileB, nameB, false)),
+            byTileAB,
+            sourceTileLoaded: true);
+        Check("RegionEditRouter non-selected objects -> no routes",
+            r5.Routes.Count == 0 && r5.Warnings.Count == 0,
+            $"routes={r5.Routes.Count} warnings={r5.Warnings.Count}");
+
+        // 6. Kein Treffer in objectsByTile -> Warning "source tile missing: ...".
+        var missingTile = "/maps/Missing.umap";
+        var r6 = RegionEditRouter.Build(
+            Plan(View(objA, missingTile, "Missing", true)),
+            new Dictionary<string, IReadOnlyList<MapObject>>(StringComparer.OrdinalIgnoreCase),
+            sourceTileLoaded: true);
+        Check("RegionEditRouter missing source tile -> warning and NeedsSourceTileLoad route",
+            r6.Routes.Count == 1
+            && r6.Routes[0].Kind == EditRouteKind.NeedsSourceTileLoad
+            && r6.Routes[0].TilePath == missingTile
+            && r6.Warnings.Count == 1
+            && r6.Warnings[0] == "source tile missing: /maps/Missing.umap",
+            $"kind={r6.Routes.FirstOrDefault()?.Kind} warnings={string.Join("|", r6.Warnings)}");
+
+        // 7. Leere/null composite -> leerer Plan.
+        var r7Null = RegionEditRouter.Build(null, byTileA, sourceTileLoaded: true);
+        var r7Empty = RegionEditRouter.Build(
+            new RegionCompositePlan(new List<CompositeObjectView>(), new List<TileCompositeStatus>(), new List<string>()),
+            byTileA,
+            sourceTileLoaded: true);
+        var r7NullDict = RegionEditRouter.Build(Plan(View(objA, tileA, nameA, true)), null, sourceTileLoaded: true);
+        Check("RegionEditRouter null/empty composite or null objectsByTile -> empty plan",
+            r7Null.Routes.Count == 0 && r7Null.Warnings.Count == 0
+            && r7Empty.Routes.Count == 0 && r7Empty.Warnings.Count == 0
+            && r7NullDict.Routes.Count == 0 && r7NullDict.Warnings.Count == 0,
+            $"null=({r7Null.Routes.Count},{r7Null.Warnings.Count}) empty=({r7Empty.Routes.Count},{r7Empty.Warnings.Count}) nullDict=({r7NullDict.Routes.Count},{r7NullDict.Warnings.Count})");
+
+        // 8. Ref-Felder (Name/ExportIndex/ComponentExportIndex/TilePath) exakt aus dem View.
+        var objRef = Obj("Renamed Thing", 77, 88);
+        var r8 = RegionEditRouter.Build(Plan(View(objRef, "/maps/Ref.umap", "RefTile", true)),
+            new Dictionary<string, IReadOnlyList<MapObject>>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["/maps/Ref.umap"] = new List<MapObject> { objRef },
+            },
+            sourceTileLoaded: true);
+        Check("RegionEditRouter ref fields exact from view/object",
+            r8.Routes.Count == 1
+            && r8.Routes[0].Ref.TilePath == "/maps/Ref.umap"
+            && r8.Routes[0].Ref.ObjectName == "Renamed Thing"
+            && r8.Routes[0].Ref.ExportIndex == 77
+            && r8.Routes[0].Ref.ComponentExportIndex == 88,
+            $"ref={r8.Routes.FirstOrDefault()?.Ref}");
+
+        // 9. Determinismus: gleicher Input zweimal -> gleiche Routes.
+        var detPlan = Plan(View(objA, tileA, nameA, true), View(objB, tileB, nameB, true));
+        var det1 = RegionEditRouter.Build(detPlan, byTileAB, sourceTileLoaded: true);
+        var det2 = RegionEditRouter.Build(detPlan, byTileAB, sourceTileLoaded: true);
+        static string DescribeRoutes(EditRoutePlan p) =>
+            string.Join(";", p.Routes.Select(r => $"{r.Kind}|{r.TilePath}|{r.TileName}|{r.Object.Name}|{r.Ref.TilePath}|{r.Ref.ObjectName}|{r.Ref.ExportIndex}|{r.Ref.ComponentExportIndex}|{r.Message}"))
+            + "||" + string.Join(";", p.Warnings);
+        Check("RegionEditRouter deterministic: same input twice -> same routes/warnings",
+            DescribeRoutes(det1) == DescribeRoutes(det2)
+            && det1.Routes.Count == 2,
+            $"eq={DescribeRoutes(det1) == DescribeRoutes(det2)} d1={DescribeRoutes(det1)}");
+
+        // 10. Blocked bei gelöschtem Objekt in Tile B lässt Route für Tile A unberührt (gemischter Fall).
+        var deletedB = Obj("Broken", 40, 41, deleted: true);
+        var byTileABDel = new Dictionary<string, IReadOnlyList<MapObject>>(StringComparer.OrdinalIgnoreCase)
+        {
+            [tileA] = new List<MapObject> { objA },
+            [tileB] = new List<MapObject> { deletedB },
+        };
+        var r10 = RegionEditRouter.Build(
+            Plan(View(objA, tileA, nameA, true), View(deletedB, tileB, nameB, true)),
+            byTileABDel,
+            sourceTileLoaded: true);
+        Check("RegionEditRouter mixed case: deleted in tile B does not affect tile A route",
+            r10.Routes.Count == 2
+            && r10.Routes[0].Kind == EditRouteKind.Editable
+            && ReferenceEquals(r10.Routes[0].Object, objA)
+            && r10.Routes[0].TilePath == tileA
+            && r10.Routes[1].Kind == EditRouteKind.Blocked
+            && ReferenceEquals(r10.Routes[1].Object, deletedB)
+            && r10.Routes[1].TilePath == tileB
+            && r10.Routes[1].Message == "deleted object cannot be edited",
+            $"r0={r10.Routes.ElementAtOrDefault(0)?.Kind}/{r10.Routes.ElementAtOrDefault(0)?.TilePath} r1={r10.Routes.ElementAtOrDefault(1)?.Kind}/{r10.Routes.ElementAtOrDefault(1)?.TilePath}");
+    }
 }
+
