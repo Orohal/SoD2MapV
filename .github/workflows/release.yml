@@ -59,8 +59,11 @@ jobs:
       - name: Build (Release)
         run: dotnet build app/SoD2MapViewer.csproj -c Release --nologo
 
-      - name: SelfTest (Gate)
+      - name: SelfTest
         run: dotnet run --project tests/SoD2MapViewer.SelfTest/SelfTest.csproj -c Release --no-launch-profile
+
+      - name: Characterization (golden master)
+        run: dotnet run --project tests/SoD2MapViewer.Characterization/Characterization.csproj -c Release --no-launch-profile
 
       - name: Paketieren (ohne PDB) + SHA256
         shell: pwsh

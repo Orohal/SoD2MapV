@@ -15,24 +15,32 @@ on:
     paths:
       - 'app/MainForm.cs'
       - 'app/*.cs'
+      - 'app/Scene3D/**'
+      - 'app/lang_*.json'
       - 'app/SoD2MapViewer.csproj'
       - 'app/AssemblyInfo.cs'
       - 'app/SessionState.cs'
       - 'tests/SoD2MapViewer.Characterization/**'
       - 'tests/SoD2MapViewer.SelfTest/**'
+      - 'docs/**'
       - '.github/workflows/refactor-gate.yml'
       - '.github/workflows/ci.yml'
+      - '.github/workflows/release.yml'
   pull_request:
     paths:
       - 'app/MainForm.cs'
       - 'app/*.cs'
+      - 'app/Scene3D/**'
+      - 'app/lang_*.json'
       - 'app/SoD2MapViewer.csproj'
       - 'app/AssemblyInfo.cs'
       - 'app/SessionState.cs'
       - 'tests/SoD2MapViewer.Characterization/**'
       - 'tests/SoD2MapViewer.SelfTest/**'
+      - 'docs/**'
       - '.github/workflows/refactor-gate.yml'
       - '.github/workflows/ci.yml'
+      - '.github/workflows/release.yml'
 
 permissions:
   contents: read

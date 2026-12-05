@@ -3,7 +3,7 @@
 **SoD2MapV** is a native Windows map viewer and editor for *State of Decay 2* (Unreal Engine 4). It reads all 890 game maps from the game's PAK archives without an AES key, displays them top-down, lets you edit objects, and exports your changes as a custom `.pak` mod. It also injects vehicles and items into live savegames.
 
 - **GitHub:** https://github.com/Orohal/SoD2MapV
-- **Latest release:** [v0.7.3](https://github.com/Orohal/SoD2MapV/releases/latest)
+- **Latest release:** [v0.7.6](https://github.com/Orohal/SoD2MapV/releases/latest)
 - **License:** MIT
 
 ## Pages

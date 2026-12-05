@@ -162,9 +162,9 @@ Der Refactor-Stand wurde als neuer main-Baseline akzeptiert.
 **Bekannte Restrisiken:** keine volle WinForms-UI-Integrationstestung; Export-Datei-I/O im Orchestrator-Test über Ports gemockt; 890-Map-Smoke nur opt-in mit lokalem Spieleverzeichnis; Refactor-Gate WinForms-Check ist regex-basiert.
 
 
-## Zwischenstand (05.12.2026): Lesart A — reine Bausteine fertig
+## Zwischenstand (05.12.2026, historischer Checkpoint): Lesart A — reine Bausteine fertig
 
-Der Stand wurde nach dem Release `v0.7.5` (`c9a4314`) fortgeschrieben. **Es ist kein neues Release erstellt worden.**
+Der Stand wurde nach dem Release `v0.7.5` (`c9a4314`) fortgeschrieben. **Es ist kein neues Release erstellt worden.** Die folgenden Zahlen sind der Stand dieses Checkpoints (historisch).
 
 - **HEAD:** `597b8ba` (`refactor: add RegionEditRouter (Lesart A, pure)`)
 - **Commits seit Release:** `b73629e` (WASD/Z-Nudge + Site-Fit-Zoom), `9811cdf` (opt-in WholeMap-3D), `3ac2193` (budgetierte Scene-Expansion), `cb78a8f` (pure Planer), `0f41a25` (`RegionCompositePlanner`), `40c2a39` (`RegionTileLoadCoordinator`), `597b8ba` (`RegionEditRouter`)

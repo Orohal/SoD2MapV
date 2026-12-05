@@ -4,7 +4,7 @@ Nativer Windows-Map-Viewer/-Editor für **State of Decay 2** (UE4) — C# / WinF
 
 <a href="https://www.buymeacoffee.com/Orohal" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" style="height: 60px !important;width: 217px !important;" ></a>
 
-**Aktueller Stand: [v0.7.4](https://github.com/Orohal/SoD2MapV/releases/latest)**
+**Aktueller Stand: [v0.7.6](https://github.com/Orohal/SoD2MapV/releases/latest)**
 
 | Bereich | Kernfunktionen |
 |---|---|
@@ -280,6 +280,8 @@ SoD2MapViewer.exe --injectplatformauto "<gameDir>" [savePath] [sizeM] [yawDeg] [
 <details>
 <summary><b>Repo-Status / Versionshistorie</b></summary>
 
+- **v0.7.6** - **Player-/3D-/Export-/Regions-Fixes, Auto-Fit**: Spielerposition als 3D-Marker, Auto-Auswahl der Spieler-Kachel und Wiederherstellung aus dem letzten Save; PlayerMapLocator bevorzugt die enthaltene Kachel. Gelöschte Objekte werden weit weg ausgeblendet statt per Zeroing gepatcht. Opt-in-Gesamtkarte in 3D (budgetierte Scene-Expansion) plus WASD/Z-Nudge im 3D-Viewport. Opt-in Gesamtregion-View/Edit-Routing (reine Multi-Tile-Planer), Region-Grid auf 5000 Zeilen begrenzt, Whole-Region-Load stabilisiert. Hintergrund-Auto-Fit-Kalibrierung (gewichtete Actor-Anker).
+- **v0.7.5** - **Code-Refaktor/Baseline**: MainForm-Logik in WinForms-freie Services ausgelagert (Extraktions-PR #1), Characterization-/Refactor-Gate-Baseline gehärtet und dokumentiert; kein Verhaltensumbau.
 - **v0.7.4** - **3D-Mesh-Ansicht als Standard**: Der schaltbare 3D-Viewport zeigt jetzt immer echte Spiele-Meshes; die reine Marker-Ansicht und der Umschalter **„3D: Spiele-Meshes"** entfallen. Etwa 90 % der Meshes werden angezeigt (solide Static Meshes, Terrain als Bezugspunkt); die Unmasse an „körperlosen" Actoren sprengt jedoch den Rahmen und bleibt deshalb bewusst in der 2D-Ansicht. Neutrales Material, korrekte Instanz-Strides, stabiler Zoom/Fokus/Picking und ein kamera-folgendes Grid. 2D-Editor und Export unverändert; 44/44 SelfTests bestanden.
 - **v0.7.3** - **3D-Viewport + gemeinsamer Edit-Controller**: Zusätzlicher, schaltbarer 3D-Viewport neben der 2D-Karte mit gemeinsamer Auswahl, Undo/Redo, History, Export-Baseline und stabilen Objektreferenzen. Kamera mit Orbit/Pan/Zoom/Fit, Auswahl-Picking und Move-/Rotate-/Scale-Gizmo; Live-Vorschau in 2D, 3D und Grid. Standardansicht sind klare Editor-Marker in Kategoriefarben; experimentelle Spiele-Meshes sind optional und als TODO erfasst. Site-Auswahl synchronisiert jetzt Grid, 2D und 3D. Enthalten sind außerdem Frustum Culling, GPU-Picking mit CPU-Fallback, GL-Recovery, Prefab-/Instanz-/Landschafts-Extraktion, Doku/DE-EN-Lokalisierung sowie QA über 889 Karten und einen Kartenwechsel-Stresstest.
 - **v0.7.2** - **Update-Prüfung + Audit-Fixes**: Neuer Dialog **„Update?"** in der Toolbar — prüft den neuesten GitHub-Release (HTTPS, 4 s Timeout, ohne Download/Self-Replace) und zeigt Version + Release-Link. Checkbox **„Beim Start nach Updates suchen"** (in `session.json`, Default an); bei Offline oder aktueller Version bleibt es still. Zusätzlich aus zwei Audits: atomare Savegame-/Session-Schreibvorgänge mit Backup und Rollback, Patch-Fehler als Dialog statt Statuslog, Overlay-Threading auf `std::atomic`, TOCTOU-freier Speicher-Scan, konsistente CLI-Fehlercodes, PerMonitorV2-DPI, Debug-Logging statt stiller Catcher, SelfTest-Projekt (19 Checks) und diverse Performance-/AufräumFixes.

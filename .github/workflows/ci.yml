@@ -30,8 +30,11 @@ jobs:
       - name: Build (Release)
         run: dotnet build app/SoD2MapViewer.csproj -c Release --nologo
 
-      - name: SelfTest (49 Checks)
+      - name: SelfTest
         run: dotnet run --project tests/SoD2MapViewer.SelfTest/SelfTest.csproj -c Release --no-launch-profile
+
+      - name: Characterization (golden master)
+        run: dotnet run --project tests/SoD2MapViewer.Characterization/Characterization.csproj -c Release --no-launch-profile
 
       - name: Upload build artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
