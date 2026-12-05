@@ -1,0 +1,43 @@
+name: Nightly Smoke (all maps)
+
+on:
+  schedule:
+    # 02:00 UTC daily
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+    inputs:
+      game_dir:
+        description: 'Optional game dir override (defaults to secret SOD2_GAME_DIR)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Smoke all maps
+    runs-on: windows-latest
+    # Skip entirely when no game dir is available (forks / missing secret).
+    if: ${{ secrets.SOD2_GAME_DIR != '' || inputs.game_dir != '' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build
+        run: dotnet build app/SoD2MapViewer.csproj -c Release --nologo
+      - name: Run smoke-all
+        shell: pwsh
+        env:
+          SOD2_GAME_DIR: ${{ secrets.SOD2_GAME_DIR }}
+        run: |
+          $dir = '${{ inputs.game_dir }}'
+          if ([string]::IsNullOrWhiteSpace($dir)) { $dir = $env:SOD2_GAME_DIR }
+          if ([string]::IsNullOrWhiteSpace($dir)) {
+            Write-Host "No game dir available; skipping."
+            exit 0
+          }
+          dotnet app/bin/Release/net10.0-windows/SoD2MapViewer.dll --smoke-all "$dir"
