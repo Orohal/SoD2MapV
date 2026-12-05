@@ -62,8 +62,32 @@ public static class BgCalib
     {
         try
         {
-            var path = OverridePath();
-            if (!File.Exists(path)) return;
+            var decision = ResolveOverridePath();
+            var path = decision.Path;
+            var basePath = Path.Combine(AppContext.BaseDirectory, "bgcalib_override.json");
+            if (decision.MigrateFromBaseDirectory)
+            {
+                try
+                {
+                    var json = File.ReadAllText(basePath);
+                    var dir = Path.GetDirectoryName(path);
+                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                    SafeFile.WriteAtomicText(path, json);
+                }
+                catch (Exception ex)
+                {
+                    AppLog.Warn("BgCalib.MigrateOverride", ex);
+                }
+            }
+
+            if (!File.Exists(path))
+            {
+                // Fallback: if migration failed, keep reading existing base data (do not discard).
+                if (File.Exists(basePath))
+                    path = basePath;
+                else
+                    return;
+            }
             var obj = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(path));
             foreach (var prop in obj.Properties())
             {
@@ -89,8 +113,13 @@ public static class BgCalib
         catch { }
     }
 
-    public static string OverridePath() =>
-        Path.Combine(AppContext.BaseDirectory, "bgcalib_override.json");
+    static AppDataPathDecision ResolveOverridePath()
+    {
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        return AppDataPathPlanner.Resolve(localAppData, AppContext.BaseDirectory, "bgcalib_override.json", File.Exists);
+    }
+
+    public static string OverridePath() => ResolveOverridePath().Path;
 
     public static void SetOverride(string region, double sx, double sy, double ox, double oy, string? assetName = null)
     {
@@ -110,7 +139,16 @@ public static class BgCalib
         {
             ["sx"] = sx, ["sy"] = sy, ["ox"] = ox, ["oy"] = oy,
         };
-        File.WriteAllText(path, obj.ToString(Newtonsoft.Json.Formatting.Indented));
+        try
+        {
+            var dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllText(path, obj.ToString(Newtonsoft.Json.Formatting.Indented));
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("BgCalib.SetOverride", ex);
+        }
         Regions[key] = (sx, sy, ox, oy);
     }
 

@@ -47,14 +47,46 @@ public static class FandomMaps
         -220000f, -250000f, 160000f, 110000f);
 
     static readonly Dictionary<string, (double DX, double DY)> _offsets = new(StringComparer.OrdinalIgnoreCase);
-    static string OffsetPath => Path.Combine(AppContext.BaseDirectory, "fandom_offset_override.json");
+
+    static AppDataPathDecision ResolveOffsetPath()
+    {
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        return AppDataPathPlanner.Resolve(localAppData, AppContext.BaseDirectory, "fandom_offset_override.json", File.Exists);
+    }
+
+    static string OffsetPath => ResolveOffsetPath().Path;
 
     static FandomMaps()
     {
         try
         {
-            if (!File.Exists(OffsetPath)) return;
-            var obj = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(OffsetPath));
+            var decision = ResolveOffsetPath();
+            var path = decision.Path;
+            var basePath = Path.Combine(AppContext.BaseDirectory, "fandom_offset_override.json");
+            if (decision.MigrateFromBaseDirectory)
+            {
+                try
+                {
+                    var json = File.ReadAllText(basePath);
+                    var dir = Path.GetDirectoryName(path);
+                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                    SafeFile.WriteAtomicText(path, json);
+                }
+                catch (Exception ex)
+                {
+                    AppLog.Warn("FandomMaps.MigrateOffset", ex);
+                }
+            }
+
+            if (!File.Exists(path))
+            {
+                if (File.Exists(basePath))
+                    path = basePath;
+                else
+                    return;
+            }
+
+            var obj = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(path));
             foreach (var p in obj.Properties())
                 _offsets[p.Name] = (p.Value["dx"]?.ToObject<double>() ?? 0, p.Value["dy"]?.ToObject<double>() ?? 0);
         }
@@ -71,9 +103,19 @@ public static class FandomMaps
     public static void SetOffset(string regionKey, double dx, double dy)
     {
         Newtonsoft.Json.Linq.JObject obj;
-        try { obj = File.Exists(OffsetPath) ? Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(OffsetPath)) : new(); } catch { obj = new(); }
+        var path = OffsetPath;
+        try { obj = File.Exists(path) ? Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(path)) : new(); } catch { obj = new(); }
         obj[regionKey] = new Newtonsoft.Json.Linq.JObject { ["dx"] = dx, ["dy"] = dy };
-        try { File.WriteAllText(OffsetPath, obj.ToString(Newtonsoft.Json.Formatting.Indented)); } catch { }
+        try
+        {
+            var dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllText(path, obj.ToString(Newtonsoft.Json.Formatting.Indented));
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("FandomMaps.SetOffset", ex);
+        }
         _offsets[regionKey] = (dx, dy);
     }
 

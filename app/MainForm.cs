@@ -770,10 +770,17 @@ public sealed partial class MainForm : Form
                        string.Join(Environment.NewLine, res.RequiredGuids) +
                        "\n\nPaste the AES key as hex (64 hex digits). Choose Skip for unencrypted installs.";
             using var dlg = new KeyDialog(info);
-            if (dlg.ShowDialog(this) == DialogResult.OK && dlg.KeyHex is { Length: 64 })
+            if (dlg.ShowDialog(this) == DialogResult.OK)
             {
-                foreach (var guid in res.RequiredGuids)
-                    _loader.SubmitAesKey(guid, dlg.KeyHex);
+                if (AesKeyValidator.IsValidHex64(dlg.KeyHex))
+                {
+                    foreach (var guid in res.RequiredGuids)
+                        _loader.SubmitAesKey(guid, dlg.KeyHex!);
+                }
+                else
+                {
+                    SetStatus("AES key must be 64 hex digits.");
+                }
             }
         }
     }

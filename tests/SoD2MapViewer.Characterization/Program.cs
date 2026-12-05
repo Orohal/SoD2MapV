@@ -1003,6 +1003,9 @@ internal static class Program
         MapLoadSafetyPlannerChecks();
         BackgroundFitPlannerChecks();
         BackgroundFitAnchorsChecks();
+        AppDataPathPlannerChecks();
+        AesKeyValidatorChecks();
+        UmapPatchInputChecks();
     }
 
     private static void MapLoadSafetyPlannerChecks()
@@ -3576,6 +3579,120 @@ internal static class Program
         Check("RegionStabilityPlanner null views -> skipped 0, empty status, publish allowed by flags",
             nullViews.PublishAllowed && nullViews.SkippedNonFinite == 0 && nullViews.Status == string.Empty,
             $"publish={nullViews.PublishAllowed} skipped={nullViews.SkippedNonFinite} status='{nullViews.Status}'");
+    }
+
+    private static void AppDataPathPlannerChecks()
+    {
+        Console.WriteLine("AppDataPathPlanner (pure semantics):");
+
+        string localDir = @"C:\Users\Test\AppData\Local";
+        string baseDir = @"C:\Program Files\Game";
+        string file = "bgcalib_override.json";
+        string expectedLocal = Path.Combine(localDir, AppDataPathPlanner.AppFolder, file);
+        string basePath = Path.Combine(baseDir, file);
+
+        // 1. vorhandene Local-Datei -> Path=local, Migrate=false, Reason "existing-local".
+        var existingLocal = AppDataPathPlanner.Resolve(localDir, baseDir, file, p => string.Equals(p, expectedLocal, StringComparison.OrdinalIgnoreCase));
+        Check("AppDataPathPlanner existing local -> local path, no migrate, existing-local",
+            existingLocal.Path == expectedLocal && existingLocal.MigrateFromBaseDirectory == false && existingLocal.Reason == "existing-local",
+            $"path={existingLocal.Path} migrate={existingLocal.MigrateFromBaseDirectory} reason={existingLocal.Reason}");
+
+        // 2. nur Base-Datei -> Path=local, Migrate=true, Reason "migrate-from-base".
+        var onlyBase = AppDataPathPlanner.Resolve(localDir, baseDir, file, p => string.Equals(p, basePath, StringComparison.OrdinalIgnoreCase));
+        Check("AppDataPathPlanner only base exists -> local path, migrate=true, migrate-from-base",
+            onlyBase.Path == expectedLocal && onlyBase.MigrateFromBaseDirectory == true && onlyBase.Reason == "migrate-from-base",
+            $"path={onlyBase.Path} migrate={onlyBase.MigrateFromBaseDirectory} reason={onlyBase.Reason}");
+
+        // 3. keine Datei -> Path=local, Migrate=false, Reason "new-local".
+        var none = AppDataPathPlanner.Resolve(localDir, baseDir, file, _ => false);
+        Check("AppDataPathPlanner no file exists -> local path, no migrate, new-local",
+            none.Path == expectedLocal && none.MigrateFromBaseDirectory == false && none.Reason == "new-local",
+            $"path={none.Path} migrate={none.MigrateFromBaseDirectory} reason={none.Reason}");
+
+        // 4. beide vorhanden -> local gewinnt, kein Migrate.
+        var both = AppDataPathPlanner.Resolve(localDir, baseDir, file, p =>
+            string.Equals(p, expectedLocal, StringComparison.OrdinalIgnoreCase) || string.Equals(p, basePath, StringComparison.OrdinalIgnoreCase));
+        Check("AppDataPathPlanner both exist -> local wins, no migrate",
+            both.Path == expectedLocal && both.MigrateFromBaseDirectory == false && both.Reason == "existing-local",
+            $"path={both.Path} migrate={both.MigrateFromBaseDirectory} reason={both.Reason}");
+
+        // 5. null/leer Inputs -> kein Throw, lokaler Pfad, Reason "new-local".
+        string? nullDir = null;
+        string? empty = "";
+        var nullInputs = AppDataPathPlanner.Resolve(nullDir!, empty!, null!, null!);
+        var emptyInputs = AppDataPathPlanner.Resolve("", "", "", _ => false);
+        Check("AppDataPathPlanner null/empty inputs -> no throw, local-style path, new-local",
+            nullInputs.MigrateFromBaseDirectory == false && nullInputs.Reason == "new-local"
+            && emptyInputs.MigrateFromBaseDirectory == false && emptyInputs.Reason == "new-local"
+            && emptyInputs.Path != null,
+            $"null=({nullInputs.Path},{nullInputs.MigrateFromBaseDirectory},{nullInputs.Reason}) empty=({emptyInputs.Path},{emptyInputs.MigrateFromBaseDirectory},{emptyInputs.Reason})");
+    }
+
+    private static void AesKeyValidatorChecks()
+    {
+        Console.WriteLine("AesKeyValidator (pure semantics):");
+
+        // 6. 64 gültige Hex-Zeichen -> true.
+        var valid = "0123456789abcdefABCDEF0123456789abcdefABCDEF0123456789abcdefABCD";
+        Check("AesKeyValidator 64 valid hex chars -> true",
+            AesKeyValidator.IsValidHex64(valid) == true && valid.Length == 64,
+            $"len={valid.Length} result={AesKeyValidator.IsValidHex64(valid)}");
+
+        // 7. 63/65/ungültiges Zeichen/null -> false.
+        var len63 = new string('a', 63);
+        var len65 = new string('a', 65);
+        var badChar = new string('a', 63) + "Z";
+        Check("AesKeyValidator 63/65/invalid/null/empty -> false",
+            AesKeyValidator.IsValidHex64(len63) == false
+            && AesKeyValidator.IsValidHex64(len65) == false
+            && AesKeyValidator.IsValidHex64(badChar) == false
+            && AesKeyValidator.IsValidHex64(null) == false
+            && AesKeyValidator.IsValidHex64(string.Empty) == false,
+            $"63={AesKeyValidator.IsValidHex64(len63)} 65={AesKeyValidator.IsValidHex64(len65)} bad={AesKeyValidator.IsValidHex64(badChar)} null={AesKeyValidator.IsValidHex64(null)} empty={AesKeyValidator.IsValidHex64(string.Empty)}");
+    }
+
+    private static void UmapPatchInputChecks()
+    {
+        Console.WriteLine("UmapPatcher non-finite input guard (pure semantics):");
+
+        // 8. PatchLocation mit NaN replacement -> Error gesetzt, Daten unverändert; finite Replacement weiterhin OK.
+        static (byte[] Data, MapObject Obj) BuildObj(float x, float y, float z)
+        {
+            var data = new byte[64];
+            BitConverter.GetBytes(x).CopyTo(data, 16);
+            BitConverter.GetBytes(y).CopyTo(data, 20);
+            BitConverter.GetBytes(z).CopyTo(data, 24);
+            var obj = new MapObject
+            {
+                Name = "TestActor",
+                HasTransform = true,
+                X = x, Y = y, Z = z,
+                OrigX = x, OrigY = y, OrigZ = z,
+                ComponentSerialOffset = 16,
+                ComponentSerialSize = 12,
+            };
+            return (data, obj);
+        }
+
+        var (nanData, nanObj) = BuildObj(100f, 200f, 300f);
+        var nanBefore = (byte[])nanData.Clone();
+        var nanRes = UmapPatcher.PatchLocation(nanData, nanObj, float.NaN, 0f);
+
+        var (infData, infObj) = BuildObj(100f, 200f, 300f);
+        var infBefore = (byte[])infData.Clone();
+        var infRes = UmapPatcher.PatchLocation(infData, infObj, 1f, float.PositiveInfinity);
+
+        var (okData, okObj) = BuildObj(100f, 200f, 300f);
+        var okRes = UmapPatcher.PatchLocation(okData, okObj, 111f, 222f, 333f);
+
+        Check("UmapPatcher.PatchLocation NaN/Inf -> error + data unchanged; finite replacement still applies",
+            !string.IsNullOrEmpty(nanRes.Error) && nanRes.Hits == 0 && nanData.SequenceEqual(nanBefore)
+            && !string.IsNullOrEmpty(infRes.Error) && infRes.Hits == 0 && infData.SequenceEqual(infBefore)
+            && string.IsNullOrEmpty(okRes.Error) && okRes.Hits == 1
+            && Math.Abs(BitConverter.ToSingle(okData, 16) - 111f) < 0.001f
+            && Math.Abs(BitConverter.ToSingle(okData, 20) - 222f) < 0.001f
+            && Math.Abs(BitConverter.ToSingle(okData, 24) - 333f) < 0.001f,
+            $"nanErr='{nanRes.Error}' nanUnchanged={nanData.SequenceEqual(nanBefore)} infErr='{infRes.Error}' infUnchanged={infData.SequenceEqual(infBefore)} okErr='{okRes.Error}' okHits={okRes.Hits} okXYZ=({BitConverter.ToSingle(okData, 16)},{BitConverter.ToSingle(okData, 20)},{BitConverter.ToSingle(okData, 24)})");
     }
 }
 

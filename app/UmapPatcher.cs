@@ -51,6 +51,11 @@ public static class UmapPatcher
     {
         var res = new PatchResult();
         if (!obj.HasTransform) { res.Error = "object has no transform"; return res; }
+        for (int i = 0; i < replacement.Length; i++)
+        {
+            if (!float.IsFinite(replacement[i]))
+            { res.Error = "non-finite edit value"; return res; }
+        }
         if (obj.ComponentSerialSize <= 0 || obj.ComponentSerialOffset + obj.ComponentSerialSize > data.Length)
         { res.Error = "component serial range out of bounds"; return res; }
 
