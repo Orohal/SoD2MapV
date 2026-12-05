@@ -459,6 +459,7 @@ public sealed partial class MainForm : Form
         _chkSites.CheckedChanged += (s, e) => { _canvas.ShowSites = _chkSites.Checked; _canvas.Invalidate(); };
         _chkView3D = UiTheme.Check(L10n.T("toolbar.view3d", "3D-Ansicht"));
         InitRegionToolbar();
+        InitBackgroundAutoFitToolbar();
         _chkWholeMap3D = UiTheme.Check(L10n.T("toolbar.wholeMap3D", "Ganze Karte (Mesh)"));
         _chkWholeMap3D.Enabled = _chkView3D.Checked;
         _chkWholeMap3D.CheckedChanged += (s, e) =>
@@ -523,7 +524,7 @@ public sealed partial class MainForm : Form
         rowTools.Controls.AddRange(new Control[]
         {
             UiTheme.Label(L10n.T("toolbar.mode", "Modus"), bold: true), _btnModeMove, _btnModeRotate, _btnModeScale, _cmbSnap,
-            UiTheme.Label(L10n.T("toolbar.view", "Ansicht"), bold: true), _chkBg, _chkSites, _chkView3D, _chkWholeRegion, _chkWholeMap3D, _chkEditBg, _chkEdit, btnHelp,
+            UiTheme.Label(L10n.T("toolbar.view", "Ansicht"), bold: true), _chkBg, _chkSites, _chkView3D, _chkWholeRegion, _chkWholeMap3D, _chkEditBg, _btnAutoFitBg, _chkEdit, btnHelp,
             UiTheme.Label(L10n.T("toolbar.language", "Sprache"), bold: true), btnLang, btnUpdate,
         });
         // C23: tooltips for every toolbar action.

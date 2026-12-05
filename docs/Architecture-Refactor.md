@@ -15,7 +15,7 @@ oder `Control`-Typen und sind dadurch headless testbar.
 Die Grenze ist bewusst pragmatisch: Es wurde Behavior **nicht** verändert. Die
 Characterization-Tests sind Golden-Master-Checks, keine Wunschtests.
 
-## Inventar der 51 extrahierten Bausteine
+## Inventar der 52 extrahierten Bausteine
 
 Alle Dateien liegen direkt in `app/`; Mapper/Planner teilen sich die Datei mit
 ihrem DTO.
@@ -31,12 +31,13 @@ ihrem DTO.
 | **Scene/3D** (4) | `MeshVisibilityPlanner`, `ScenePickGuard`, `SceneExpansionPlanner`, `Player3DMarkerPlanner` | Mesh-Sichtbarkeits-Policy (VisibleOnly/WholeMap, Skip-Kategorien, AssetState Solid/Unknown/Rejected, Referenz-Selektion, Fallback-Marker-Policy) + 3D-Picking-Guard (WholeMap nur 2D-sichtbare Objekte selektierbar) + Scene-Expansion-Plan (Prefab/Instanced/Foliage, Budget/Priorisierung, WholeMap-only) |
 | **Character-Position** (3) | `SaveCandidateSelector`, `CharacterPositionResolver`, `PlayerStartupPlanner` | Savegame-Auswahl per Delegate, reine `world = save - shift`-Berechnung inkl. Statuszeile, Start-Plan fuer zuletzt verwendeten Save (Tile/Baum, kein Marker-Autostart) |
 | **Region/Multi-Tile** (9) | `RegionMapPlanner`, `TileWorldProjector`, `CrossTileSelectionMapper`, `RegionCompositePlanner`, `RegionTileLoadCoordinator`, `RegionEditRouter`, `RegionDisplayPlanner`, `RegionGridCapPlanner`, `RegionStabilityPlanner` | Reine Region/Tile-Planung, Tile↔World-Offset-Projektion, tile-übergreifende Objekt-Refs/Restore, reiner Region-Composit-Plan (Tile-Status + World-Projektion + tile-qualifizierte Auswahl), reiner Edit-Router (pro Quell-Tile, Deleted-Vorrang, kein Cross-Tile-Patch), reiner Region-Display-Plan (ObjectsByTile gruppiert, Warnings kopiert, WorldX/Y unverändert, DisplayPosition), Grid-Cap-Plan (Limit/DisplayedCount/Status) für opt-in Region-Grid  Region-Stability-Policy (Publish-Guard + NaN/Inf-Skip-Status, rein). |
+| **Background/Calibration** (1) | `BackgroundFitPlanner` | Reiner Auto-Fit-Planer (Masken-Rasterisierung/Distanztransform, 4 Orientierungen, Scale/Offset-Suche) für Hintergrund-Kalibrierung — UI übernimmt nur per Preview/Bestätigung. |
 
-Jede der 51 Service-Klassen hat eine eigene Datei `app/<Name>.cs`. Die rein
+Jede der 52 Service-Klassen hat eine eigene Datei `app/<Name>.cs`. Die rein
 internen Mapper/Planner (`SessionCaptureMapper`, `SessionRestoreMapper`,
 `SessionRestorePlanner`) sind weitere Einheiten in denselben Dateien.
 
-## Golden-Test-Mapping - 253 Characterization-Checks
+## Golden-Test-Mapping - 261 Characterization-Checks
 
 `tests/SoD2MapViewer.Characterization` prüft die **12 bestehenden Goldens** und
 die extrahierten Service-Semantiken (inkl. der 9 neuen `SelectionIndexMapper`-
@@ -95,7 +96,8 @@ Checks):
 | RegionDisplayPlanner | 6 | Gruppierung nach Tile (Reihenfolge stabil), case-insensitiver Key, Warnings kopiert (nicht aliasiert), null/leer defensiv, WorldX/Y unverändert + DisplayPosition |
 | RegionGridCapPlanner | 6 | DefaultLimit, Cap bei 100000, exakt am Limit, unter Limit, 0/negativ defensiv leer, Custom-Limit |
 | RegionStabilityPlanner | 7 | Publish-Guard (regionMode/cancelled/disposed/loadInProgress), NaN/Inf-View-Skip zaehlt + Status, null-Views defensiv, deterministisch |
-Summe dieser Baseline: 12 + 241 = **253**. Das Gate prüft `>= 253` als Minimum —
+| BackgroundFitPlanner | 8 | DefaultMaskWidth-Konstante, Roundtrip identity/flipX/flipY/flipXY (Mode+Scale/Offset), leere Sites -> Sentinel ohne Throw, Determinismus, Existing-Start bleibt in Toleranz |
+Summe dieser Baseline: 12 + 249 = **261**. Das Gate prüft `>= 261` als Minimum —
 Der 3D-Nudge im Viewport (WASD/Z, nur bei fokussiertem 3D-Viewport, Weltachsen, Shift=10 cm / normal 100 cm, Shift+Z nach unten) ist damit golden-getestet.
 die Zahl ist bewusst kein Exact-Match, damit neue Checks den Gate nicht brechen.
 `PakExportPaths.Resolve` ist nicht direkt charakterisiert (benötigt echten
@@ -112,8 +114,8 @@ damit die Assertions **immer** laufen und verständliche Fehlermeldungen liefern
 | Assertion | Bedingung | Zweck |
 |---|---|---|
 | SelfTest | Ergebnis-Zeile vorhanden, Exit 0, `>= 49 bestanden, 0 fehlgeschlagen` | Bestehendes Verhalten bleibt intakt |
-| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 253 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
-| WinForms-Freiheit | 48 explizit gelistete Service-Dateien ohne `System.Windows.Forms` / `Control` | Kein Rückfall in UI-abhängige Services |
+| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 261 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
+| WinForms-Freiheit | 49 explizit gelistete Service-Dateien ohne `System.Windows.Forms` / `Control` | Kein Rückfall in UI-abhängige Services |
 | MainForm-Größe | `(Get-Content app/MainForm.cs).Count -le 1962` | Wächter gegen erneutes Aufblähen (Baseline nach PR #1) |
 
 Der optionale Karten-Smoke (`--smoke-all`) bleibt manuell, weil CI-Runner das

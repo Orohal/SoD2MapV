@@ -114,6 +114,24 @@ public static class BgCalib
         Regions[key] = (sx, sy, ox, oy);
     }
 
+    public static bool HasPersistedOverride(string regionKey, string? assetName = null)
+    {
+        var path = OverridePath();
+        try
+        {
+            if (!File.Exists(path)) return false;
+            var obj = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(path));
+            string key;
+            if (assetName == null && regionKey.Contains('|')) key = regionKey;
+            else if (assetName != null) key = regionKey + "|" + assetName;
+            else key = regionKey;
+            if (obj.ContainsKey(key)) return true;
+            if (assetName != null && obj.ContainsKey(regionKey)) return true;
+            return false;
+        }
+        catch { return false; }
+    }
+
     public static (double X0, double Y0, double X1, double Y1) WorldRectFor(
         string regionKey, double wMinX, double wMaxX, double wMinY, double wMaxY, string? assetName = null)
     {

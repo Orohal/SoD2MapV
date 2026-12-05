@@ -1000,6 +1000,125 @@ internal static class Program
         PlayerStartupPlannerChecks();
         Player3DMarkerPlannerChecks();
         RegionTileLoadCoordinatorChecks().GetAwaiter().GetResult();
+        BackgroundFitPlannerChecks();
+    }
+
+    private static void BackgroundFitPlannerChecks()
+    {
+        Console.WriteLine("BackgroundFitPlanner (pure semantics):");
+        Check("BackgroundFitPlanner.DefaultMaskWidth == 1200", BackgroundFitPlanner.DefaultMaskWidth == 1200,
+            $"got={BackgroundFitPlanner.DefaultMaskWidth}");
+
+        // Three sparse asymmetric building blocks in widget space 0..14000 x 0..10000.
+        // Natural gaps between blocks are > 5000, so segments stay separate.
+        // Asymmetry makes flipX/flipY/flipXY distinguishable; sparsity makes the solution unique.
+        static IReadOnlyList<(float X, float Y)> AsymShape() => new List<(float X, float Y)>
+        {
+            // block A (bottom-left)
+            (500f, 500f), (1500f, 500f), (500f, 1500f), (1500f, 1500f),
+            // block B (middle-top) - gap from (1500,1500) to (6000,8000) = 7943 > 5000
+            (6000f, 8000f), (7000f, 8000f), (6000f, 9000f), (7000f, 9000f),
+            // block C (right, tall) - gap from (7000,9000) to (12000,1000) = 9434 > 5000
+            (12000f, 1000f), (13000f, 1000f), (12000f, 3000f), (13000f, 3000f)
+        };
+
+        static IReadOnlyList<(double X, double Y)> SamplePoints()
+            => new List<(double X, double Y)>
+            {
+                (700, 700), (1300, 1300), (1000, 900),
+                (6200, 8200), (6800, 8800), (6500, 8500),
+                (12200, 1400), (12800, 2600), (12500, 2000)
+            };
+
+        static IReadOnlyList<(double X, double Y)> WorldSites(double sx, double sy, double ox, double oy, bool flipX, bool flipY)
+        {
+            var list = new List<(double X, double Y)>();
+            foreach (var p in SamplePoints())
+            {
+                double wx = flipX ? (14000 - p.X) : p.X;
+                double wy = flipY ? (10000 - p.Y) : p.Y;
+                list.Add((ox + sx * wx, oy + sy * wy));
+            }
+            return list;
+        }
+
+        static bool Near(double actual, double expected, double tol) => Math.Abs(actual - expected) <= tol;
+
+        static BackgroundFitInput MakeInput(bool flipX, bool flipY, double? esx = null, double? esy = null, double? eox = null, double? eoy = null)
+        {
+            const double sx = 1.3;
+            const double sy = 1.1;
+            const double ox = 1000.0;
+            const double oy = -2000.0;
+            return new BackgroundFitInput(
+                "test-region", "test_asset",
+                0, 14000, 0, 10000,
+                AsymShape(),
+                WorldSites(sx, sy, ox, oy, flipX, flipY),
+                esx, esy, eox, eoy);
+        }
+
+        // 2) identity roundtrip
+        {
+            var r = BackgroundFitPlanner.Fit(MakeInput(flipX: false, flipY: false), maskWidth: 120);
+            Check("BackgroundFitPlanner identity: mode 0 and sx/sy/ox/oy near target",
+                r.OrientationMode == 0 && Near(r.Sx, 1.3, 0.15) && Near(r.Sy, 1.1, 0.15) && Near(r.Ox, 1000.0, 500.0) && Near(r.Oy, -2000.0, 500.0),
+                $"got mode={r.OrientationMode} sx={r.Sx:F4} sy={r.Sy:F4} ox={r.Ox:F2} oy={r.Oy:F2} mean={r.MeanDistancePx:F3}");
+        }
+
+        // 3) flipX
+        {
+            var r = BackgroundFitPlanner.Fit(MakeInput(flipX: true, flipY: false), maskWidth: 120);
+            Check("BackgroundFitPlanner flipX: mode 1 and values near target",
+                r.OrientationMode == 1 && Near(r.Sx, 1.3, 0.15) && Near(r.Sy, 1.1, 0.15) && Near(r.Ox, 1000.0, 500.0) && Near(r.Oy, -2000.0, 500.0),
+                $"got mode={r.OrientationMode} sx={r.Sx:F4} sy={r.Sy:F4} ox={r.Ox:F2} oy={r.Oy:F2}");
+        }
+
+        // 4) flipY
+        {
+            var r = BackgroundFitPlanner.Fit(MakeInput(flipX: false, flipY: true), maskWidth: 120);
+            Check("BackgroundFitPlanner flipY: mode 2 and values near target",
+                r.OrientationMode == 2 && Near(r.Sx, 1.3, 0.15) && Near(r.Sy, 1.1, 0.15) && Near(r.Ox, 1000.0, 500.0) && Near(r.Oy, -2000.0, 500.0),
+                $"got mode={r.OrientationMode} sx={r.Sx:F4} sy={r.Sy:F4} ox={r.Ox:F2} oy={r.Oy:F2}");
+        }
+
+        // 5) flipXY
+        {
+            var r = BackgroundFitPlanner.Fit(MakeInput(flipX: true, flipY: true), maskWidth: 120);
+            Check("BackgroundFitPlanner flipXY: mode 3 and values near target",
+                r.OrientationMode == 3 && Near(r.Sx, 1.3, 0.15) && Near(r.Sy, 1.1, 0.15) && Near(r.Ox, 1000.0, 500.0) && Near(r.Oy, -2000.0, 500.0),
+                $"got mode={r.OrientationMode} sx={r.Sx:F4} sy={r.Sy:F4} ox={r.Ox:F2} oy={r.Oy:F2}");
+        }
+
+        // 6) empty sites -> no throw, sentinel result
+        {
+            var input = new BackgroundFitInput("r", "a", 0, 14000, 0, 10000, AsymShape(), Array.Empty<(double X, double Y)>());
+            BackgroundFitResult? r = null;
+            var threw = false;
+            try { r = BackgroundFitPlanner.Fit(input, maskWidth: 120); }
+            catch { threw = true; }
+            Check("BackgroundFitPlanner empty sites: no throw, sentinel result",
+                !threw && r != null && r.OrientationMode == -1 && double.IsPositiveInfinity(r.MeanDistancePx) && r.ModeScores.Count == 0,
+                $"threw={threw} mode={r?.OrientationMode} mean={r?.MeanDistancePx} scores={r?.ModeScores.Count}");
+        }
+
+        // 7) deterministic
+        {
+            var input = MakeInput(false, false);
+            var a = BackgroundFitPlanner.Fit(input, maskWidth: 120);
+            var b = BackgroundFitPlanner.Fit(input, maskWidth: 120);
+            Check("BackgroundFitPlanner deterministic: same result",
+                a.OrientationMode == b.OrientationMode && a.Sx == b.Sx && a.Sy == b.Sy && a.Ox == b.Ox && a.Oy == b.Oy && a.MeanDistancePx == b.MeanDistancePx,
+                $"a=({a.OrientationMode},{a.Sx},{a.Sy},{a.Ox},{a.Oy},{a.MeanDistancePx}) b=({b.OrientationMode},{b.Sx},{b.Sy},{b.Ox},{b.Oy},{b.MeanDistancePx})");
+        }
+
+        // 8) existing start near target: stays within tolerance
+        {
+            var r = BackgroundFitPlanner.Fit(MakeInput(false, false, esx: 1.28, esy: 1.12, eox: 950, eoy: -1950), maskWidth: 120);
+            Check("BackgroundFitPlanner existing start near target: stays within tolerance",
+                r.OrientationMode == 0 && Near(r.Sx, 1.3, 0.15) && Near(r.Sy, 1.1, 0.15) && Near(r.Ox, 1000.0, 500.0) && Near(r.Oy, -2000.0, 500.0),
+                $"got mode={r.OrientationMode} sx={r.Sx:F4} sy={r.Sy:F4} ox={r.Ox:F2} oy={r.Oy:F2}");
+        }
     }
 
     private static void Player3DMarkerPlannerChecks()
