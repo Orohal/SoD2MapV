@@ -15,7 +15,7 @@ oder `Control`-Typen und sind dadurch headless testbar.
 Die Grenze ist bewusst pragmatisch: Es wurde Behavior **nicht** verändert. Die
 Characterization-Tests sind Golden-Master-Checks, keine Wunschtests.
 
-## Inventar der 44 extrahierten Bausteine
+## Inventar der 45 extrahierten Bausteine
 
 Alle Dateien liegen direkt in `app/`; Mapper/Planner teilen sich die Datei mit
 ihrem DTO.
@@ -30,13 +30,13 @@ ihrem DTO.
 | **UI-State** (6) | `EventLogBuffer`, `SelectionRestoreResolver`, `HeightEditPlanner`, `SelectionIndexMapper`, `EditStatusFormatter`, `NudgeMapper` | Status-Ringpuffer, Auswahl-Restore-Matches, Höhen-Änderungsplan, Auswahl-Indizes/Primary, Edit-Aktions-Statuszeilen, 3D-Nudge-Tasten (WASD/Z) -> Weltachsen-Delta |
 | **Scene/3D** (3) | `MeshVisibilityPlanner`, `ScenePickGuard`, `SceneExpansionPlanner` | Mesh-Sichtbarkeits-Policy (VisibleOnly/WholeMap, Skip-Kategorien, AssetState Solid/Unknown/Rejected, Referenz-Selektion, Fallback-Marker-Policy) + 3D-Picking-Guard (WholeMap nur 2D-sichtbare Objekte selektierbar) + Scene-Expansion-Plan (Prefab/Instanced/Foliage, Budget/Priorisierung, WholeMap-only) |
 | **Character-Position** (2) | `SaveCandidateSelector`, `CharacterPositionResolver` | Savegame-Auswahl per Delegate, reine `world = save - shift`-Berechnung inkl. Statuszeile |
-| **Region/Multi-Tile** (4) | `RegionMapPlanner`, `TileWorldProjector`, `CrossTileSelectionMapper`, `RegionCompositePlanner` | Reine Region/Tile-Planung, Tile↔World-Offset-Projektion, tile-übergreifende Objekt-Refs/Restore, reiner Region-Composit-Plan (Tile-Status + World-Projektion + tile-qualifizierte Auswahl) |
+| **Region/Multi-Tile** (5) | `RegionMapPlanner`, `TileWorldProjector`, `CrossTileSelectionMapper`, `RegionCompositePlanner`, `RegionTileLoadCoordinator` | Reine Region/Tile-Planung, Tile↔World-Offset-Projektion, tile-übergreifende Objekt-Refs/Restore, reiner Region-Composit-Plan (Tile-Status + World-Projektion + tile-qualifizierte Auswahl) |
 
-Jede der 44 Service-Klassen hat eine eigene Datei `app/<Name>.cs`. Die rein
+Jede der 45 Service-Klassen hat eine eigene Datei `app/<Name>.cs`. Die rein
 internen Mapper/Planner (`SessionCaptureMapper`, `SessionRestoreMapper`,
 `SessionRestorePlanner`) sind weitere Einheiten in denselben Dateien.
 
-## Golden-Test-Mapping — 185 Characterization-Checks
+## Golden-Test-Mapping — 195 Characterization-Checks
 
 `tests/SoD2MapViewer.Characterization` prüft die **12 bestehenden Goldens** und
 die extrahierten Service-Semantiken (inkl. der 9 neuen `SelectionIndexMapper`-
@@ -87,8 +87,8 @@ Checks):
 | TileWorldProjector | 4 | FromModel, World/Local-Roundtrip, Identity ohne Offset, NaN/Infinity-Pass-Through |
 | CrossTileSelectionMapper | 6 | Refs+Reihenfolge, Tile-Pfad trennt Namens-Zwillinge, ExportIndex vor Name, Fallback, Skip+Primary |
 | RegionCompositePlanner | 10 | Tile-Status/Reihenfolge, World-Offset-Projektion ohne Objektmutation, missing/error, tile-qualifizierte Auswahl (Index vor Name), Duplicate-Warnung, null/leer, Determinismus, NaN/Infinity |
-
-Summe dieser Baseline: 12 + 173 = **185**. Das Gate prüft `>= 185` als Minimum —
+| RegionTileLoadCoordinator | 10 | Sequenzieller Multi-Tile-Load: Erfolg/Reihenfolge, Teilfehler isoliert, Cancel/Stale verwerfen, disposed vor/waehrend Load, OCE, leere/null-Pfade, CTS-Dispose |
+Summe dieser Baseline: 12 + 183 = **195**. Das Gate prüft `>= 195` als Minimum —
 Der 3D-Nudge im Viewport (WASD/Z, nur bei fokussiertem 3D-Viewport, Weltachsen, Shift=10 cm / normal 100 cm, Shift+Z nach unten) ist damit golden-getestet.
 die Zahl ist bewusst kein Exact-Match, damit neue Checks den Gate nicht brechen.
 `PakExportPaths.Resolve` ist nicht direkt charakterisiert (benötigt echten
@@ -105,8 +105,8 @@ damit die Assertions **immer** laufen und verständliche Fehlermeldungen liefern
 | Assertion | Bedingung | Zweck |
 |---|---|---|
 | SelfTest | Ergebnis-Zeile vorhanden, Exit 0, `>= 49 bestanden, 0 fehlgeschlagen` | Bestehendes Verhalten bleibt intakt |
-| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 185 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
-| WinForms-Freiheit | 41 explizit gelistete Service-Dateien ohne `System.Windows.Forms` / `Control` | Kein Rückfall in UI-abhängige Services |
+| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 195 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
+| WinForms-Freiheit | 42 explizit gelistete Service-Dateien ohne `System.Windows.Forms` / `Control` | Kein Rückfall in UI-abhängige Services |
 | MainForm-Größe | `(Get-Content app/MainForm.cs).Count -le 1962` | Wächter gegen erneutes Aufblähen (Baseline nach PR #1) |
 
 Der optionale Karten-Smoke (`--smoke-all`) bleibt manuell, weil CI-Runner das

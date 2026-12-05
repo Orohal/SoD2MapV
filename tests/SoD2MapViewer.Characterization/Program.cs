@@ -783,6 +783,7 @@ internal static class Program
         TileWorldProjectorChecks();
         CrossTileSelectionMapperChecks();
         RegionCompositePlannerChecks();
+        RegionTileLoadCoordinatorChecks().GetAwaiter().GetResult();
     }
 
     private static void ScenePickGuardChecks()
@@ -1970,6 +1971,169 @@ internal static class Program
             disposedFail.Statuses.SequenceEqual(new[] { "parsing bad.umap ..." })
             && disposedFail.Controls.SequenceEqual(new[] { false, true }),
             $"{disposedFailOutcome} statuses={string.Join(" | ", disposedFail.Statuses)}");
+    }
+
+    private static async Task RegionTileLoadCoordinatorChecks()
+    {
+        Console.WriteLine("RegionTileLoadCoordinator (multi-tile load golden):");
+
+        // 1. Erfolg: 2 Pfade -> Published=true, Cancelled=false, 2 Results in Reihenfolge, Modelle korrekt.
+        var ok = new RegionTileLoadCoordinator();
+        var okTcs1 = NewMapTcs();
+        var okTcs2 = NewMapTcs();
+        var okLoads = new List<(string Path, CancellationToken Token)>();
+        var okModel1 = new MapModel { Path = "a.umap" };
+        var okModel2 = new MapModel { Path = "b.umap" };
+        var okRun = ok.RunAsync(new[] { "/maps/a.umap", "/maps/b.umap" }, (p, ct) =>
+        {
+            okLoads.Add((p, ct));
+            return p.EndsWith("a.umap", StringComparison.Ordinal) ? okTcs1.Task : okTcs2.Task;
+        }, () => false);
+        await Task.Yield();
+        okTcs1.SetResult(okModel1);
+        await Task.Yield();
+        okTcs2.SetResult(okModel2);
+        var okOutcome = await okRun;
+        Check("RegionTileLoadCoordinator success -> Published, 2 results in order, models correct",
+            okOutcome.Published && !okOutcome.Cancelled
+            && okOutcome.Tiles.Count == 2
+            && okOutcome.Tiles[0].TilePath == "/maps/a.umap" && ReferenceEquals(okOutcome.Tiles[0].Model, okModel1) && okOutcome.Tiles[0].Error == null
+            && okOutcome.Tiles[1].TilePath == "/maps/b.umap" && ReferenceEquals(okOutcome.Tiles[1].Model, okModel2) && okOutcome.Tiles[1].Error == null,
+            $"published={okOutcome.Published} cancelled={okOutcome.Cancelled} count={okOutcome.Tiles.Count}");
+
+        // 2. Teilfehler: Pfad 2 wirft -> Result (path2, null, Message), Pfad 3 trotzdem geladen, Published=true.
+        var partial = new RegionTileLoadCoordinator();
+        var pTcs1 = NewMapTcs();
+        var pTcs3 = NewMapTcs();
+        var pModel1 = new MapModel { Path = "p1.umap" };
+        var pModel3 = new MapModel { Path = "p3.umap" };
+        var partialRun = partial.RunAsync(new[] { "/maps/p1.umap", "/maps/p2.umap", "/maps/p3.umap" }, (p, ct) =>
+        {
+            if (p.EndsWith("p1.umap", StringComparison.Ordinal)) return pTcs1.Task;
+            if (p.EndsWith("p2.umap", StringComparison.Ordinal)) throw new InvalidOperationException("boom2");
+            return pTcs3.Task;
+        }, () => false);
+        await Task.Yield();
+        pTcs1.SetResult(pModel1);
+        await Task.Yield();
+        pTcs3.SetResult(pModel3);
+        var partialOutcome = await partialRun;
+        Check("RegionTileLoadCoordinator partial error -> path2 error, path3 still loaded, Published=true",
+            partialOutcome.Published && !partialOutcome.Cancelled
+            && partialOutcome.Tiles.Count == 3
+            && ReferenceEquals(partialOutcome.Tiles[0].Model, pModel1) && partialOutcome.Tiles[0].Error == null
+            && partialOutcome.Tiles[1].Model == null && partialOutcome.Tiles[1].Error == "boom2" && partialOutcome.Tiles[1].TilePath == "/maps/p2.umap"
+            && ReferenceEquals(partialOutcome.Tiles[2].Model, pModel3) && partialOutcome.Tiles[2].Error == null,
+            $"published={partialOutcome.Published} count={partialOutcome.Tiles.Count} err={partialOutcome.Tiles.ElementAtOrDefault(1)?.Error}");
+
+        // 3. Cancel: zweiter Run cancellet ersten -> erster Cancelled=true, Published=false, leere Tiles; zweiter published.
+        var cancel = new RegionTileLoadCoordinator();
+        var cancelTcs = NewMapTcs();
+        CancellationToken cancelFirstToken = default;
+        var cancelRun1 = cancel.RunAsync(new[] { "/maps/old.umap" }, (p, ct) => { cancelFirstToken = ct; return cancelTcs.Task; }, () => false);
+        await Task.Yield();
+        var cancelModel2 = new MapModel { Path = "new.umap" };
+        var cancelOutcome2 = await cancel.RunAsync(new[] { "/maps/new.umap" }, (_, _) => Task.FromResult(cancelModel2), () => false);
+        cancelTcs.SetCanceled();
+        var cancelOutcome1 = await cancelRun1;
+        Check("RegionTileLoadCoordinator cancel -> first cancelled+empty, second published",
+            cancelOutcome1.Cancelled && !cancelOutcome1.Published && cancelOutcome1.Tiles.Count == 0
+            && cancelOutcome2.Published && !cancelOutcome2.Cancelled
+            && cancelOutcome2.Tiles.Count == 1 && ReferenceEquals(cancelOutcome2.Tiles[0].Model, cancelModel2)
+            && cancelFirstToken.IsCancellationRequested,
+            $"first={cancelOutcome1.Published}/{cancelOutcome1.Cancelled}/{cancelOutcome1.Tiles.Count} second={cancelOutcome2.Published}/{cancelOutcome2.Cancelled}");
+
+        // 4. Stale: zwei ueberlappende Runs, aelterer endet spaeter -> verworfen, nur neuestes published.
+        var stale = new RegionTileLoadCoordinator();
+        var staleOldTcs = NewMapTcs();
+        var staleNewTcs = NewMapTcs();
+        var staleOldRun = stale.RunAsync(new[] { "/maps/old.umap" }, (_, _) => staleOldTcs.Task, () => false);
+        await Task.Yield();
+        var staleNewRun = stale.RunAsync(new[] { "/maps/new.umap" }, (_, _) => staleNewTcs.Task, () => false);
+        await Task.Yield();
+        var staleNewModel = new MapModel { Path = "new.umap" };
+        staleNewTcs.SetResult(staleNewModel);
+        var staleNewOutcome = await staleNewRun;
+        staleOldTcs.SetResult(new MapModel { Path = "old.umap" });
+        var staleOldOutcome = await staleOldRun;
+        Check("RegionTileLoadCoordinator stale -> older discarded, newest published",
+            staleOldOutcome.Cancelled && !staleOldOutcome.Published && staleOldOutcome.Tiles.Count == 0
+            && staleNewOutcome.Published && !staleNewOutcome.Cancelled
+            && staleNewOutcome.Tiles.Count == 1 && ReferenceEquals(staleNewOutcome.Tiles[0].Model, staleNewModel),
+            $"old={staleOldOutcome.Published}/{staleOldOutcome.Cancelled} new={staleNewOutcome.Published}/{staleNewOutcome.Cancelled}");
+
+        // 5. Disposed: isDisposed=true -> Published=false, kein Load-Aufruf (oder sofortiger Abbruch).
+        var disposed = new RegionTileLoadCoordinator();
+        var disposedLoadCalls = 0;
+        var disposedOutcome = await disposed.RunAsync(new[] { "/maps/a.umap" }, (_, _) => { disposedLoadCalls++; return Task.FromResult(new MapModel()); }, () => true);
+        Check("RegionTileLoadCoordinator disposed -> not published, no load call",
+            !disposedOutcome.Published && disposedOutcome.Cancelled && disposedOutcome.Tiles.Count == 0 && disposedLoadCalls == 0,
+            $"published={disposedOutcome.Published} cancelled={disposedOutcome.Cancelled} loads={disposedLoadCalls}");
+
+        // 6. Dispose waehrend Load: isDisposed wird nach erstem await true -> Published=false, leere Tiles.
+        var midDisposed = new RegionTileLoadCoordinator();
+        var midTcs = NewMapTcs();
+        var midIsDisposed = false;
+        var midRun = midDisposed.RunAsync(new[] { "/maps/a.umap", "/maps/b.umap" }, (p, ct) =>
+        {
+            midIsDisposed = true; // becomes disposed while load is in flight / at await boundary
+            return midTcs.Task;
+        }, () => midIsDisposed);
+        await Task.Yield();
+        midTcs.SetResult(new MapModel { Path = "a.umap" });
+        var midOutcome = await midRun;
+        Check("RegionTileLoadCoordinator disposed during load -> not published, empty tiles",
+            !midOutcome.Published && midOutcome.Cancelled && midOutcome.Tiles.Count == 0,
+            $"published={midOutcome.Published} cancelled={midOutcome.Cancelled} count={midOutcome.Tiles.Count}");
+
+        // 7. OperationCanceledException in load -> Cancelled=true, Published=false.
+        var oce = new RegionTileLoadCoordinator();
+        var oceOutcome = await oce.RunAsync(new[] { "/maps/a.umap" }, (_, _) => Task.FromException<MapModel>(new OperationCanceledException()), () => false);
+        Check("RegionTileLoadCoordinator OperationCanceledException -> Cancelled, not published",
+            !oceOutcome.Published && oceOutcome.Cancelled && oceOutcome.Tiles.Count == 0,
+            $"published={oceOutcome.Published} cancelled={oceOutcome.Cancelled} count={oceOutcome.Tiles.Count}");
+
+        // 8. Leere/null-Pfade -> Published=true, leere Tiles.
+        var emptyCoord = new RegionTileLoadCoordinator();
+        var emptyOutcome = await emptyCoord.RunAsync(Array.Empty<string>(), (_, _) => Task.FromResult(new MapModel()), () => false);
+        var nullOutcome = await emptyCoord.RunAsync(null!, (_, _) => Task.FromResult(new MapModel()), () => false);
+        Check("RegionTileLoadCoordinator empty/null paths -> Published=true, empty tiles",
+            emptyOutcome.Published && !emptyOutcome.Cancelled && emptyOutcome.Tiles.Count == 0
+            && nullOutcome.Published && !nullOutcome.Cancelled && nullOutcome.Tiles.Count == 0,
+            $"empty={emptyOutcome.Published}/{emptyOutcome.Cancelled}/{emptyOutcome.Tiles.Count} null={nullOutcome.Published}/{nullOutcome.Cancelled}/{nullOutcome.Tiles.Count}");
+
+        // 9. Reihenfolge stabil trotz unterschiedlicher Task-Abschlusszeiten (sequenzielle Loads, TCS-gesteuert) -> Results in Input-Reihenfolge.
+        var order = new RegionTileLoadCoordinator();
+        var oTcs1 = NewMapTcs();
+        var oTcs2 = NewMapTcs();
+        var oSeen = new List<string>();
+        var oRun = order.RunAsync(new[] { "/maps/first.umap", "/maps/second.umap" }, (p, ct) =>
+        {
+            oSeen.Add(p);
+            return p.EndsWith("first.umap", StringComparison.Ordinal) ? oTcs1.Task : oTcs2.Task;
+        }, () => false);
+        await Task.Yield();
+        oTcs1.SetResult(new MapModel { Path = "first.umap" });
+        await Task.Yield();
+        oTcs2.SetResult(new MapModel { Path = "second.umap" });
+        var oOutcome = await oRun;
+        Check("RegionTileLoadCoordinator order stable (sequential TCS-controlled loads) -> input order preserved",
+            oOutcome.Published && oOutcome.Tiles.Count == 2
+            && oOutcome.Tiles[0].TilePath == "/maps/first.umap"
+            && oOutcome.Tiles[1].TilePath == "/maps/second.umap"
+            && oSeen.SequenceEqual(new[] { "/maps/first.umap", "/maps/second.umap" }),
+            $"order={string.Join(",", oOutcome.Tiles.Select(t => t.TilePath))} seen={string.Join(",", oSeen)}");
+
+        // 10. cts.Dispose() passiert (indirekt ueber Token-WaitHandle-Probe, wie MapLoadCoordinator).
+        var disp = new RegionTileLoadCoordinator();
+        var dispTcs = NewMapTcs();
+        CancellationToken dispToken = default;
+        var dispRun = disp.RunAsync(new[] { "/maps/a.umap" }, (p, ct) => { dispToken = ct; return dispTcs.Task; }, () => false);
+        await Task.Yield();
+        dispTcs.SetResult(new MapModel { Path = "a.umap" });
+        await dispRun;
+        Check("RegionTileLoadCoordinator success -> load CTS disposed in finally",
+            Throws<ObjectDisposedException>(() => { _ = dispToken.WaitHandle; }));
     }
 
     private static void RegionMapPlannerChecks()
