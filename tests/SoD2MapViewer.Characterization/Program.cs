@@ -235,6 +235,87 @@ internal static class Program
             $"direct={direct ?? "<null>"} inferred={inferred ?? "<null>"}");
     }
 
+    private static void PlayerMapLocatorContainmentChecks()
+    {
+        // 1. Repro: local in x2_y1 is out-of-tile on Y (negative), but old tolerance accepted it;
+        // x2_y2 actually contains the position. Containment must win.
+        var reproPaths = new[]
+        {
+            "StateOfDecay2/Content/maps/amethyst/a/amethyst_x2_y1.umap",
+            "StateOfDecay2/Content/maps/amethyst/a/amethyst_x2_y2.umap",
+        };
+        var reproOffsets = new TileOffsets()
+            .Add(reproPaths[0], -99200, 99200)
+            .Add(reproPaths[1], -99200, 49600);
+        var repro = PlayerMapLocator.FindBestMap(
+            new PlayerBreadcrumb(-84611.56f, 89751.40f, 3016.91f, "amethyst"),
+            reproPaths, reproOffsets);
+        Check("PlayerMapLocator containment repro -> selects x2_y2 (contained) over x2_y1",
+            repro == reproPaths[1],
+            $"got={repro ?? "<null>"}");
+
+        // 2. Direct name match still has priority over containment/offset inference.
+        var direct = PlayerMapLocator.FindBestMap(
+            new PlayerBreadcrumb(-84611.56f, 89751.40f, 3016.91f, "SomePrefix_amethyst_x2_y1_Suffix"),
+            reproPaths, reproOffsets);
+        Check("PlayerMapLocator direct name match still has priority over containment",
+            direct == reproPaths[0],
+            $"got={direct ?? "<null>"}");
+
+        // 3. Containment wins even when a tolerance-only candidate is closer to its origin.
+        var tolCloserPaths = new[]
+        {
+            "StateOfDecay2/Content/maps/amethyst/a/amethyst_x0_y0.umap",
+            "StateOfDecay2/Content/maps/amethyst/a/amethyst_x1_y1.umap",
+        };
+        var tolCloserOffsets = new TileOffsets()
+            .Add(tolCloserPaths[0], 150, 150)   // local (-50,-50): in tolerance, closer
+            .Add(tolCloserPaths[1], 0, 0);       // local (100,100): contained, farther
+        var tolCloser = PlayerMapLocator.FindBestMap(
+            new PlayerBreadcrumb(100f, 100f, 0f, "amethyst"),
+            tolCloserPaths, tolCloserOffsets);
+        Check("PlayerMapLocator containment wins over closer in-tolerance candidate",
+            tolCloser == tolCloserPaths[1],
+            $"got={tolCloser ?? "<null>"}");
+
+        // 4. No contained tile -> fallback to old tolerance heuristic.
+        var fallbackPaths = new[]
+        {
+            "StateOfDecay2/Content/maps/amethyst/a/amethyst_x0_y0.umap",
+            "StateOfDecay2/Content/maps/amethyst/a/amethyst_x1_y1.umap",
+        };
+        var fallbackOffsets = new TileOffsets()
+            .Add(fallbackPaths[0], 0, 0)
+            .Add(fallbackPaths[1], 1000, 1000);
+        var fallback = PlayerMapLocator.FindBestMap(
+            new PlayerBreadcrumb(-50f, -50f, 0f, "amethyst"),
+            fallbackPaths, fallbackOffsets);
+        Check("PlayerMapLocator no contained tile -> fallback to old tolerance heuristic",
+            fallback == fallbackPaths[0],
+            $"got={fallback ?? "<null>"}");
+
+        // 5. Determinism: multiple contained tiles with same dist -> ordinal path.
+        var tiePaths = new[]
+        {
+            "StateOfDecay2/Content/maps/amethyst/a/amethyst_x9_y9.umap",
+            "StateOfDecay2/Content/maps/amethyst/a/amethyst_x0_y0.umap",
+        };
+        var tieOffsets = new TileOffsets()
+            .Add(tiePaths[0], 0, 0)
+            .Add(tiePaths[1], 0, 0);
+        var tie = PlayerMapLocator.FindBestMap(
+            new PlayerBreadcrumb(100f, 100f, 0f, "amethyst"),
+            tiePaths, tieOffsets);
+        Check("PlayerMapLocator contained tie -> ordinal path wins",
+            tie == tiePaths[1],
+            $"got={tie ?? "<null>"}");
+
+        // 6. Tile extent constant is the real tile size in cm.
+        Check("PlayerMapLocator.TileExtentCm == 49600",
+            PlayerMapLocator.TileExtentCm == 49600,
+            $"got={PlayerMapLocator.TileExtentCm}");
+    }
+
     private static void ObjectFilterQueryChecks()
     {
         var byName = new MapObject { Name = "Alpha_Zombie", ClassName = "StaticMeshActor" };
@@ -784,6 +865,7 @@ internal static class Program
         CrossTileSelectionMapperChecks();
         RegionCompositePlannerChecks();
         RegionEditRouterChecks();
+        PlayerMapLocatorContainmentChecks();
         RegionTileLoadCoordinatorChecks().GetAwaiter().GetResult();
     }
 

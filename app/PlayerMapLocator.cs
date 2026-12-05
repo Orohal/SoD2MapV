@@ -14,6 +14,8 @@ public interface IWorldTileOffsetSource
 
 public static class PlayerMapLocator
 {
+    public const int TileExtentCm = 49600;
+
     public static string? FindBestMap(PlayerBreadcrumb pos, IReadOnlyList<string> mapPaths, IWorldTileOffsetSource offsets)
     {
         var arch = pos.MapArchetype ?? "";
@@ -50,22 +52,37 @@ public static class PlayerMapLocator
 
         // world coords: use calibrated world if current save/cal context unknown here; pos.X/Y are save coords (cm).
         // best-effort: choose tile whose offset is closest with player "in front" of offset (local >= 0 small) - approximation.
-        string? bestTile = null;
-        double bestDist = double.MaxValue;
+        string? bestContained = null;
+        double bestContainedDist = double.MaxValue;
+        string? bestFallback = null;
+        double bestFallbackScore = double.MaxValue;
         foreach (var p in candidates)
         {
             try
             {
                 if (!offsets.TryGetWorldTileOffset(p, out var ox, out var oy)) continue;
                 var lx = pos.X - ox; var ly = pos.Y - oy;
-                // prefer tiles where player lies within a plausible tile extent (~49600 cm) of the offset
-                var inExtent = lx >= -10000 && lx <= 70000 && ly >= -10000 && ly <= 70000;
                 var dist = Math.Abs(lx) + Math.Abs(ly);
+                var contained = lx >= 0 && ly >= 0 && lx < TileExtentCm && ly < TileExtentCm;
+                if (contained)
+                {
+                    if (dist < bestContainedDist
+                        || (dist == bestContainedDist && (bestContained == null || string.CompareOrdinal(p, bestContained) < 0)))
+                    {
+                        bestContainedDist = dist;
+                        bestContained = p;
+                    }
+                    continue;
+                }
+
+                // fallback: old tolerance heuristic (keeps behavior outside the tile raster)
+                var inExtent = lx >= -10000 && lx <= 70000 && ly >= -10000 && ly <= 70000;
                 var score = inExtent ? dist : dist + 1e9;
-                if (score < bestDist) { bestDist = score; bestTile = p; }
+                if (score < bestFallbackScore) { bestFallbackScore = score; bestFallback = p; }
             }
             catch { }
         }
-        return bestTile ?? candidates.FirstOrDefault();
+        if (bestContained != null) return bestContained;
+        return bestFallback ?? candidates.FirstOrDefault();
     }
 }
