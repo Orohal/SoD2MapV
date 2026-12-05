@@ -47,6 +47,7 @@ public sealed partial class MainForm : Form
     private readonly MapLoadCoordinator _mapLoadCoordinator = new();
     private readonly BindingSource _source = new();
     private List<MapObject> _visible = new();
+    private string? _gridCapStatus;
     private readonly TextBox _mapFilter = null!;
     private readonly CheckBox _chkEdit = null!;
     private CheckBox _chkBg = null!;
@@ -1164,7 +1165,16 @@ public sealed partial class MainForm : Form
         _cmbHouses.SelectedIndex = 0;
         _houseComboUpdating = false;
 
-        BindVisible(_visible);
+        var gridStatus = BindVisible(_visible, GridRowCapPlanner.DefaultLimit);
+        if (!string.IsNullOrEmpty(gridStatus) && !string.Equals(gridStatus, _gridCapStatus, StringComparison.Ordinal))
+        {
+            _gridCapStatus = gridStatus;
+            SetStatus(gridStatus);
+        }
+        else if (string.IsNullOrEmpty(gridStatus))
+        {
+            _gridCapStatus = null;
+        }
     }
 
     private string? BindVisible(IReadOnlyList<MapObject> visible, int gridLimit = int.MaxValue)
