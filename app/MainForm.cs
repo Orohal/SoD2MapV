@@ -985,7 +985,7 @@ public sealed partial class MainForm : Form
         // lives in MapLoadCoordinator; this wrapper only adapts WinForms callbacks.
         await _mapLoadCoordinator.RunAsync(
             path,
-            (p, _) => _loader.LoadMapAsync(p),  // loader has no token: cancellation is checked after the await
+            (p, ct) => _loader.LoadMapAsync(p, ct),
             () => IsDisposed,
             SetStatus,
             SetMap,
@@ -1531,7 +1531,7 @@ public sealed partial class MainForm : Form
             mapPath: _map?.Path,
             markers: markers,
             providerFilePaths: _loader.Provider.Files.Values.Select(f => f.Path),
-            loadMapAsync: _loader.LoadMapAsync,
+            loadMapAsync: p => _loader.LoadMapAsync(p),
             readMapBytes: _loader.ReadMapBytes);
         foreach (var msg in patchResult.StatusMessages)
             SetStatus(msg);

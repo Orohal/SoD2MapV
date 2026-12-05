@@ -106,7 +106,7 @@ public sealed partial class MainForm
 
             var outcome = await _regionLoadCoordinator.RunAsync(
                 plan.Tiles.Select(t => t.MapPath).ToList(),
-                (p, _) => _loader.LoadMapAsync(p),
+                (p, ct) => _loader.LoadMapAsync(p, ct),
                 () => IsDisposed);
 
             if (!outcome.Published)

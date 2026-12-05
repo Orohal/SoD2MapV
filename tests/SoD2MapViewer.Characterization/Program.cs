@@ -1000,8 +1000,47 @@ internal static class Program
         PlayerStartupPlannerChecks();
         Player3DMarkerPlannerChecks();
         RegionTileLoadCoordinatorChecks().GetAwaiter().GetResult();
+        MapLoadSafetyPlannerChecks();
         BackgroundFitPlannerChecks();
         BackgroundFitAnchorsChecks();
+    }
+
+    private static void MapLoadSafetyPlannerChecks()
+    {
+        Console.WriteLine("MapLoadSafetyPlanner (pure semantics):");
+
+        Check("MapLoadSafetyPlanner.IsValidComponentIndex: 1 bei count>0 true, 0/count+1/negativ false",
+            MapLoadSafetyPlanner.IsValidComponentIndex(1, 10) == true
+            && MapLoadSafetyPlanner.IsValidComponentIndex(0, 10) == false
+            && MapLoadSafetyPlanner.IsValidComponentIndex(11, 10) == false
+            && MapLoadSafetyPlanner.IsValidComponentIndex(-1, 10) == false,
+            $"1={MapLoadSafetyPlanner.IsValidComponentIndex(1, 10)} 0={MapLoadSafetyPlanner.IsValidComponentIndex(0, 10)} 11={MapLoadSafetyPlanner.IsValidComponentIndex(11, 10)} -1={MapLoadSafetyPlanner.IsValidComponentIndex(-1, 10)}");
+
+        var noRoot = MapLoadSafetyPlanner.EvaluateRootComponent(false, false, false, 1, 10, "ActorA");
+        Check("MapLoadSafetyPlanner: kein Root -> no RootComponent",
+            noRoot != null && noRoot.Reason == "no RootComponent",
+            $"reason={noRoot?.Reason}");
+
+        var nullRoot = MapLoadSafetyPlanner.EvaluateRootComponent(true, true, false, 1, 10, "ActorB");
+        Check("MapLoadSafetyPlanner: null Root -> null RootComponent",
+            nullRoot != null && nullRoot.Reason == "null RootComponent",
+            $"reason={nullRoot?.Reason}");
+
+        var outOfRange = MapLoadSafetyPlanner.EvaluateRootComponent(true, false, true, 0, 10, "ActorC");
+        Check("MapLoadSafetyPlanner: Export rawIndex 0/count 10 -> component index out of range",
+            outOfRange != null && outOfRange.Reason == "component index out of range",
+            $"reason={outOfRange?.Reason}");
+
+        var validMax = MapLoadSafetyPlanner.EvaluateRootComponent(true, false, true, 10, 10, "ActorD");
+        var validMin = MapLoadSafetyPlanner.EvaluateRootComponent(true, false, true, 1, 10, "ActorE");
+        Check("MapLoadSafetyPlanner: Export rawIndex 10/count 10 -> null; rawIndex 1 -> null",
+            validMax == null && validMin == null,
+            $"max={validMax?.Reason} min={validMin?.Reason}");
+
+        var importRoot = MapLoadSafetyPlanner.EvaluateRootComponent(true, false, false, 999, 10, "ActorF");
+        Check("MapLoadSafetyPlanner: Import-Root -> null (auch rawIndex ungewöhnlich)",
+            importRoot == null,
+            $"reason={importRoot?.Reason}");
     }
 
     private static void BackgroundFitPlannerChecks()

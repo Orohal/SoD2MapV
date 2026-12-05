@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using CUE4Parse.FileProvider;
 using CUE4Parse.FileProvider.Vfs;
@@ -104,16 +105,17 @@ public sealed class MapLoader : IDisposable
     }
 
     /// <summary>Parses a cooked map into a flat object list (positions of actors via root components).</summary>
-    public async Task<MapModel> LoadMapAsync(string mapPath)
+    public async Task<MapModel> LoadMapAsync(string mapPath, CancellationToken ct = default)
     {
-        return await Task.Run(() => ParseMap(Provider, mapPath)).ConfigureAwait(false);
+        return await Task.Run(() => ParseMap(Provider, mapPath, ct), ct).ConfigureAwait(false);
     }
 
-    /// <summary>Static parse core — works on any provider (game dir, baseline wrap pak, ...).</summary>
-    public static MapModel ParseMap(DefaultFileProvider provider, string mapPath)
+    /// <summary>Static parse core - works on any provider (game dir, baseline wrap pak, ...).</summary>
+    public static MapModel ParseMap(DefaultFileProvider provider, string mapPath, CancellationToken ct = default)
     {
         var model = new MapModel { Path = mapPath };
         var sw = Stopwatch.StartNew();
+        ct.ThrowIfCancellationRequested();
 
         IPackage? package = null;
         UObject[] exports;
@@ -125,12 +127,14 @@ public sealed class MapLoader : IDisposable
             if (provider[mapPath] is FPakEntry pe && Lz4Linked.NeedsLinkedDecode(pe))
             {
                 pkgData = Lz4Linked.Decode(provider, pe);
+                ct.ThrowIfCancellationRequested();
                 var uasset = new FByteArchive(mapPath, pkgData, provider.Versions);
                 package = new Package(uasset, null, null, null, provider, useLazySerialization: true);
             }
             else
             {
                 package = provider.LoadPackage(mapPath);
+                ct.ThrowIfCancellationRequested();
                 // raw bytes needed below for the WorldTileInfo offset (package header)
                 if (package != null && provider.TrySavePackage(mapPath, out var saved))
                 {
@@ -149,6 +153,10 @@ public sealed class MapLoader : IDisposable
             }
             exports = package.GetExports().ToArray();
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
         catch (Exception e)
         {
             model.FailedExports = -1;
@@ -157,79 +165,107 @@ public sealed class MapLoader : IDisposable
             return model;
         }
         model.TotalExports = exports.Length;
+        ct.ThrowIfCancellationRequested();
 
             for (var ei = 0; ei < exports.Length; ei++)
             {
-                var e = exports[ei];
-                if (e == null) continue;
-                string className = e.ExportType;
-
-                // Treat as actor only when it carries a RootComponent reference.
-                if (!e.TryGet<FPackageIndex>("RootComponent", out var rootIdx))
+                ct.ThrowIfCancellationRequested();
+                try
                 {
-                    model.FailedExports++;
-                    continue;
-                }
+                    var e = exports[ei];
+                    if (e == null) continue;
+                    string className = e.ExportType;
 
-                var obj = new MapObject
-                {
-                    Name = e.Name,
-                    ClassName = className,
-                    ExportIndex = ei,
-                };
-
-                UObject? comp = null;
-                if (rootIdx != null && !rootIdx.IsNull)
-                {
-                    if (rootIdx.IsExport)
+                    // Treat as actor only when it carries a RootComponent reference.
+                    if (!e.TryGet<FPackageIndex>("RootComponent", out var rootIdx))
                     {
-                        // FPackageIndex is 1-based for exports (raw value = 0-based index + 1);
-                        // using the raw value directly resolved the NEIGHBORING component's transform.
-                        comp = package.GetExport(rootIdx.Index - 1);
-                        obj.ComponentExportIndex = rootIdx.Index - 1;
-                        if (package is Package pkg)
+                        model.FailedExports++;
+                        continue;
+                    }
+
+                    var skip = MapLoadSafetyPlanner.EvaluateRootComponent(
+                        hasRootComponent: true,
+                        rootIsNull: rootIdx.IsNull,
+                        rootIsExport: rootIdx.IsExport,
+                        rawIndex: rootIdx.Index,
+                        exportCount: exports.Length,
+                        objectName: e.Name);
+                    if (skip != null)
+                    {
+                        model.FailedExports++;
+                        continue;
+                    }
+
+                    var obj = new MapObject
+                    {
+                        Name = e.Name,
+                        ClassName = className,
+                        ExportIndex = ei,
+                    };
+
+                    UObject? comp = null;
+                    if (!rootIdx.IsNull)
+                    {
+                        if (rootIdx.IsExport)
                         {
-                            var cexp = pkg.ExportMap[rootIdx.Index - 1];
-                            obj.ComponentSerialOffset = cexp.SerialOffset;
-                            obj.ComponentSerialSize = cexp.SerialSize;
+                            // FPackageIndex is 1-based for exports (raw value = 0-based index + 1);
+                            // using the raw value directly resolved the NEIGHBORING component's transform.
+                            comp = package.GetExport(rootIdx.Index - 1);
+                            obj.ComponentExportIndex = rootIdx.Index - 1;
+                            if (package is Package pkg)
+                            {
+                                var cexp = pkg.ExportMap[rootIdx.Index - 1];
+                                obj.ComponentSerialOffset = cexp.SerialOffset;
+                                obj.ComponentSerialSize = cexp.SerialSize;
+                            }
                         }
+                        else if (rootIdx.IsImport)
+                            comp = package.FindObject(rootIdx)?.Value; // rarely: root comp outside map package
                     }
-                    else if (rootIdx.IsImport)
-                        comp = package.FindObject(rootIdx)?.Value; // rarely: root comp outside map package
-                }
 
-                if (comp != null && TryGetComponentTransform(comp, out var tf))
-                {
-                    obj.HasTransform = true;
-                    obj.X = obj.OrigX = tf.Translation.X; obj.Y = obj.OrigY = tf.Translation.Y; obj.Z = obj.OrigZ = tf.Translation.Z;
-                    obj.QX = obj.OrigQX = tf.Rotation.X; obj.QY = obj.OrigQY = tf.Rotation.Y; obj.QZ = obj.OrigQZ = tf.Rotation.Z; obj.QW = obj.OrigQW = tf.Rotation.W;
-                    obj.SX = obj.OrigSX = tf.Scale3D.X; obj.SY = obj.OrigSY = tf.Scale3D.Y; obj.SZ = obj.OrigSZ = tf.Scale3D.Z;
-
-                    if (comp.TryGet<FPackageIndex>("StaticMesh", out var meshIdx)
-                        && meshIdx != null && !meshIdx.IsNull)
-                        obj.MeshPath = meshIdx.Name;
-
-                    // Owner reference (FPackageIndex): outpost/homesite interactables point at
-                    // their building prefab — used to move the "function" together with the mesh.
-                    if (e.TryGet<FPackageIndex>("Owner", out var ownerIdx)
-                        && ownerIdx != null && !ownerIdx.IsNull)
+                    if (comp != null && TryGetComponentTransform(comp, out var tf))
                     {
-                        if (ownerIdx.IsExport)
-                            obj.Owner = package.GetExport(ownerIdx.Index - 1)?.Name ?? "";
-                        else if (ownerIdx.IsImport)
-                            obj.Owner = package.FindObject(ownerIdx)?.Value?.Name ?? "";
-                    }
+                        obj.HasTransform = true;
+                        obj.X = obj.OrigX = tf.Translation.X; obj.Y = obj.OrigY = tf.Translation.Y; obj.Z = obj.OrigZ = tf.Translation.Z;
+                        obj.QX = obj.OrigQX = tf.Rotation.X; obj.QY = obj.OrigQY = tf.Rotation.Y; obj.QZ = obj.OrigQZ = tf.Rotation.Z; obj.QW = obj.OrigQW = tf.Rotation.W;
+                        obj.SX = obj.OrigSX = tf.Scale3D.X; obj.SY = obj.OrigSY = tf.Scale3D.Y; obj.SZ = obj.OrigSZ = tf.Scale3D.Z;
 
-                    obj.ComponentClass = comp.ExportType ?? "";
+                        if (comp.TryGet<FPackageIndex>("StaticMesh", out var meshIdx)
+                            && meshIdx != null && !meshIdx.IsNull)
+                            obj.MeshPath = meshIdx.Name;
+
+                        // Owner reference (FPackageIndex): outpost/homesite interactables point at
+                        // their building prefab - used to move the "function" together with the mesh.
+                        if (e.TryGet<FPackageIndex>("Owner", out var ownerIdx)
+                            && ownerIdx != null && !ownerIdx.IsNull)
+                        {
+                            if (ownerIdx.IsExport)
+                                obj.Owner = package.GetExport(ownerIdx.Index - 1)?.Name ?? "";
+                            else if (ownerIdx.IsImport)
+                                obj.Owner = package.FindObject(ownerIdx)?.Value?.Name ?? "";
+                        }
+
+                        obj.ComponentClass = comp.ExportType ?? "";
+                    }
+                    else
+                    {
+                        model.FailedExports++;
+                    }
+                    model.Objects.Add(obj);
                 }
-                else
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
                 {
                     model.FailedExports++;
+                    AppLog.Warn($"MapLoader.Parse {Path.GetFileName(mapPath)} export {ei}", ex);
                 }
-                model.Objects.Add(obj);
             }
 
             model.LoadMs = sw.ElapsedMilliseconds;
+            ct.ThrowIfCancellationRequested();
             ReadWorldTileOffset(mapPath, pkgData, provider.Versions, model);
             return model;
     }
