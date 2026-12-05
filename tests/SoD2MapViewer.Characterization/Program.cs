@@ -1004,6 +1004,8 @@ internal static class Program
         MapLoadSafetyPlannerChecks();
         BackgroundFitPlannerChecks();
         BackgroundFitAnchorsChecks();
+        L10nKeyAuditChecks();
+        L10nParityCheck();
         AppDataPathPlannerChecks();
         AesKeyValidatorChecks();
         UmapPatchInputChecks();
@@ -1163,6 +1165,153 @@ internal static class Program
             Check("BackgroundFitPlanner existing start near target: stays within tolerance",
                 r.OrientationMode == 0 && Near(r.Sx, 1.3, 0.15) && Near(r.Sy, 1.1, 0.15) && Near(r.Ox, 1000.0, 500.0) && Near(r.Oy, -2000.0, 500.0),
                 $"got mode={r.OrientationMode} sx={r.Sx:F4} sy={r.Sy:F4} ox={r.Ox:F2} oy={r.Oy:F2}");
+        }
+    }
+
+    private static void L10nKeyAuditChecks()
+    {
+        Console.WriteLine("L10nKeyAudit (pure semantics):");
+
+        // 1) used key vorhanden in de/en -> keine Missing, kein Unused
+        {
+            var de = new System.Collections.Generic.Dictionary<string, string>(System.StringComparer.Ordinal) { ["a.key"] = "A" };
+            var en = new System.Collections.Generic.Dictionary<string, string>(System.StringComparer.Ordinal) { ["a.key"] = "A" };
+            var r = L10nKeyAudit.Evaluate(de, en, new[] { "a.key" });
+            Check("L10nKeyAudit used key present in de+en -> no missing, no unused",
+                r.MissingInDe.Count == 0 && r.MissingInEn.Count == 0 && r.UnusedKeys.Count == 0,
+                $"de={string.Join(",", r.MissingInDe)} en={string.Join(",", r.MissingInEn)} unused={string.Join(",", r.UnusedKeys)}");
+        }
+
+        // 2) used key fehlt in de -> MissingInDe enthält ihn
+        {
+            var de = new System.Collections.Generic.Dictionary<string, string>(System.StringComparer.Ordinal);
+            var en = new System.Collections.Generic.Dictionary<string, string>(System.StringComparer.Ordinal) { ["b.key"] = "B" };
+            var r = L10nKeyAudit.Evaluate(de, en, new[] { "b.key" });
+            Check("L10nKeyAudit used key missing in de -> MissingInDe contains it",
+                r.MissingInDe.Count == 1 && r.MissingInDe[0] == "b.key" && r.MissingInEn.Count == 0,
+                $"de={string.Join(",", r.MissingInDe)} en={string.Join(",", r.MissingInEn)}");
+        }
+
+        // 3) used key fehlt in en -> MissingInEn enthält ihn
+        {
+            var de = new System.Collections.Generic.Dictionary<string, string>(System.StringComparer.Ordinal) { ["c.key"] = "C" };
+            var en = new System.Collections.Generic.Dictionary<string, string>(System.StringComparer.Ordinal);
+            var r = L10nKeyAudit.Evaluate(de, en, new[] { "c.key" });
+            Check("L10nKeyAudit used key missing in en -> MissingInEn contains it",
+                r.MissingInEn.Count == 1 && r.MissingInEn[0] == "c.key" && r.MissingInDe.Count == 0,
+                $"de={string.Join(",", r.MissingInDe)} en={string.Join(",", r.MissingInEn)}");
+        }
+
+        // 4) UnusedKey in beiden dictionaries -> UnusedKeys enthält ihn genau einmal
+        {
+            var de = new System.Collections.Generic.Dictionary<string, string>(System.StringComparer.Ordinal) { ["used"] = "U", ["orphan"] = "O" };
+            var en = new System.Collections.Generic.Dictionary<string, string>(System.StringComparer.Ordinal) { ["used"] = "U", ["orphan"] = "O" };
+            var r = L10nKeyAudit.Evaluate(de, en, new[] { "used" });
+            Check("L10nKeyAudit unused key in both dicts -> UnusedKeys contains it once",
+                r.UnusedKeys.Count == 1 && r.UnusedKeys[0] == "orphan" && r.MissingInDe.Count == 0 && r.MissingInEn.Count == 0,
+                $"unused={string.Join(",", r.UnusedKeys)} de={string.Join(",", r.MissingInDe)} en={string.Join(",", r.MissingInEn)}");
+        }
+
+        // 5) Null/leere Inputs -> keine Exceptions, leere Listen
+        {
+            bool threw = false;
+            L10nKeyAuditResult? r = null;
+            try
+            {
+                r = L10nKeyAudit.Evaluate(null, null, null);
+            }
+            catch { threw = true; }
+            Check("L10nKeyAudit null/empty inputs -> no exception, empty lists",
+                !threw && r != null && r.MissingInDe.Count == 0 && r.MissingInEn.Count == 0 && r.UnusedKeys.Count == 0,
+                $"threw={threw} r={(r is null ? "null" : $"de={r.MissingInDe.Count},en={r.MissingInEn.Count},unused={r.UnusedKeys.Count}")}");
+        }
+
+        // 6) Determinismus/Reihenfolge: mehrere Keys -> sortierte Listen
+        {
+            var de = new System.Collections.Generic.Dictionary<string, string>(System.StringComparer.Ordinal) { ["z.onlyDe"] = "Z" };
+            var en = new System.Collections.Generic.Dictionary<string, string>(System.StringComparer.Ordinal) { ["a.onlyEn"] = "A" };
+            var used = new[] { "m.miss", "b.miss", "a.miss", "b.miss", null! };
+            var r1 = L10nKeyAudit.Evaluate(de, en, used);
+            var r2 = L10nKeyAudit.Evaluate(de, en, used);
+            var missingDe = string.Join("|", r1.MissingInDe);
+            var missingEn = string.Join("|", r1.MissingInEn);
+            var unused = string.Join("|", r1.UnusedKeys);
+            bool same = missingDe == string.Join("|", r2.MissingInDe)
+                && missingEn == string.Join("|", r2.MissingInEn)
+                && unused == string.Join("|", r2.UnusedKeys);
+            Check("L10nKeyAudit determinism/order: distinct + ordinal sorted lists",
+                same
+                && missingDe == "a.miss|b.miss|m.miss"
+                && missingEn == "a.miss|b.miss|m.miss"
+                && unused == "a.onlyEn|z.onlyDe",
+                $"same={same} missingDe={missingDe} missingEn={missingEn} unused={unused}");
+        }
+    }
+
+    private static void L10nParityCheck()
+    {
+        Console.WriteLine("L10n parity (real files):");
+
+        static string? FindRepoRoot()
+        {
+            foreach (var start in new[] { System.IO.Directory.GetCurrentDirectory(), System.AppContext.BaseDirectory })
+            {
+                var dir = new System.IO.DirectoryInfo(start);
+                for (int i = 0; i < 12 && dir != null; i++, dir = dir.Parent)
+                {
+                    var candidate = System.IO.Path.Combine(dir.FullName, "app", "lang_de.json");
+                    if (System.IO.File.Exists(candidate))
+                        return dir.FullName;
+                }
+            }
+            return null;
+        }
+
+        var root = FindRepoRoot();
+        if (root is null)
+        {
+            Check("L10n parity: repo root with app/lang_de.json found", false, "root not found from CWD/BaseDirectory");
+            return;
+        }
+
+        var appDir = System.IO.Path.Combine(root, "app");
+        var dePath = System.IO.Path.Combine(appDir, "lang_de.json");
+        var enPath = System.IO.Path.Combine(appDir, "lang_en.json");
+
+        try
+        {
+            var deJson = System.IO.File.ReadAllText(dePath);
+            var enJson = System.IO.File.ReadAllText(enPath);
+            var de = System.Text.Json.JsonSerializer.Deserialize<System.Collections.Generic.Dictionary<string, string>>(deJson)
+                     ?? new System.Collections.Generic.Dictionary<string, string>(System.StringComparer.Ordinal);
+            var en = System.Text.Json.JsonSerializer.Deserialize<System.Collections.Generic.Dictionary<string, string>>(enJson)
+                     ?? new System.Collections.Generic.Dictionary<string, string>(System.StringComparer.Ordinal);
+
+            var used = new System.Collections.Generic.List<string>();
+            var rx = new System.Text.RegularExpressions.Regex("L10n\\.T\\(\\s*\"(?<key>[^\"]+)\"", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+            foreach (var file in System.IO.Directory.GetFiles(appDir, "*.cs", System.IO.SearchOption.AllDirectories))
+            {
+                var text = System.IO.File.ReadAllText(file);
+                foreach (System.Text.RegularExpressions.Match m in rx.Matches(text))
+                {
+                    if (m.Success) used.Add(m.Groups["key"].Value);
+                }
+            }
+
+            var result = L10nKeyAudit.Evaluate(de, en, used);
+            var missingDe = string.Join(", ", result.MissingInDe);
+            var missingEn = string.Join(", ", result.MissingInEn);
+
+            Check("L10n parity: no used keys missing in lang_de.json/lang_en.json",
+                result.MissingInDe.Count == 0 && result.MissingInEn.Count == 0,
+                $"used={used.Distinct(System.StringComparer.Ordinal).Count()} missingDe=[{missingDe}] missingEn=[{missingEn}] unusedCount={result.UnusedKeys.Count}");
+
+            if (result.UnusedKeys.Count > 0)
+                Console.WriteLine($"  INFO  L10n unused keys (not a failure): {result.UnusedKeys.Count}");
+        }
+        catch (System.Exception ex)
+        {
+            Check("L10n parity: no used keys missing in lang_de.json/lang_en.json", false, ex.Message);
         }
     }
 

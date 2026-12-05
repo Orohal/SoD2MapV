@@ -170,5 +170,14 @@
   "help.view3dMeshes": "3D-Rohmeshes anzeigen (experimentell)",
   "help.zoom3d": "3D-Kamera zoomen",
   "keys.ctrlY": "Strg+Y",
-  "keys.plusMinus": "+ / -"
+  "keys.plusMinus": "+ / -",
+  "bgfit.apply": "Übernehmen",
+  "bgfit.title": "Auto-Fit Hintergrund",
+  "dialog.cancel": "Abbrechen",
+  "history.title": "↺ History (was wurde gemacht)",
+  "toolbar.autoFitBg": "Auto-Fit Hintergrund",
+  "toolbar.autoFitBg.tip": "Hintergrund automatisch an die TGC-Sites der Region anpassen (Vorschau vor Übernahme)",
+  "toolbar.update": "Update?",
+  "toolbar.wholeMap3D": "Ganze Karte (Mesh)",
+  "toolbar.wholeRegion": "Ganze Region"
 }

@@ -170,5 +170,14 @@
   "help.view3dMeshes": "Show raw 3D game meshes (experimental)",
   "help.zoom3d": "Zoom 3D camera",
   "keys.ctrlY": "Ctrl+Y",
-  "keys.plusMinus": "+ / -"
+  "keys.plusMinus": "+ / -",
+  "bgfit.apply": "Apply",
+  "bgfit.title": "Auto-fit background",
+  "dialog.cancel": "Cancel",
+  "history.title": "↺ History (what was done)",
+  "toolbar.autoFitBg": "Auto-fit background",
+  "toolbar.autoFitBg.tip": "Automatically fit the background to the region's TGC sites (preview before applying)",
+  "toolbar.update": "Update?",
+  "toolbar.wholeMap3D": "Whole map (mesh)",
+  "toolbar.wholeRegion": "Whole region"
 }
