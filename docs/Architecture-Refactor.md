@@ -39,7 +39,7 @@ Jede der 59 Service-Klassen hat eine eigene Datei `app/<Name>.cs`. Die rein
 internen Mapper/Planner (`SessionCaptureMapper`, `SessionRestoreMapper`,
 `SessionRestorePlanner`) sind weitere Einheiten in denselben Dateien.
 
-## Golden-Test-Mapping — 312 Characterization-Checks
+## Golden-Test-Mapping — 322 Characterization-Checks
 
 `tests/SoD2MapViewer.Characterization` prüft die **12 bestehenden Goldens** und
 die extrahierten Service-Semantiken (inkl. der 9 neuen `SelectionIndexMapper`-
@@ -91,7 +91,7 @@ Checks):
 | MapLoadCoordinator | 17 | Erfolg, Stale-Result verworfen, Cancel, Exception-Status, Disposed-Guard, finally-Re-Enable |
 | MapLoadSafetyPlanner | 6 | IsValidComponentIndex (1/0/count+1/negativ), no/null RootComponent, Export out-of-range, Export gültig, Import-Root |
 | RegionMapPlanner | 10 | Region-Match/LOD/x-y/Sortierung/Warnungen/Fallback, deterministisch |
-| TileWorldProjector | 4 | FromModel, World/Local-Roundtrip, Identity ohne Offset, NaN/Infinity-Pass-Through |
+| TileWorldProjector | 10 | FromModel(null)->Default, Offset/No-Offset-Frame, World/Local-Roundtrip, Identity ohne Offset, NaN/Infinity-Pass-Through |
 | CrossTileSelectionMapper | 6 | Refs+Reihenfolge, Tile-Pfad trennt Namens-Zwillinge, ExportIndex vor Name, Fallback, Skip+Primary |
 | RegionCompositePlanner | 10 | Tile-Status/Reihenfolge, World-Offset-Projektion ohne Objektmutation, missing/error, tile-qualifizierte Auswahl (Index vor Name), Duplicate-Warnung, null/leer, Determinismus, NaN/Infinity |
 | RegionTileLoadCoordinator | 10 | Sequenzieller Multi-Tile-Load: Erfolg/Reihenfolge, Teilfehler isoliert, Cancel/Stale verwerfen, disposed vor/waehrend Load, OCE, leere/null-Pfade, CTS-Dispose |
@@ -109,7 +109,7 @@ Checks):
 | AccessibilityPolicyPlanner | 6 | Normalize (Mnemonic/Ellipsis/Trim/leer), ForControl (null/Tooltip/leer), ForToggle (aktiv/inaktiv + Hint), ForFavorite (Stern/Description), Determinismus |
 | StatusSeverityPlanner | 4 | ForeColor(Info/Warn/Error) unterschiedlich, Error=IndianRed, Warn=Goldenrod, deterministisch |
 | TreeViewExpansionPlanner | 4 | BuildPath(Root/Child, Whitespace->#index) + ToSet-Dedupe |
-Summe dieser Baseline: 12 + 304 = **316**. Das Gate prüft `>= 312` als Minimum —
+Summe dieser Baseline: 12 + 310 = **322**. Das Gate prüft `>= 322` als Minimum —
 Der 3D-Nudge im Viewport (WASD/Z, nur bei fokussiertem 3D-Viewport, Weltachsen, Shift=10 cm / normal 100 cm, Shift+Z nach unten) ist damit golden-getestet.
 die Zahl ist bewusst kein Exact-Match, damit neue Checks den Gate nicht brechen.
 `PakExportPaths.Resolve` ist nicht direkt charakterisiert (benötigt echten
@@ -126,7 +126,7 @@ damit die Assertions **immer** laufen und verständliche Fehlermeldungen liefern
 | Assertion | Bedingung | Zweck |
 |---|---|---|
 | SelfTest | Ergebnis-Zeile vorhanden, Exit 0, `>= 49 bestanden, 0 fehlgeschlagen` | Bestehendes Verhalten bleibt intakt |
-| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 316 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
+| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 322 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
 | WinForms-Freiheit | 58 explizit gelistete Service-Dateien ohne `System.Windows.Forms` / `Control` | Kein Rückfall in UI-abhängige Services |
 | MainForm-Größe | `(Get-Content app/MainForm.cs).Count -le 1962` | Wächter gegen erneutes Aufblähen (Baseline nach PR #1) |
 

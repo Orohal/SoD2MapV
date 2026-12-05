@@ -3092,6 +3092,39 @@ internal static class Program
             float.IsNaN(nanWorld.X) && float.IsPositiveInfinity(nanWorld.Y)
             && float.IsNaN(nanLocal.X) && float.IsNegativeInfinity(nanLocal.Y),
             $"world={nanWorld} local={nanLocal}");
+
+        // Golden spec (6): null/default, offset frame, no-offset frame, ToWorld+offset, ToWorld no-offset, ToLocal round-trip.
+        var nullFrame = TileWorldProjector.FromModel(null!);
+        Check("TileWorldProjector.FromModel(null) -> default (no offset, 0,0)",
+            !nullFrame.HasOffset && nullFrame.OffsetXCm == 0 && nullFrame.OffsetYCm == 0,
+            $"frame={nullFrame}");
+
+        var model100200 = new MapModel { HasWorldTileOffset = true, WorldTileOffsetX = 100, WorldTileOffsetY = 200 };
+        var frame100200 = TileWorldProjector.FromModel(model100200);
+        Check("TileWorldProjector.FromModel offset 100,200 -> frame has offset",
+            frame100200.HasOffset && frame100200.OffsetXCm == 100 && frame100200.OffsetYCm == 200,
+            $"frame={frame100200}");
+
+        var modelNoOff = new MapModel { HasWorldTileOffset = false, WorldTileOffsetX = 0, WorldTileOffsetY = 0 };
+        var frameNoOff = TileWorldProjector.FromModel(modelNoOff);
+        Check("TileWorldProjector.FromModel no offset -> HasOffset=false",
+            !frameNoOff.HasOffset,
+            $"frame={frameNoOff}");
+
+        var world100200 = TileWorldProjector.ToWorld(10f, 20f, frame100200);
+        Check("TileWorldProjector.ToWorld(10,20, offset 100,200) -> (110,220)",
+            world100200 == (110f, 220f),
+            $"world={world100200}");
+
+        var worldNoOff = TileWorldProjector.ToWorld(10f, 20f, frameNoOff);
+        Check("TileWorldProjector.ToWorld(10,20, no offset) -> (10,20)",
+            worldNoOff == (10f, 20f),
+            $"world={worldNoOff}");
+
+        var local100200 = TileWorldProjector.ToLocal(110f, 220f, frame100200);
+        Check("TileWorldProjector.ToLocal(110,220, offset 100,200) -> (10,20) round-trip",
+            local100200 == (10f, 20f),
+            $"local={local100200}");
     }
 
     private static void CrossTileSelectionMapperChecks()

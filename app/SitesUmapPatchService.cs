@@ -54,8 +54,9 @@ public static class SitesUmapPatchService
                 var model = await loadMapAsync(c);   // C9: no UI-thread blocking
                 if (model.Error != null) continue;
                 var data = readMapBytes(c);
-                var offX = model.HasWorldTileOffset ? model.WorldTileOffsetX : 0f;
-                var offY = model.HasWorldTileOffset ? model.WorldTileOffsetY : 0f;
+                var tileFrame = TileWorldProjector.FromModel(model);
+                var offX = tileFrame.HasOffset ? (float)tileFrame.OffsetXCm : 0f;
+                var offY = tileFrame.HasOffset ? (float)tileFrame.OffsetYCm : 0f;
                 int patched = 0;
                 foreach (var o in model.Objects)
                 {

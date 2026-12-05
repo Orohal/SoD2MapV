@@ -177,8 +177,9 @@ internal static class Program
             if (fan3 == null) { Console.Error.WriteLine("[fandomrender] embedded basemap decode failed"); return 1; }
 
             // world frame: objects (local + tile offset) ∪ fandom rect, padded
-            var offX3 = model3.HasWorldTileOffset ? model3.WorldTileOffsetX : 0;
-            var offY3 = model3.HasWorldTileOffset ? model3.WorldTileOffsetY : 0;
+            var tileFrame3 = TileWorldProjector.FromModel(model3);
+            var offX3 = tileFrame3.HasOffset ? tileFrame3.OffsetXCm : 0;
+            var offY3 = tileFrame3.HasOffset ? tileFrame3.OffsetYCm : 0;
             float minX3 = withPos3.Min(o => o.X) + offX3, maxX3 = withPos3.Max(o => o.X) + offX3;
             float minY3 = withPos3.Min(o => o.Y) + offY3, maxY3 = withPos3.Max(o => o.Y) + offY3;
             Console.WriteLine($"[fandomrender] world span of objects = ({minX3 / 100:F0}..{maxX3 / 100:F0}, {minY3 / 100:F0}..{maxY3 / 100:F0}) m");
