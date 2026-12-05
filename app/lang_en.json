@@ -182,5 +182,7 @@
   "toolbar.wholeRegion": "Whole region",
   "keys.wasdZ": "WASD / Z / Y",
   "help.nudge3d": "Move 3D object with WASD, Z/Y for height",
-  "keys.editCheck3d": "3D checkbox"
+  "keys.editCheck3d": "3D checkbox",
+  "region.loading": "Loading region …",
+  "region.progress": "Region: {0}/{1} tiles loaded"
 }

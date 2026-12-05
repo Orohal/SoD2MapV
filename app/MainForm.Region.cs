@@ -102,12 +102,13 @@ public sealed partial class MainForm
 
             _mapTree.Enabled = false;
             _cmbSites.Enabled = false;
-            SetStatus($"Region '{plan.RegionDisplay}': lade {plan.Tiles.Count} Tile(s) ...");
+            SetStatus(L10n.T("region.loading", "Lade Region …"));
 
             var outcome = await _regionLoadCoordinator.RunAsync(
                 plan.Tiles.Select(t => t.MapPath).ToList(),
                 (p, ct) => _loader.LoadMapAsync(p, ct),
-                () => IsDisposed);
+                () => IsDisposed,
+                (loaded, total) => SetStatus(string.Format(L10n.T("region.progress", "Region: {0}/{1} Tiles geladen"), loaded, total)));
 
             if (!outcome.Published)
             {

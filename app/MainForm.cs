@@ -795,6 +795,7 @@ public sealed partial class MainForm : Form
     private void ApplyMapFilter()
     {
         var f = _mapFilter.Text?.Trim() ?? "";
+        var expanded = CaptureExpandedTreePaths();
         _mapTree.BeginUpdate();
         try
         {
@@ -807,6 +808,7 @@ public sealed partial class MainForm : Form
             {
                 var node = new TreeNode($"{g.Label} ({g.Maps.Count})")
                 {
+                    Name = g.IsOther ? "region:__other__" : $"region:{g.Key}",
                     ForeColor = g.IsOther ? Color.FromArgb(180, 180, 180) : Color.FromArgb(255, 220, 150),
                     NodeFont = new Font(_mapTree.Font, FontStyle.Bold),
                 };
@@ -830,11 +832,48 @@ public sealed partial class MainForm : Form
                 if (f.Length > 0) node.Expand();
             }
 
+            RestoreExpandedTreePaths(_mapTree.Nodes, "", TreeViewExpansionPlanner.ToSet(expanded));
             SetStatus($"maps shown: {shown:N0} / {_loader.MapPaths.Count:N0}");
         }
         finally
         {
             _mapTree.EndUpdate();
+        }
+    }
+
+    private List<string> CaptureExpandedTreePaths()
+    {
+        var list = new List<string>();
+        CaptureExpandedTreePaths(_mapTree.Nodes, "", list);
+        return list;
+    }
+
+    private static void CaptureExpandedTreePaths(TreeNodeCollection nodes, string parent, List<string> list)
+    {
+        foreach (TreeNode n in nodes)
+        {
+            var key = n.Name;
+            if (string.IsNullOrEmpty(key)) key = n.Tag as string;
+            if (string.IsNullOrEmpty(key)) key = n.Text;
+            var path = TreeViewExpansionPlanner.BuildPath(parent, key, n.Index);
+            if (n.IsExpanded) list.Add(path);
+            if (n.Nodes.Count > 0) CaptureExpandedTreePaths(n.Nodes, path, list);
+        }
+    }
+
+    private static void RestoreExpandedTreePaths(TreeNodeCollection nodes, string parent, HashSet<string> expanded)
+    {
+        foreach (TreeNode n in nodes)
+        {
+            var key = n.Name;
+            if (string.IsNullOrEmpty(key)) key = n.Tag as string;
+            if (string.IsNullOrEmpty(key)) key = n.Text;
+            var path = TreeViewExpansionPlanner.BuildPath(parent, key, n.Index);
+            if (expanded.Contains(path))
+            {
+                n.Expand();
+                if (n.Nodes.Count > 0) RestoreExpandedTreePaths(n.Nodes, path, expanded);
+            }
         }
     }
 
@@ -1261,7 +1300,23 @@ public sealed partial class MainForm : Form
         if (EditHistoryService.MarkModified(p, _modifiedMaps, _session.ModifiedMaps))
         {
             ScheduleSessionSave();
-            ApplyMapFilter();  // refresh colors
+            RefreshMapTreeModifiedColors(p);  // refresh colors without rebuilding tree
+        }
+    }
+
+    private void RefreshMapTreeModifiedColors(string? modifiedPath)
+    {
+        if (string.IsNullOrEmpty(modifiedPath)) return;
+        foreach (TreeNode group in _mapTree.Nodes)
+        {
+            foreach (TreeNode leaf in group.Nodes)
+            {
+                if (leaf.Tag is string path && string.Equals(path, modifiedPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    leaf.ForeColor = Color.FromArgb(255, 90, 90);
+                    return;
+                }
+            }
         }
     }
 

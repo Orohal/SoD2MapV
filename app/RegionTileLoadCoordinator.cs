@@ -20,7 +20,8 @@ public sealed class RegionTileLoadCoordinator
     public async Task<RegionTileLoadOutcome> RunAsync(
         IReadOnlyList<string> paths,
         Func<string, CancellationToken, Task<MapModel>> load,
-        Func<bool> isDisposed)
+        Func<bool> isDisposed,
+        Action<int, int>? onProgress = null)
     {
         if (paths == null || paths.Count == 0)
             return new RegionTileLoadOutcome(true, false, Array.Empty<RegionTileLoadResult>());
@@ -43,6 +44,7 @@ public sealed class RegionTileLoadCoordinator
                     if (cts.IsCancellationRequested || sequence != _sequence || isDisposed())
                         return new RegionTileLoadOutcome(false, true, Array.Empty<RegionTileLoadResult>());
                     results.Add(new RegionTileLoadResult(path, model, null));
+                    onProgress?.Invoke(results.Count, paths.Count);
                 }
                 catch (OperationCanceledException)
                 {
@@ -54,6 +56,7 @@ public sealed class RegionTileLoadCoordinator
                     if (sequence != _sequence || isDisposed())
                         return new RegionTileLoadOutcome(false, true, Array.Empty<RegionTileLoadResult>());
                     results.Add(new RegionTileLoadResult(path, null, ex.Message));
+                    onProgress?.Invoke(results.Count, paths.Count);
                 }
             }
 

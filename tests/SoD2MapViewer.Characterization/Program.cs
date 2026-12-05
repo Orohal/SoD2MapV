@@ -1012,6 +1012,7 @@ internal static class Program
         MeshCachePolicyPlannerChecks();
         AccessibilityPolicyPlannerChecks();
         StatusSeverityPlannerChecks();
+        TreeViewExpansionPlannerChecks();
     }
 
     private static void MapLoadSafetyPlannerChecks()
@@ -4046,6 +4047,28 @@ internal static class Program
         Check("StatusSeverityPlanner.ForeColor: deterministisch",
             info == info2 && warn == warn2 && error == error2,
             $"info2={info2} warn2={warn2} error2={error2}");
+    }
+
+    private static void TreeViewExpansionPlannerChecks()
+    {
+        Console.WriteLine("TreeViewExpansionPlanner (pure semantics):");
+
+        Check("BuildPath(null, Region A, 0) -> Region A",
+            TreeViewExpansionPlanner.BuildPath(null, "Region A", 0) == "Region A",
+            TreeViewExpansionPlanner.BuildPath(null, "Region A", 0));
+
+        Check("BuildPath(Region A, Tile 1, 2) -> Region A/Tile 1",
+            TreeViewExpansionPlanner.BuildPath("Region A", "Tile 1", 2) == "Region A/Tile 1",
+            TreeViewExpansionPlanner.BuildPath("Region A", "Tile 1", 2));
+
+        Check("BuildPath mit leerem Name -> Fallback #2",
+            TreeViewExpansionPlanner.BuildPath(null, "  ", 2) == "#2",
+            TreeViewExpansionPlanner.BuildPath(null, "  ", 2));
+
+        var set = TreeViewExpansionPlanner.ToSet(new[] { "a", "b", "a" });
+        Check("ToSet([a,b,a]) -> {a,b}",
+            set.Count == 2 && set.Contains("a") && set.Contains("b"),
+            $"count={set.Count} a={set.Contains("a")} b={set.Contains("b")}");
     }
 }
 

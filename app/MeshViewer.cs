@@ -1186,6 +1186,7 @@ public static class MeshViewer
         private readonly MeshPanel _panel = new();
         private readonly Label _lblInfo = new() { AutoSize = false, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Color.Gainsboro, Padding = new Padding(6, 4, 6, 4) };
         private readonly Label _lblStatus = new() { AutoSize = false, Dock = DockStyle.Bottom, Height = 22, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Color.LightGray, BackColor = Color.FromArgb(30, 32, 38), Padding = new Padding(6, 2, 6, 2) };
+        private readonly Button _btnClose = UiTheme.Button(L10n.T("dialog.close", "Schließen"));
 
         public MeshViewDialog(DefaultFileProvider provider)
         {
@@ -1207,8 +1208,13 @@ public static class MeshViewer
             top.Controls.Add(_btnLoad);
             top.Controls.Add(_btnSearch);
 
-            var bottom = new Panel { Dock = DockStyle.Bottom, Height = 54, BackColor = Color.FromArgb(30, 32, 38) };
-            bottom.Controls.Add(_lblInfo);
+            var bottom = new TableLayoutPanel { Dock = DockStyle.Bottom, Height = 54, BackColor = Color.FromArgb(30, 32, 38), ColumnCount = 2, RowCount = 1 };
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            bottom.Controls.Add(_lblInfo, 0, 0);
+            _btnClose.AutoSize = true;
+            _btnClose.Margin = new Padding(6, 12, 10, 6);
+            bottom.Controls.Add(_btnClose, 1, 0);
 
             _panel.Dock = DockStyle.Fill;
             Controls.Add(_panel);
@@ -1216,10 +1222,17 @@ public static class MeshViewer
             Controls.Add(top);
             Controls.Add(_lblStatus);
 
+            AcceptButton = _btnLoad;
+            CancelButton = _btnClose;
+            _btnClose.Click += (_, _) => Close();
             _btnLoad.Click += (_, _) => LoadSelected();
             _btnSearch.Click += (_, _) => OpenSearch();
             _cmb.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { LoadSelected(); e.Handled = true; e.SuppressKeyPress = true; } };
-            KeyDown += (_, e) => { if (e.KeyCode == Keys.R) { _panel.ResetView(); e.Handled = true; } };
+            KeyDown += (_, e) =>
+            {
+                if (e.KeyCode == Keys.Escape) { Close(); e.Handled = true; return; }
+                if (e.KeyCode == Keys.R) { _panel.ResetView(); e.Handled = true; }
+            };
 
             Shown += (_, _) => LoadSelected();
         }
@@ -1276,6 +1289,7 @@ public static class MeshViewer
         private readonly Button _btnSearch = new() { Text = L10n.T("mesh.searchBtn","Suchen"), AutoSize = true, Height = 28 };
         private readonly ListBox _lst = new() { IntegralHeight = false };
         private readonly Button _btnAccept = new() { Text = L10n.T("mesh.accept","Übernehmen"), AutoSize = true, Height = 28 };
+        private readonly Button _btnCancel = UiTheme.Button(L10n.T("dialog.cancel", "Abbrechen"));
         private readonly Label _lblCount = new() { AutoSize = true, ForeColor = Color.LightGray, TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0, 6, 0, 0) };
 
         public MeshSearchDialog(DefaultFileProvider provider, Action<string> onAccept)
@@ -1299,6 +1313,9 @@ public static class MeshViewer
 
             var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 40, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(8, 6, 8, 6), BackColor = Color.FromArgb(30, 32, 38) };
             bottom.Controls.Add(_btnAccept);
+            _btnCancel.AutoSize = true;
+            _btnCancel.Height = 28;
+            bottom.Controls.Add(_btnCancel);
             bottom.Controls.Add(_lblCount);
 
             _lst.Dock = DockStyle.Fill;
@@ -1311,11 +1328,15 @@ public static class MeshViewer
             Controls.Add(bottom);
             Controls.Add(top);
 
+            AcceptButton = _btnAccept;
+            CancelButton = _btnCancel;
+            _btnCancel.Click += (_, _) => Close();
             _btnSearch.Click += (_, _) => DoSearch();
             _btnAccept.Click += (_, _) => AcceptSelected();
             _txtFilter.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { DoSearch(); e.Handled = true; e.SuppressKeyPress = true; } };
             _lst.DoubleClick += (_, _) => AcceptSelected();
             _lst.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { AcceptSelected(); e.Handled = true; e.SuppressKeyPress = true; } };
+            KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) { Close(); e.Handled = true; } };
 
             _lblCount.Text = string.Format(L10n.T("mesh.hits","{0} Treffer (max 200)"), 0);
         }
