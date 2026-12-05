@@ -19,7 +19,7 @@ jobs:
     name: Smoke all maps
     runs-on: windows-latest
     # Skip entirely when no game dir is available (forks / missing secret).
-    if: ${{ secrets.SOD2_GAME_DIR != '' || inputs.game_dir != '' }}
+    if: ${{ secrets.SOD2_GAME_DIR != '' || (github.event.inputs.game_dir != null && github.event.inputs.game_dir != '') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -34,7 +34,7 @@ jobs:
         env:
           SOD2_GAME_DIR: ${{ secrets.SOD2_GAME_DIR }}
         run: |
-          $dir = '${{ inputs.game_dir }}'
+          $dir = '${{ github.event.inputs.game_dir }}'
           if ([string]::IsNullOrWhiteSpace($dir)) { $dir = $env:SOD2_GAME_DIR }
           if ([string]::IsNullOrWhiteSpace($dir)) {
             Write-Host "No game dir available; skipping."
