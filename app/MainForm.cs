@@ -580,16 +580,17 @@ public sealed partial class MainForm : Form
             Font = UiTheme.DataFont,
             WordWrap = false,
         };
-        var infoRow = new Panel { Dock = DockStyle.Bottom, Height = 26, BackColor = Color.FromArgb(26, 28, 33) };
+        var infoRow = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 26, BackColor = Color.FromArgb(26, 28, 33), FlowDirection = FlowDirection.LeftToRight, WrapContents = false, AutoSize = false, Padding = new Padding(4, 0, 0, 0) };
         _infoSelection = UiTheme.InfoLabel(L10n.T("info.selection", "Auswahl: –"), 130);
         _infoZoom = UiTheme.InfoLabel(L10n.T("info.zoom", "Zoom: –"), 120);
         _infoCoords = UiTheme.InfoLabel(L10n.T("info.mouse", "Maus: –"), 340);
         _infoMode = UiTheme.InfoLabel(L10n.T("info.mode", "Modus: –"), 190);
+        foreach (var lbl in new[] { _infoSelection, _infoZoom, _infoCoords, _infoMode }) lbl.Dock = DockStyle.None;
         // Add right-to-left so the visual order is Modus | Maus | Zoom | Auswahl.
-        infoRow.Controls.Add(_infoSelection);
-        infoRow.Controls.Add(_infoZoom);
-        infoRow.Controls.Add(_infoCoords);
         infoRow.Controls.Add(_infoMode);
+        infoRow.Controls.Add(_infoCoords);
+        infoRow.Controls.Add(_infoZoom);
+        infoRow.Controls.Add(_infoSelection);
 
         var logHeader = new Panel { Dock = DockStyle.Top, Height = 26, BackColor = Color.FromArgb(26, 28, 33) };
         var btnClearLog = UiTheme.Button(L10n.T("log.clear", "Leeren"));
