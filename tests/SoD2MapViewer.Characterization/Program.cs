@@ -782,6 +782,7 @@ internal static class Program
         RegionMapPlannerChecks();
         TileWorldProjectorChecks();
         CrossTileSelectionMapperChecks();
+        RegionCompositePlannerChecks();
     }
 
     private static void ScenePickGuardChecks()
@@ -2188,5 +2189,183 @@ internal static class Program
             emptyTilePath.Count == 1 && emptyTilePath[0].TilePath == string.Empty
             && nullTilePath.Count == 1 && nullTilePath[0].TilePath == string.Empty,
             $"empty='{emptyTilePath.FirstOrDefault()?.TilePath}' null='{nullTilePath.FirstOrDefault()?.TilePath}'");
+    }
+
+    private static void RegionCompositePlannerChecks()
+    {
+        Console.WriteLine("RegionCompositePlanner (pure semantics):");
+
+        static MapModel Model(string path, bool hasOffset, int ox, int oy, params MapObject[] objs)
+        {
+            return new MapModel
+            {
+                Path = path,
+                HasWorldTileOffset = hasOffset,
+                WorldTileOffsetX = ox,
+                WorldTileOffsetY = oy,
+                Objects = new List<MapObject>(objs),
+            };
+        }
+
+        var a1 = new MapObject { Name = "Crate", X = 1, Y = 2, Z = 3, ExportIndex = 10, ComponentExportIndex = 20, HasTransform = true };
+        var a2 = new MapObject { Name = "Barrel", X = 3, Y = 4, Z = 0, ExportIndex = 11, ComponentExportIndex = 21, HasTransform = true };
+        var b1 = new MapObject { Name = "Lamp", X = 5, Y = 6, Z = 0, ExportIndex = 30, ComponentExportIndex = 31, HasTransform = true };
+        var a1OrigX = a1.X; var a1OrigY = a1.Y; var a2OrigX = a2.X; var a2OrigY = a2.Y; var b1OrigX = b1.X; var b1OrigY = b1.Y;
+
+        var region = new RegionMapPlan("r", "R", new List<RegionTileRef>
+        {
+            new("/maps/A.umap", "A_X0_Y0", 0, 0, false),
+            new("/maps/B.umap", "B_X1_Y0", 1, 0, false),
+        }, new List<string>());
+
+        var loaded = new List<(string TilePath, MapModel Model)>
+        {
+            ("/maps/A.umap", Model("/maps/A.umap", true, 100, 200, a1, a2)),
+            ("/maps/B.umap", Model("/maps/B.umap", true, -50, 10, b1)),
+        };
+
+        var plan = RegionCompositePlanner.Build(region, loaded, null);
+
+        Check("RegionCompositePlanner two tiles with offsets -> region order, world projected, local unchanged",
+            plan.Objects.Count == 3
+            && ReferenceEquals(plan.Objects[0].Object, a1)
+            && ReferenceEquals(plan.Objects[1].Object, a2)
+            && ReferenceEquals(plan.Objects[2].Object, b1)
+            && plan.Objects[0].WorldX == 101 && plan.Objects[0].WorldY == 202
+            && plan.Objects[1].WorldX == 103 && plan.Objects[1].WorldY == 204
+            && plan.Objects[2].WorldX == -45 && plan.Objects[2].WorldY == 16
+            && a1.X == a1OrigX && a1.Y == a1OrigY
+            && a2.X == a2OrigX && a2.Y == a2OrigY
+            && b1.X == b1OrigX && b1.Y == b1OrigY
+            && plan.Objects[0].TilePath == "/maps/A.umap" && plan.Objects[0].TileName == "A_X0_Y0"
+            && plan.Objects[2].TilePath == "/maps/B.umap" && plan.Objects[2].TileName == "B_X1_Y0",
+            $"count={plan.Objects.Count} w0={plan.Objects.FirstOrDefault()?.WorldX},{plan.Objects.FirstOrDefault()?.WorldY} w2={plan.Objects.LastOrDefault()?.WorldX},{plan.Objects.LastOrDefault()?.WorldY} a1=({a1.X},{a1.Y})");
+
+        var noOffsetObj = new MapObject { Name = "Rock", X = 7, Y = 8, HasTransform = false };
+        var noOffsetRegion = new RegionMapPlan("r", "R", new List<RegionTileRef> { new("/maps/N.umap", "N", null, null, false) }, new List<string>());
+        var noOffsetPlan = RegionCompositePlanner.Build(noOffsetRegion,
+            new List<(string TilePath, MapModel Model)> { ("/maps/N.umap", Model("/maps/N.umap", false, 0, 0, noOffsetObj)) },
+            null);
+        Check("RegionCompositePlanner tile without offset -> identity (and HasTransform not required)",
+            noOffsetPlan.Objects.Count == 1
+            && noOffsetPlan.Objects[0].WorldX == 7 && noOffsetPlan.Objects[0].WorldY == 8
+            && ReferenceEquals(noOffsetPlan.Objects[0].Object, noOffsetObj),
+            $"world={noOffsetPlan.Objects.FirstOrDefault()?.WorldX},{noOffsetPlan.Objects.FirstOrDefault()?.WorldY}");
+
+        var missingRegion = new RegionMapPlan("r", "R", new List<RegionTileRef> { new("/maps/Missing.umap", "Missing", 0, 0, false) }, new List<string>());
+        var missingPlan = RegionCompositePlanner.Build(missingRegion, new List<(string TilePath, MapModel Model)>(), null);
+        Check("RegionCompositePlanner missing loaded tile -> status not loaded, warning, no objects",
+            missingPlan.Objects.Count == 0
+            && missingPlan.Tiles.Count == 1
+            && missingPlan.Tiles[0].Loaded == false
+            && missingPlan.Tiles[0].ObjectCount == 0
+            && missingPlan.Tiles[0].Error == "not loaded"
+            && missingPlan.Warnings.Contains("tile not loaded: /maps/Missing.umap"),
+            $"objs={missingPlan.Objects.Count} loaded={missingPlan.Tiles.FirstOrDefault()?.Loaded} err={missingPlan.Tiles.FirstOrDefault()?.Error} warnings={string.Join("|", missingPlan.Warnings)}");
+
+        var errModel = new MapModel { Path = "/maps/Bad.umap", Error = "boom", Objects = new List<MapObject> { new MapObject { Name = "ShouldNotAppear" } } };
+        var errRegion = new RegionMapPlan("r", "R", new List<RegionTileRef> { new("/maps/Bad.umap", "Bad", 0, 0, false) }, new List<string>());
+        var errPlan = RegionCompositePlanner.Build(errRegion, new List<(string TilePath, MapModel Model)> { ("/maps/Bad.umap", errModel) }, null);
+        Check("RegionCompositePlanner Model.Error != null -> status error, warning, no objects",
+            errPlan.Objects.Count == 0
+            && errPlan.Tiles.Count == 1
+            && errPlan.Tiles[0].Loaded == false
+            && errPlan.Tiles[0].ObjectCount == 0
+            && errPlan.Tiles[0].Error == "boom"
+            && errPlan.Warnings.Contains("tile load error: /maps/Bad.umap: boom"),
+            $"objs={errPlan.Objects.Count} loaded={errPlan.Tiles.FirstOrDefault()?.Loaded} err={errPlan.Tiles.FirstOrDefault()?.Error} warnings={string.Join("|", errPlan.Warnings)}");
+
+        var sameA = new MapObject { Name = "Crate", ExportIndex = 1, ComponentExportIndex = 2, X = 0, Y = 0 };
+        var sameB = new MapObject { Name = "Crate", ExportIndex = 1, ComponentExportIndex = 2, X = 9, Y = 9 };
+        var sameNameRegion = new RegionMapPlan("r", "R", new List<RegionTileRef>
+        {
+            new("/maps/A.umap", "A", 0, 0, false),
+            new("/maps/B.umap", "B", 1, 0, false),
+        }, new List<string>());
+        var sameNamePlan = RegionCompositePlanner.Build(sameNameRegion,
+            new List<(string TilePath, MapModel Model)>
+            {
+                ("/maps/A.umap", Model("/maps/A.umap", false, 0, 0, sameA)),
+                ("/maps/B.umap", Model("/maps/B.umap", false, 0, 0, sameB)),
+            },
+            new List<CrossTileObjectRef> { new("/maps/A.umap", "Crate", 1, 2) });
+        Check("RegionCompositePlanner same name in two tiles, ref points to A -> only A selected",
+            sameNamePlan.Objects.Count == 2
+            && sameNamePlan.Objects[0].Selected == true
+            && sameNamePlan.Objects[1].Selected == false
+            && ReferenceEquals(sameNamePlan.Objects[0].Object, sameA)
+            && ReferenceEquals(sameNamePlan.Objects[1].Object, sameB),
+            $"selA={sameNamePlan.Objects.ElementAtOrDefault(0)?.Selected} selB={sameNamePlan.Objects.ElementAtOrDefault(1)?.Selected}");
+
+        var byIndexObj = new MapObject { Name = "Renamed", ExportIndex = 10, ComponentExportIndex = 20, X = 1, Y = 1 };
+        var byNameObj = new MapObject { Name = "Crate", ExportIndex = 77, ComponentExportIndex = 88, X = 2, Y = 2 };
+        var exactRegion = new RegionMapPlan("r", "R", new List<RegionTileRef> { new("/maps/A.umap", "A", 0, 0, false) }, new List<string>());
+        var exactPlan = RegionCompositePlanner.Build(exactRegion,
+            new List<(string TilePath, MapModel Model)> { ("/maps/A.umap", Model("/maps/A.umap", false, 0, 0, byNameObj, byIndexObj)) },
+            new List<CrossTileObjectRef> { new("/maps/A.umap", "Crate", 10, 20) });
+        Check("RegionCompositePlanner exact ExportIndex/ComponentExportIndex wins before name fallback",
+            exactPlan.Objects.Count == 2
+            && exactPlan.Objects[0].Selected == false
+            && exactPlan.Objects[1].Selected == true
+            && ReferenceEquals(exactPlan.Objects[1].Object, byIndexObj),
+            $"sel0={exactPlan.Objects.ElementAtOrDefault(0)?.Selected} sel1={exactPlan.Objects.ElementAtOrDefault(1)?.Selected} name1={exactPlan.Objects.ElementAtOrDefault(1)?.Object.Name}");
+
+        var dupObjFirst = new MapObject { Name = "First", X = 1, Y = 1 };
+        var dupObjSecond = new MapObject { Name = "Second", X = 2, Y = 2 };
+        var dupRegion = new RegionMapPlan("r", "R", new List<RegionTileRef> { new("/maps/D.umap", "D", 0, 0, false) }, new List<string>());
+        var dupPlan = RegionCompositePlanner.Build(dupRegion,
+            new List<(string TilePath, MapModel Model)>
+            {
+                ("/maps/D.umap", Model("/maps/D.umap", false, 0, 0, dupObjFirst)),
+                ("/maps/d.umap", Model("/maps/d.umap", false, 0, 0, dupObjSecond)),
+            },
+            null);
+        Check("RegionCompositePlanner duplicate loaded tile -> warning, first hit used",
+            dupPlan.Objects.Count == 1
+            && ReferenceEquals(dupPlan.Objects[0].Object, dupObjFirst)
+            && dupPlan.Tiles.Count == 1
+            && dupPlan.Tiles[0].Loaded == true
+            && dupPlan.Warnings.Contains("duplicate loaded tile: /maps/D.umap"),
+            $"objs={dupPlan.Objects.Count} name={dupPlan.Objects.FirstOrDefault()?.Object.Name} warnings={string.Join("|", dupPlan.Warnings)}");
+
+        var nullPlan = RegionCompositePlanner.Build(null, null, null);
+        var emptyPlan = RegionCompositePlanner.Build(
+            new RegionMapPlan("r", "R", new List<RegionTileRef>(), new List<string>()),
+            new List<(string TilePath, MapModel Model)>(),
+            new List<CrossTileObjectRef>());
+        Check("RegionCompositePlanner null/empty inputs -> empty plan, no exception",
+            nullPlan.Objects.Count == 0 && nullPlan.Tiles.Count == 0 && nullPlan.Warnings.Count == 0
+            && emptyPlan.Objects.Count == 0 && emptyPlan.Tiles.Count == 0 && emptyPlan.Warnings.Count == 0,
+            $"null=({nullPlan.Objects.Count},{nullPlan.Tiles.Count},{nullPlan.Warnings.Count}) empty=({emptyPlan.Objects.Count},{emptyPlan.Tiles.Count},{emptyPlan.Warnings.Count})");
+
+        var detA = new MapObject { Name = "Det", ExportIndex = 5, ComponentExportIndex = 6, X = 10, Y = 20 };
+        var detRegion = new RegionMapPlan("r", "R", new List<RegionTileRef>
+        {
+            new("/maps/A.umap", "A", 0, 0, false),
+            new("/maps/Missing.umap", "Missing", 1, 0, false),
+        }, new List<string>());
+        var detLoaded = new List<(string TilePath, MapModel Model)> { ("/maps/A.umap", Model("/maps/A.umap", true, 100, 200, detA)) };
+        var detSel = new List<CrossTileObjectRef> { new("/maps/A.umap", "Det", 5, 6) };
+        var det1 = RegionCompositePlanner.Build(detRegion, detLoaded, detSel);
+        var det2 = RegionCompositePlanner.Build(detRegion, detLoaded, detSel);
+        static string Describe(RegionCompositePlan p) =>
+            string.Join(";", p.Objects.Select(o => $"{o.TilePath}|{o.Object.Name}|{o.WorldX}|{o.WorldY}|{o.Selected}"))
+            + "||" + string.Join(";", p.Tiles.Select(t => $"{t.TilePath}|{t.TileName}|{t.Loaded}|{t.ObjectCount}|{t.Error}"))
+            + "||" + string.Join(";", p.Warnings);
+        Check("RegionCompositePlanner deterministic: same input twice -> same Objects/Tiles/Warnings",
+            Describe(det1) == Describe(det2)
+            && det1.Objects.Count == 1 && det1.Tiles.Count == 2 && det1.Warnings.Count == 1,
+            $"eq={Describe(det1) == Describe(det2)} d1={Describe(det1)}");
+
+        var nanObj = new MapObject { Name = "Nan", X = float.NaN, Y = float.PositiveInfinity, HasTransform = true };
+        var nanRegion = new RegionMapPlan("r", "R", new List<RegionTileRef> { new("/maps/Nan.umap", "Nan", 0, 0, false) }, new List<string>());
+        var nanPlan = RegionCompositePlanner.Build(nanRegion,
+            new List<(string TilePath, MapModel Model)> { ("/maps/Nan.umap", Model("/maps/Nan.umap", true, 100, 200, nanObj)) },
+            null);
+        Check("RegionCompositePlanner NaN/Infinity coordinates -> unchanged in WorldX/Y",
+            nanPlan.Objects.Count == 1
+            && float.IsNaN(nanPlan.Objects[0].WorldX)
+            && float.IsPositiveInfinity(nanPlan.Objects[0].WorldY),
+            $"world=({nanPlan.Objects.FirstOrDefault()?.WorldX},{nanPlan.Objects.FirstOrDefault()?.WorldY}) local=({nanObj.X},{nanObj.Y})");
     }
 }
