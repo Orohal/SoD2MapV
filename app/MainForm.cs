@@ -1161,6 +1161,7 @@ public sealed partial class MainForm : Form
             return;
         }
         int y = 8, x = 10, col = 0;
+        int maxCols = Math.Max(1, (_legendHost.Width > 0 ? _legendHost.Width : 450) / 150);
         foreach (var (cat, count) in groups)
         {
             var sw = new Panel { Left = x, Top = y + 2, Width = 13, Height = 13, BackColor = LegendColor(cat) };
@@ -1173,7 +1174,7 @@ public sealed partial class MainForm : Form
             _legendHost.Controls.Add(sw);
             _legendHost.Controls.Add(lbl);
             y += 24;
-            if (++col % 6 == 0) { y = 8; x += 150; }
+            if (++col % maxCols == 0) { y = 8; x += 150; }
         }
     }
 
