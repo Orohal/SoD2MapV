@@ -4,7 +4,7 @@ Nativer Windows-Map-Viewer/-Editor für **State of Decay 2** (UE4) — C# / WinF
 
 <a href="https://www.buymeacoffee.com/Orohal" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" style="height: 60px !important;width: 217px !important;" ></a>
 
-**Aktueller Stand: [v0.7.7](https://github.com/Orohal/SoD2MapV/releases/latest)**
+**Aktueller Stand: [v0.7.8](https://github.com/Orohal/SoD2MapV/releases/latest)**
 
 | Bereich | Kernfunktionen |
 |---|---|
@@ -86,7 +86,7 @@ auch manuell prüfen und die Release-Seite im Browser öffnen.
   und SelfTest (49 Checks). Fehlschlag blockiert den Merge.
 - **`.github/workflows/refactor-gate.yml`** — bei PRs mit Änderungen an `app/*.cs`,
   `app/SoD2MapViewer.csproj`, den Testprojekten oder den Workflows (sowie manuell):
-  Build, SelfTest (49 Checks) und die 350 Characterization-Checks. Zusätzlich wird
+  Build, SelfTest (49 Checks) und die 355 Characterization-Checks. Zusätzlich wird
   geprüft, dass die extrahierten Services WinForms-frei bleiben und `MainForm.cs`
   die Baseline von 1962 Zeilen nicht überschreitet. Siehe
   [Architecture-Refactor.md](docs/Architecture-Refactor.md).
@@ -280,6 +280,7 @@ SoD2MapViewer.exe --injectplatformauto "<gameDir>" [savePath] [sizeM] [yawDeg] [
 <details>
 <summary><b>Repo-Status / Versionshistorie</b></summary>
 
+- **v0.7.8** - **3D-Bedienung, Layout-Umbau & Persistenz**: Alt+WASD/Z/Y bewegt jetzt die 3D-Kamera (WASD/Z ohne Alt weiter Objekt-Nudge); Prefab/BuildingGroup-Expansion bei Auswahl auch in VisibleOnly; Rechtsklick auf 3D-Objekt öffnet „Position bearbeiten…“ über den Undo-fähigen Transform-Flow; verbesserte 3D-Auswahl (tiefenbewusster Fallback-Picker, behind-camera gefiltert) und Auto-Fokus des Viewports bei Auswahlwechsel. Ansicht komplett umgebaut: Modus als Dropdown, links Map-Auswahl + Objektliste (beide einklappbar), rechts 2D/3D-Split, Legende standardmäßig zu und einklappbar, Bearbeiten-Button rot direkt neben Sprache, Name-Spalte scrollt mit. Menüs mit hellem Text auf dunklem Grund, Aktionen-Menü (Auto-Fit/Bearbeiten/Hilfe) respektiert Enabled-Zustand. Layout (Splitter-Verhältnisse, Panel-Sichtbarkeit, 3D-Zustand) wird jetzt in `session.json` gespeichert. `MainForm.cs` radikal gesliced (1572 → 93 Zeilen; neue Partials Ui/UiLogic/ViewMenus/KeyDialog). Characterization 350→355, SelfTest 55, golden-first Reviews durch beam-/iceman-contributor.
 - **v0.7.7** - **Stabilisierung, UX/A11y & Performance**: Loader-Härtung (Bounds/Null-Guards, echte Cancellation, per-Export try/catch), Override-Pfade nach `%LOCALAPPDATA%` mit Migration, AES-Hex-Validierung, NaN/Inf-Schutz im Patchpfad. Grid-Cap 5000 für alle Karten, LRU-Mesh-Cache (768 MB) mit Dispose-Härtung, Canvas-Spatial-Index für Paint. L10n-Key-Parität erzwungen (9 fehlende Keys ergänzt), Accessibility (AccessibleName/Description, Toggle-Rolle, Enter-Aktivierung Favoriten, vollständige Shortcut-Hilfe), Status-Severity-Farben (Info/Warn/Error), DPI-Apply in allen Dialogen. Baum-Expansion bei Edits erhalten, Mesh-Dialoge Cancel/Esc/AcceptButton, Regions-Fortschritt sichtbar. Legende passt sich der Host-Breite an, Info-Zeile als FlowLayout, Regions-Checkbox mit Bestätigung. Undo/Redo generalisiert via `IEditCommand` (+ `CommitAdd`/`CommitRemove`), Koordinaten-Zentralisierung via `TileWorldProjector`, Edit-Kommandos in `MainForm.Edit` partial. 3D-Transform-Guards (Scale-Clamp, Quaternion-Normalisierung, Shader-Normal-Matrix). Nightly-Smoke- und UI-Startup-Smoke-Workflows. NuGet-Review: Bcl.Memory→9.0.14 (Advisory gelöst); ImageSharp 3.2.0 blockiert durch Lizenz (Waiver bleibt für 3.1.12). Characterization 322→334, SelfTest 49→55, 60 WinForms-freie Services.
 - **v0.7.6** - **Player-/3D-/Export-/Regions-Fixes, Auto-Fit**:
 - **v0.7.5** - **Code-Refaktor/Baseline**: MainForm-Logik in WinForms-freie Services ausgelagert (Extraktions-PR #1), Characterization-/Refactor-Gate-Baseline gehärtet und dokumentiert; kein Verhaltensumbau.

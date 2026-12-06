@@ -693,6 +693,7 @@ internal static class Program
         Console.WriteLine("Remaining extracted services (pure semantics):");
         MapTreeGroupingChecks();
         SessionMapperChecks();
+        SessionLayoutChecks();
         SelectionNameCollectorChecks();
         ExportIssueReporterChecks();
         ExportSummaryBuilderChecks();
@@ -726,6 +727,60 @@ internal static class Program
             filtered.Count == 1 && filtered[0].Key == "drucker-county"
             && filtered[0].Maps.Single() == paths[2] && noMatch.Count == 0,
             $"filtered={string.Join(",", filtered.Select(g => g.Key))} noMatch={noMatch.Count}");
+    }
+
+    private static void SessionLayoutChecks()
+    {
+        // Layout persistence: ratios + visibility flags round-trip through SessionCaptureMapper.
+        var session = new SessionStateData();
+        var modified = new List<string>();
+        var selected = new List<string>();
+        SessionCaptureMapper.Apply(session, new SessionCapture(
+            "C:\\game", null, null, modified, null, null, null, selected, null, null,
+            42, 33, 50, true, false, true, true));
+        Check("SessionCapture layout ratios/flags apply",
+            session.OuterSplitRatio == 42 && session.LeftColumnSplitRatio == 33
+            && session.ViewSplitRatio == 50 && session.ShowMaps == true
+            && session.ShowObjectList == false && session.ShowLegend == true && session.View3D == true,
+            $"outer={session.OuterSplitRatio} left={session.LeftColumnSplitRatio} view={session.ViewSplitRatio}");
+
+        var defaults = new SessionStateData();
+        SessionCaptureMapper.Apply(defaults, new SessionCapture(
+            "C:\\game", null, null, new List<string>(), null, null, null, new List<string>(), null, null));
+        Check("SessionCapture layout null keeps defaults",
+            defaults.OuterSplitRatio == null && defaults.LeftColumnSplitRatio == null
+            && defaults.ViewSplitRatio == null && defaults.ShowMaps == true
+            && defaults.ShowObjectList == true && defaults.ShowLegend == false && defaults.View3D == false,
+            $"outer={defaults.OuterSplitRatio} left={defaults.LeftColumnSplitRatio} view={defaults.ViewSplitRatio}");
+
+        var clamped = new SessionStateData();
+        SessionCaptureMapper.Apply(clamped, new SessionCapture(
+            "C:\\game", null, null, new List<string>(), null, null, null, new List<string>(), null, null,
+            150, -10, 0, null, null, null, null));
+        Check("SessionCapture layout ratio clamp 0..100",
+            clamped.OuterSplitRatio == 100 && clamped.LeftColumnSplitRatio == 0 && clamped.ViewSplitRatio == 0,
+            $"outer={clamped.OuterSplitRatio} left={clamped.LeftColumnSplitRatio} view={clamped.ViewSplitRatio}");
+
+        var path = Path.Combine(Path.GetTempPath(), "sod2-char-layout-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            File.WriteAllText(path, "{\"OuterSplitRatio\":999,\"ShowMaps\":false}");
+            var loaded = SessionState.Load(path);
+            Check("SessionState.Load corrupt layout value no crash",
+                loaded.OuterSplitRatio == 999 && loaded.ShowMaps == false,
+                $"outer={loaded.OuterSplitRatio} maps={loaded.ShowMaps}");
+        }
+        finally
+        {
+            try { File.Delete(path); } catch { }
+        }
+
+        var restored = SessionRestoreMapper.From(session);
+        Check("SessionRestoreMapper layout snapshot",
+            restored.OuterSplitRatio == 42 && restored.LeftColumnSplitRatio == 33
+            && restored.ViewSplitRatio == 50 && restored.ShowMaps == true
+            && restored.ShowObjectList == false && restored.ShowLegend == true && restored.View3D == true,
+            $"outer={restored.OuterSplitRatio} left={restored.LeftColumnSplitRatio} view={restored.ViewSplitRatio}");
     }
 
     private static void SessionMapperChecks()

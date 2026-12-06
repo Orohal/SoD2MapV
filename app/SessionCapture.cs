@@ -13,10 +13,19 @@ public sealed record SessionCapture(
     string? MapPath,
     IReadOnlyList<string> SelectedNames,
     string? PrimarySelectedName,
-    string? LastPlayerSavePath = null);
+    string? LastPlayerSavePath = null,
+    int? OuterSplitRatio = null,
+    int? LeftColumnSplitRatio = null,
+    int? ViewSplitRatio = null,
+    bool? ShowMaps = null,
+    bool? ShowObjectList = null,
+    bool? ShowLegend = null,
+    bool? View3D = null);
 
 internal static class SessionCaptureMapper
 {
+    private static int ClampPercent(int value) => Math.Clamp(value, 0, 100);
+
     public static void Apply(SessionStateData session, SessionCapture capture)
     {
         session.LastGameDir = capture.GameDir;
@@ -32,5 +41,19 @@ internal static class SessionCaptureMapper
         session.LastPlayerSavePath = capture.LastPlayerSavePath;
         session.SelectedNames = capture.SelectedNames.ToList();
         session.PrimarySelectedName = capture.PrimarySelectedName;
+        if (capture.OuterSplitRatio.HasValue)
+            session.OuterSplitRatio = ClampPercent(capture.OuterSplitRatio.Value);
+        if (capture.LeftColumnSplitRatio.HasValue)
+            session.LeftColumnSplitRatio = ClampPercent(capture.LeftColumnSplitRatio.Value);
+        if (capture.ViewSplitRatio.HasValue)
+            session.ViewSplitRatio = ClampPercent(capture.ViewSplitRatio.Value);
+        if (capture.ShowMaps.HasValue)
+            session.ShowMaps = capture.ShowMaps.Value;
+        if (capture.ShowObjectList.HasValue)
+            session.ShowObjectList = capture.ShowObjectList.Value;
+        if (capture.ShowLegend.HasValue)
+            session.ShowLegend = capture.ShowLegend.Value;
+        if (capture.View3D.HasValue)
+            session.View3D = capture.View3D.Value;
     }
 }

@@ -703,7 +703,7 @@ public sealed class MapViewport3D : GLControl
 
     private void ShowPositionEditMenu(MapObject obj, Point screenLocation)
     {
-        var menu = new ContextMenuStrip();
+        var menu = new ContextMenuStrip { Renderer = UiTheme.MenuRenderer };
         var edit = new ToolStripMenuItem(L10n.T("viewport3d.editPosition", "Position bearbeiten..."));
         edit.Click += (_, _) => BeginInvoke(new Action(() => EditObjectPosition(obj)));
         menu.Items.Add(edit);

@@ -201,9 +201,23 @@ public static class UiTheme
         dg.DefaultCellStyle.SelectionForeColor = Color.Black;
     }
 
+    private sealed class DarkMenuRenderer : ToolStripProfessionalRenderer
+    {
+        public DarkMenuRenderer() : base(new DarkMenuColors()) { RoundedEdges = false; }
+
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+        {
+            // ToolStripMenuItem defaults to SystemColors.ControlText (black). On the dark
+            // menu background that is unreadable, so force the theme text colour unless a
+            // caller explicitly assigned one.
+            if (e.Item.ForeColor.IsEmpty || e.Item.ForeColor == SystemColors.ControlText)
+                e.TextColor = Text;
+            base.OnRenderItemText(e);
+        }
+    }
+
     /// <summary>Shared renderer so all context menus use the same dark design.</summary>
-    public static ToolStripRenderer MenuRenderer { get; } =
-        new ToolStripProfessionalRenderer(new DarkMenuColors()) { RoundedEdges = false };
+    public static ToolStripRenderer MenuRenderer { get; } = new DarkMenuRenderer();
 
     public static ComboBox Combo(int width, params string[] items)
     {

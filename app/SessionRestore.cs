@@ -9,7 +9,14 @@ public sealed record SessionRestore(
     string? LastMapPath,
     IReadOnlyList<string> SelectedNames,
     string? PrimarySelectedName,
-    string? LastPlayerSavePath = null);
+    string? LastPlayerSavePath = null,
+    int? OuterSplitRatio = null,
+    int? LeftColumnSplitRatio = null,
+    int? ViewSplitRatio = null,
+    bool ShowMaps = true,
+    bool ShowObjectList = true,
+    bool ShowLegend = false,
+    bool View3D = false);
 
 internal static class SessionRestoreMapper
 {
@@ -20,7 +27,14 @@ internal static class SessionRestoreMapper
         session.LastMapPath,
         session.SelectedNames != null ? new List<string>(session.SelectedNames) : new List<string>(),
         session.PrimarySelectedName,
-        session.LastPlayerSavePath);
+        session.LastPlayerSavePath,
+        session.OuterSplitRatio,
+        session.LeftColumnSplitRatio,
+        session.ViewSplitRatio,
+        session.ShowMaps,
+        session.ShowObjectList,
+        session.ShowLegend,
+        session.View3D);
 }
 
 /// <summary>Bundles the values read once at startup for filters, game dir, modified maps and history.</summary>
