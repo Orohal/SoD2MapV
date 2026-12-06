@@ -1328,7 +1328,9 @@ namespace SoD2MapViewer;
         if (_bgPanning)
         {
             BgNudgeX = _bgNudgeStartX + (e.X - _panStart.X) / _zoom;
-            BgNudgeY = _bgNudgeStartY + (e.Y - _panStart.Y) / _zoom;
+            // screen Y grows downward while world Y grows upward: dragging down must
+            // decrease the world offset so the background follows the mouse.
+            BgNudgeY = _bgNudgeStartY - (e.Y - _panStart.Y) / _zoom;
             _tip.SetToolTip(this, string.Format(L10n.T("canvas.bgNudgeTip", "Hintergrund-Verschiebung: X={0} Y={1} cm  (loslassen = übernehmen)"), BgNudgeX, BgNudgeY));
             Invalidate();
             return;

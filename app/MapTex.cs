@@ -7,8 +7,6 @@ using CUE4Parse.UE4.Readers;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports;
 using CUE4Parse.UE4.Assets.Exports.Texture;
-using CUE4Parse_Conversion.Textures;
-using CUE4Parse_Conversion.Options;
 
 namespace SoD2MapViewer;
 
@@ -108,40 +106,40 @@ public static class MapTex
                 foreach (var e in objs) Console.WriteLine($"    {e.GetType().Name}");
                 return 3;
             }
-            var cTex = tex.Decode(8192);
-            if (cTex == null)
+            var cTex = TextureDecode.Decode(tex, 8192);
+            if (cTex is not { } decoded)
             {
                 Console.Error.WriteLine("[maptex] decode returned null");
                 return 4;
             }
-            Console.WriteLine($"[maptex] {tex.GetType().Name}: {cTex.Width}x{cTex.Height} fmt={cTex.PixelFormat} data={cTex.Data.Length:N0}");
-            var isBgra = cTex.PixelFormat == EPixelFormat.PF_B8G8R8A8
-                      || cTex.PixelFormat == EPixelFormat.PF_A8R8G8B8;
-            using (var bmp = new System.Drawing.Bitmap(cTex.Width, cTex.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+            Console.WriteLine($"[maptex] {tex.GetType().Name}: {decoded.Width}x{decoded.Height} fmt={decoded.PixelFormat} data={decoded.Data.Length:N0}");
+            var isBgra = decoded.PixelFormat == EPixelFormat.PF_B8G8R8A8
+                      || decoded.PixelFormat == EPixelFormat.PF_A8R8G8B8;
+            using (var bmp = new System.Drawing.Bitmap(decoded.Width, decoded.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
             {
-                var rect = new System.Drawing.Rectangle(0, 0, cTex.Width, cTex.Height);
+                var rect = new System.Drawing.Rectangle(0, 0, decoded.Width, decoded.Height);
                 var bd = bmp.LockBits(rect, System.Drawing.Imaging.ImageLockMode.WriteOnly,
                     System.Drawing.Imaging.PixelFormat.Format32bppArgb);
                 try
                 {
-                    var rowLen = cTex.Width * 4;
+                    var rowLen = decoded.Width * 4;
                     if (isBgra)
                     {
-                        for (var y = 0; y < cTex.Height; y++)
-                            System.Runtime.InteropServices.Marshal.Copy(cTex.Data, y * rowLen, bd.Scan0 + y * bd.Stride, rowLen);
+                        for (var y = 0; y < decoded.Height; y++)
+                            System.Runtime.InteropServices.Marshal.Copy(decoded.Data, y * rowLen, bd.Scan0 + y * bd.Stride, rowLen);
                     }
                     else
                     {
                         var row = new byte[rowLen];
-                        for (var y = 0; y < cTex.Height; y++)
+                        for (var y = 0; y < decoded.Height; y++)
                         {
-                            for (var x = 0; x < cTex.Width; x++)
+                            for (var x = 0; x < decoded.Width; x++)
                             {
-                                var i = (y * cTex.Width + x) * 4;
-                                row[x * 4] = cTex.Data[i + 2];     // B
-                                row[x * 4 + 1] = cTex.Data[i + 1]; // G
-                                row[x * 4 + 2] = cTex.Data[i];     // R
-                                row[x * 4 + 3] = cTex.Data[i + 3]; // A
+                                var i = (y * decoded.Width + x) * 4;
+                                row[x * 4] = decoded.Data[i + 2];     // B
+                                row[x * 4 + 1] = decoded.Data[i + 1]; // G
+                                row[x * 4 + 2] = decoded.Data[i];     // R
+                                row[x * 4 + 3] = decoded.Data[i + 3]; // A
                             }
                             System.Runtime.InteropServices.Marshal.Copy(row, 0, bd.Scan0 + y * bd.Stride, rowLen);
                         }

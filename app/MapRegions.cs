@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using SkiaSharp;
 
 namespace SoD2MapViewer;
 
@@ -68,39 +69,48 @@ public static class MapRegions
 }
 
 /// <summary>Decodes a WebP image into a 32bpp ARGB GDI bitmap (used by the embedded
-/// basemap resources; no network involved).</summary>
+/// basemap resources; no network involved). Uses SkiaSharp (MIT), declared directly
+/// as a package reference.</summary>
 public static class WebpDecode
 {
     public static Bitmap? Decode(byte[] webp)
     {
         try
         {
-            using var img = SixLabors.ImageSharp.Image.Load<SixLabors.ImageSharp.PixelFormats.Rgba32>(webp);
-            var bmp = new Bitmap(img.Width, img.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-            var bd = bmp.LockBits(new System.Drawing.Rectangle(0, 0, bmp.Width, bmp.Height),
-                System.Drawing.Imaging.ImageLockMode.WriteOnly, bmp.PixelFormat);
+            using var data = SKData.CreateCopy(webp);
+            using var codec = SKCodec.Create(data);
+            if (codec == null) return null;
+
+            // Straight (unpremultiplied) BGRA matches GDI+'s Format32bppArgb memory layout.
+            var info = new SKImageInfo(codec.Info.Width, codec.Info.Height,
+                SKColorType.Bgra8888, SKAlphaType.Unpremul);
+            var pixels = new byte[info.RowBytes * info.Height];
+            var handle = System.Runtime.InteropServices.GCHandle.Alloc(
+                pixels, System.Runtime.InteropServices.GCHandleType.Pinned);
+            SKCodecResult result;
+            try { result = codec.GetPixels(info, handle.AddrOfPinnedObject()); }
+            finally { handle.Free(); }
+            if (result != SKCodecResult.Success) return null;
+
+            var bmp = new Bitmap(info.Width, info.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             try
             {
-                img.ProcessPixelRows(accessor =>
+                var bd = bmp.LockBits(new System.Drawing.Rectangle(0, 0, bmp.Width, bmp.Height),
+                    System.Drawing.Imaging.ImageLockMode.WriteOnly, bmp.PixelFormat);
+                try
                 {
-                    var row = new byte[accessor.Width * 4];
-                    for (var y = 0; y < accessor.Height; y++)
-                    {
-                        var src = accessor.GetRowSpan(y);
-                        for (var x = 0; x < accessor.Width; x++)
-                        {
-                            var p = src[x];
-                            row[x * 4 + 0] = p.B;
-                            row[x * 4 + 1] = p.G;
-                            row[x * 4 + 2] = p.R;
-                            row[x * 4 + 3] = p.A;
-                        }
-                        System.Runtime.InteropServices.Marshal.Copy(row, 0, bd.Scan0 + y * bd.Stride, row.Length);
-                    }
-                });
+                    for (var y = 0; y < info.Height; y++)
+                        System.Runtime.InteropServices.Marshal.Copy(
+                            pixels, y * info.RowBytes, bd.Scan0 + y * bd.Stride, info.RowBytes);
+                }
+                finally { bmp.UnlockBits(bd); }
+                return bmp;
             }
-            finally { bmp.UnlockBits(bd); }
-            return bmp;
+            catch
+            {
+                bmp.Dispose();
+                throw;
+            }
         }
         catch
         {

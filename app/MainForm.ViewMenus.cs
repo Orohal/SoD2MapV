@@ -26,17 +26,22 @@ public sealed partial class MainForm
         AddCheckMenuItem(_btnMenuView, L10n.T("toolbar.showMeshCanvas", "Objektliste"), _chkShowView);
         AddCheckMenuItem(_btnMenuView, L10n.T("toolbar.showLegend", "Legende"), _chkShowLegend);
         AddCheckMenuItem(_btnMenuView, L10n.T("toolbar.bg", "Hintergrundkarte (Spiel-Asset)"), _chkBg);
+        // Fine-tuning belongs to the 2D background map, not to the 3D menu: keep it reachable
+        // (and enabled) regardless of the 3D toggle.
+        AddCheckMenuItem(_btnMenuView, L10n.T("toolbar.fineTune", "Feinjustierung (Drag)"), _chkEditBg);
         AddCheckMenuItem(_btnMenuView, L10n.T("toolbar.sites", "Sites (tgc)"), _chkSites);
         AddCheckMenuItem(_btnMenuView, L10n.T("toolbar.view3d", "3D-Ansicht"), _chkView3D);
 
         // 3D ▾
         AddCheckMenuItem(_btnMenu3D, L10n.T("toolbar.wholeRegion", "Ganze Region"), _chkWholeRegion);
         AddCheckMenuItem(_btnMenu3D, L10n.T("toolbar.wholeMap3D", "Ganze Karte (Mesh)"), _chkWholeMap3D);
-        AddCheckMenuItem(_btnMenu3D, L10n.T("toolbar.fineTune", "Feinjustierung (Drag)"), _chkEditBg);
 
-        // Aktionen ▾
-        AddClickMenuItem(_btnMenuActions, L10n.T("toolbar.autoFitBg", "Auto-Fit Hintergrund"), _btnAutoFitBg);
-        AddClickMenuItem(_btnMenuActions, L10n.T("toolbar.help", "? Hilfe"), _btnHelp);
+        // Aktionen ▾: the source buttons are hidden in the reworked layout, so the menu items
+        // invoke the handlers directly. Button.PerformClick() would no-op on an invisible
+        // button (Control.CanSelect is false) - that made Auto-Fit/Hilfe silently do nothing.
+        AddClickMenuItem(_btnMenuActions, L10n.T("toolbar.autoFitBg", "Auto-Fit Hintergrund"), _btnAutoFitBg,
+            () => AutoFitBackgroundClicked(_btnAutoFitBg, EventArgs.Empty));
+        AddClickMenuItem(_btnMenuActions, L10n.T("toolbar.help", "? Hilfe"), _btnHelp, ShowShortcutHelp);
 
         _btnMenu3D.Enabled = _chkView3D.Checked;
         _chkView3D.CheckedChanged += (_, _) => _btnMenu3D.Enabled = _chkView3D.Checked;
@@ -70,13 +75,13 @@ public sealed partial class MainForm
         menu.DropDownItems.Add(item);
     }
 
-    private static void AddClickMenuItem(ToolStripDropDownButton menu, string text, Button btn)
+    private static void AddClickMenuItem(ToolStripDropDownButton menu, string text, Button stateSource, Action onClick)
     {
-        var item = new ToolStripMenuItem(text) { Enabled = btn.Enabled };
-        btn.EnabledChanged += (_, _) => item.Enabled = btn.Enabled;
+        var item = new ToolStripMenuItem(text) { Enabled = stateSource.Enabled };
+        stateSource.EnabledChanged += (_, _) => item.Enabled = stateSource.Enabled;
         item.Click += (_, _) =>
         {
-            if (btn.Enabled) btn.PerformClick();
+            if (stateSource.Enabled) onClick();
         };
         menu.DropDownItems.Add(item);
     }

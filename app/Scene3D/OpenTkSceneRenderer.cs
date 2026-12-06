@@ -267,10 +267,12 @@ public sealed class OpenTkSceneRenderer : IDisposable
                 (i & 2) == 0 ? asset.BoundsMin.Y : asset.BoundsMax.Y,
                 (i & 4) == 0 ? asset.BoundsMin.Z : asset.BoundsMax.Z);
             var world = TransformPoint(corner, model);
+            if (!float.IsFinite(world.X) || !float.IsFinite(world.Y) || !float.IsFinite(world.Z))
+                return false;
             min = Vector3.ComponentMin(min, world);
             max = Vector3.ComponentMax(max, world);
         }
-        return true;
+        return float.IsFinite(min.X) && float.IsFinite(max.X);
     }
 
     public void UploadAsset(RenderMeshAsset asset)

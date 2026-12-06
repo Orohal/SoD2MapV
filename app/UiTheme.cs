@@ -265,6 +265,7 @@ public sealed class ShortcutHelpDialog : Form
         (L10n.T("keys.rightClick", "Rechtsklick"), L10n.T("help.rightClick", "Hausgruppe auswählen / Objektmenü / Position einfügen")),
         (L10n.T("keys.editCheck", "Bearbeiten-Checkbox"), L10n.T("help.editEnable", "Objekte ziehen erst aktivieren")),
         (L10n.T("keys.editCheck3d", "3D-Checkbox"), L10n.T("help.view3d", "3D-Ansicht ein-/ausschalten")),
+        (L10n.T("toolbar.menuView", "Ansicht ▾"), L10n.T("help.fineTuneBg", "Feinjustierung: Hintergrundkarte mit der Maus verschieben")),
     };
 
     public ShortcutHelpDialog()

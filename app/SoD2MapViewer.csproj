@@ -7,21 +7,18 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <Version>0.7.8</Version>
-    <!-- P07: audit is ON again. Known advisories in CUE4Parse's pinned
-         Microsoft.Bcl.Memory 9.0.0 / ImageSharp 3.1.12 are time-boxed waived
-         until 2026-12-19 — see docs/NuGet-Audit-Waiver.md. Do not extend
-         blindly; re-check when CUE4Parse updates. -->
-    <NoWarn>$(NoWarn);NU1902;NU1903</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="CUE4Parse" Version="1.2.2.202611" />
-    <PackageReference Include="CUE4Parse-Conversion" Version="1.2.2.202611" />
-    <PackageReference Include="SixLabors.ImageSharp" Version="3.1.12" />
+    <!-- WebP decode for the embedded fandom basemaps (MapRegions). MIT,
+         no further managed dependencies. -->
+    <PackageReference Include="SkiaSharp" Version="2.88.9" />
+    <!-- BC/ASTC/ETC/PVRTC texture decoding for the maptex DUMP tool (MIT,
+         dependency-free). Replaces CUE4Parse-Conversion's texture decoder. -->
+    <PackageReference Include="AssetRipper.TextureDecoder" Version="2.6.2" />
     <!-- P07 review 2026-12-05: Bcl.Memory override to patched 9.0.14
-         (advisory GHSA-73j8-2gch-69rq fixed in 9.0.14). ImageSharp stays
-         at 3.1.12: 3.2.0+ requires a paid Six Labors license, so the
-         advisory remains waived (offline local asset parsing only). -->
+         (advisory GHSA-73j8-2gch-69rq fixed in 9.0.14). -->
     <PackageReference Include="Microsoft.Bcl.Memory" Version="9.0.14" />
     <!-- C11: BgMaps/FandomMaps use Newtonsoft directly — declare instead of relying on CUE4Parse -->
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />

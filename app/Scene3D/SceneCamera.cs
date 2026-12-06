@@ -77,14 +77,20 @@ public sealed class SceneCamera
 
     public void Fit(IReadOnlyList<Vector3> points, float aspect)
     {
-        if (points.Count == 0) return;
-        var min = points[0];
-        var max = points[0];
-        if (points.Count >= 20)
+        var finite = new List<Vector3>(points.Count);
+        foreach (var p in points)
         {
-            var xs = points.Select(p => p.X).OrderBy(v => v).ToArray();
-            var ys = points.Select(p => p.Y).OrderBy(v => v).ToArray();
-            var zs = points.Select(p => p.Z).OrderBy(v => v).ToArray();
+            if (float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z))
+                finite.Add(p);
+        }
+        if (finite.Count == 0) return;
+        var min = finite[0];
+        var max = finite[0];
+        if (finite.Count >= 20)
+        {
+            var xs = finite.Select(p => p.X).OrderBy(v => v).ToArray();
+            var ys = finite.Select(p => p.Y).OrderBy(v => v).ToArray();
+            var zs = finite.Select(p => p.Z).OrderBy(v => v).ToArray();
             var lo = Math.Max(0, (int)(xs.Length * 0.10f));
             var hi = Math.Min(xs.Length - 1, (int)MathF.Ceiling(xs.Length * 0.90f) - 1);
             min = new Vector3(xs[lo], ys[lo], zs[lo]);
@@ -92,10 +98,10 @@ public sealed class SceneCamera
         }
         else
         {
-            for (var i = 1; i < points.Count; i++)
+            for (var i = 1; i < finite.Count; i++)
             {
-                min = Vector3.ComponentMin(min, points[i]);
-                max = Vector3.ComponentMax(max, points[i]);
+                min = Vector3.ComponentMin(min, finite[i]);
+                max = Vector3.ComponentMax(max, finite[i]);
             }
         }
         FitBounds(min, max);
@@ -110,8 +116,12 @@ public sealed class SceneCamera
 
     public void FitBounds(Vector3 min, Vector3 max)
     {
+        if (!float.IsFinite(min.X) || !float.IsFinite(min.Y) || !float.IsFinite(min.Z)
+            || !float.IsFinite(max.X) || !float.IsFinite(max.Y) || !float.IsFinite(max.Z))
+            return;
         Target = (min + max) * 0.5f;
         var span = MathHelper.Max(max.X - min.X, MathHelper.Max(max.Y - min.Y, max.Z - min.Z));
+        if (!float.IsFinite(span) || span <= 1e-6f) span = 10f;
         Distance = Math.Clamp(span / (2f * MathF.Tan(Fov * 0.5f)) * 1.35f, 2f, 10000f);
     }
 

@@ -22,13 +22,15 @@ public sealed partial class MainForm
 
     private async void AutoFitBackgroundClicked(object? sender, EventArgs e)
     {
+        _bgFitCts?.Cancel();
+        _bgFitCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _bgFitCts = cts;
+        var ct = cts.Token;
+        _btnAutoFitBg.Enabled = false;
+        SetStatus("Auto-Fit: gestartet...");
         try
         {
-            _bgFitCts?.Cancel();
-            _bgFitCts?.Dispose();
-            _bgFitCts = new CancellationTokenSource();
-            var ct = _bgFitCts.Token;
-
             if (_map == null)
             {
                 SetStatus("Auto-Fit: keine Karte geladen.");
@@ -114,25 +116,17 @@ public sealed partial class MainForm
                 cur.SX, cur.SY, cur.OX, cur.OY,
                 ExtraAnchors: anchors);
 
-            _btnAutoFitBg.Enabled = false;
             SetStatus($"Auto-Fit: berechne fuer '{region.Key}' / '{asset}' ({sites.Count} Sites, {anchors.Count} Actor-Anker)...");
             BackgroundFitResult result;
             double beforeScore;
-            try
+            var fit = await Task.Run(() =>
             {
-                var fit = await Task.Run(() =>
-                {
-                    var r = BackgroundFitPlanner.Fit(input, ct: ct);
-                    var b = BackgroundFitPlanner.ScoreCalibration(input, cur.SX, cur.SY, cur.OX, cur.OY, 0, ct: ct);
-                    return (Result: r, Before: b);
-                }, ct).ConfigureAwait(true);
-                result = fit.Result;
-                beforeScore = fit.Before;
-            }
-            finally
-            {
-                _btnAutoFitBg.Enabled = true;
-            }
+                var r = BackgroundFitPlanner.Fit(input, ct: ct);
+                var b = BackgroundFitPlanner.ScoreCalibration(input, cur.SX, cur.SY, cur.OX, cur.OY, 0, ct: ct);
+                return (Result: r, Before: b);
+            }, ct).ConfigureAwait(true);
+            result = fit.Result;
+            beforeScore = fit.Before;
 
             if (result.OrientationMode < 0 || double.IsPositiveInfinity(result.MeanDistancePx))
             {
@@ -161,6 +155,13 @@ public sealed partial class MainForm
         {
             AppLog.Warn("BackgroundAutoFit", ex);
             SetStatus($"Auto-Fit-Fehler: {ex.Message}");
+        }
+        finally
+        {
+            // Only the run that still owns the CTS may re-enable the button: a newer run
+            // (started after a cancel) keeps it disabled until it finishes itself.
+            if (ReferenceEquals(_bgFitCts, cts))
+                _btnAutoFitBg.Enabled = true;
         }
     }
 

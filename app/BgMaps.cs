@@ -44,7 +44,11 @@ public static class BgCalib
         // (the coordinate space that aligns with loaded map objects / save breadcrumbs).
         // Fine-tune per region/variant via "Edit base-map pos" (drag) or --bgset; overrides persist.
         ["trumbull-valley"]     = (1.9739, 2.6317, -540,    8018),   // trumbull_valley_persistent_Background
-        ["trumbull-valley|faustite_persistent_Background"] = (1.0000, 1.0000, 33299, 83372), // user-calibrated via drag (sites/meshes aligned)
+        // faustite_persistent_Background serves every faustite tile (region|asset key, one calibration
+        // for all tiles of the region). Value fitted from the region's TGC sites against the
+        // BuildingBuffer (BackgroundFitPlanner, mean distance 13.5 px); the previous drag value
+        // (33299, 83372) was ~85k cm off in Y and made the tile miss the background map.
+        ["trumbull-valley|faustite_persistent_Background"] = (1.0000, 1.0000, 34502, -2038),
         ["cascade-hills"]       = (1.3144, 1.3157, -21889, -64229),
         ["drucker-county"]      = (1.1410, 1.0025, -3804,  -81678),
         ["meagher-valley"]      = (1.0414, 1.4491, -47868, -36601),
@@ -315,7 +319,13 @@ public static class BgMaps
             DrawBorder(g, buffers, pBorder, toPxX, toPxY);
         }
 
-        var (wx0, wy0, wx1, wy1) = BgCalib.WorldRectFor(region.Key, minX, maxX, minY, maxY, assetName);
+        // The bitmap has a 12 px margin around the vector bbox (see toPxX/toPxY above), so its
+        // full extent covers slightly more widget space than min/max. Map the bitmap extent (not
+        // the bare bbox) to world space - otherwise the drawn background is systematically
+        // ~1 % too small and shifted by half the margin, which reads as "size doesn't fit".
+        const double marginPx = 12.0;
+        var margin = marginPx / scale;
+        var (wx0, wy0, wx1, wy1) = BgCalib.WorldRectFor(region.Key, minX - margin, maxX + margin, minY - margin, maxY + margin, assetName);
         // bitmap Y is top-down but world Y is south-positive UE (larger y = south):
         // top edge of the bitmap = northern edge = smaller world Y
         var (rx0, ry0, rx1, ry1) = wx0 <= wx1

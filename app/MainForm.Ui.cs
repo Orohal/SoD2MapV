@@ -368,7 +368,7 @@ public sealed partial class MainForm
         };
         var btnHelp = UiTheme.Button(L10n.T("toolbar.help", "? Hilfe"));
         _btnHelp = btnHelp;
-        btnHelp.Click += (s, e) => { using var dlg = new ShortcutHelpDialog(); dlg.ShowDialog(this); };
+        btnHelp.Click += (s, e) => ShowShortcutHelp();
 
         var injectMenu = new ContextMenuStrip { Renderer = UiTheme.MenuRenderer, ForeColor = UiTheme.Text };
         injectMenu.Items.Add(L10n.T("menu.injectVehicle", "Fahrzeug einfügen..."), null, (s, e) => OpenInjectDialog(null));
@@ -438,7 +438,13 @@ public sealed partial class MainForm
             ScheduleSessionSave();
         };
         _chkEditBg = UiTheme.Check(L10n.T("toolbar.fineTune", "Feinjustierung (Drag)"));
-        _chkEditBg.CheckedChanged += (s, e) => { _canvas.EditBgOffset = _chkEditBg.Checked; _canvas.Invalidate(); };
+        _chkEditBg.CheckedChanged += (s, e) =>
+        {
+            _canvas.EditBgOffset = _chkEditBg.Checked;
+            if (_chkEditBg.Checked)
+                SetStatus(L10n.T("status.fineTuneOn", "Feinjustierung: Hintergrundkarte mit der Maus verschieben (Ansicht ▾ → Feinjustierung (Drag); nur 2D, Hintergrundkarte sichtbar)."));
+            _canvas.Invalidate();
+        };
 
         var btnLang = UiTheme.Button(L10n.Language == "en" ? "🌐 EN" : "🌐 DE");
         btnLang.Click += (s, e) =>
@@ -715,6 +721,12 @@ public sealed partial class MainForm
             _loader.GameDirectory = restorePlan.GameDir!;
 
         BeginInitGame();
+    }
+
+    private void ShowShortcutHelp()
+    {
+        using var dlg = new ShortcutHelpDialog();
+        dlg.ShowDialog(this);
     }
 
     /// <summary>

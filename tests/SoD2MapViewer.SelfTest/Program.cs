@@ -43,6 +43,13 @@ internal static class Program
         Check("faustite -> region found",
             MapRegions.FromMapPath("StateOfDecay2/Content/maps/faustite/f/f_x0_y0.umap") is not null);
 
+        Console.WriteLine("WebpDecode (embedded fandom basemap):");
+        var fandomBitmap = FandomMaps.GetBitmap(FandomMaps.Trumbull);
+        Check("trumbull webp -> 1196x1366 ARGB",
+            fandomBitmap is { Width: 1196, Height: 1366 }
+            && fandomBitmap.PixelFormat == System.Drawing.Imaging.PixelFormat.Format32bppArgb,
+            fandomBitmap is null ? "null" : $"{fandomBitmap.Width}x{fandomBitmap.Height} {fandomBitmap.PixelFormat}");
+
         Console.WriteLine("UmapPatcher.PatchLocation:");
         var obj = new MapObject
         {

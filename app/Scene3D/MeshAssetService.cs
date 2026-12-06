@@ -19,12 +19,7 @@ using CUE4Parse.UE4.Objects.Core.Math;
 using CUE4Parse.UE4.Objects.UObject;
 using CUE4Parse.UE4.Pak.Objects;
 using CUE4Parse.UE4.Readers;
-using CUE4Parse_Conversion.Dto;
-using CUE4Parse_Conversion.Options;
-using CUE4Parse_Conversion.Textures;
 using OpenTK.Mathematics;
-using Vector2 = System.Numerics.Vector2;
-using Vector3 = System.Numerics.Vector3;
 using Vector4 = System.Numerics.Vector4;
 using Quaternion = OpenTK.Mathematics.Quaternion;
 
@@ -45,7 +40,6 @@ public sealed class MeshAssetService : IDisposable
     private readonly ConcurrentDictionary<string, long> _lastAccess = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<MapObject, byte> _sceneRequested = new(ReferenceEqualityComparer.Instance);
     private readonly ConcurrentDictionary<MapObject, RenderSceneAsset> _sceneCache = new(ReferenceEqualityComparer.Instance);
-    private readonly ExportOptions _options = new();
     private readonly object _stateLock = new();
     private readonly CancellationTokenSource _shutdown = new();
     private readonly Thread _worker;
@@ -55,12 +49,6 @@ public sealed class MeshAssetService : IDisposable
     private volatile bool _disposed;
 
     private const long MaxCacheBytes = 768L * 1024L * 1024L;
-    private const float SolidMinExtentM = 0.01f;
-    private const float SolidMinLargestExtentM = 0.10f;
-    private const float SolidMinVolumeM3 = 0.00002f;
-    private const float SolidMaxLargestExtentM = 100f;
-    private const float SolidMaxCenterOffsetM = 100f;
-    private const int SolidMinTriangles = 12;
 
     public event Action<RenderMeshAsset>? AssetReady;
     public event Action<RenderSceneAsset>? SceneReady;
@@ -215,67 +203,7 @@ public sealed class MeshAssetService : IDisposable
         var exports = LoadExports(provider, resolved);
         var mesh = exports.OfType<UStaticMesh>().FirstOrDefault()
                    ?? throw new InvalidOperationException("no UStaticMesh export");
-
-        using var dto = new StaticMeshDto(mesh, _options);
-        return ConvertStaticMesh(request.Key, dto);
-    }
-
-    private RenderMeshAsset ConvertStaticMesh(string key, StaticMeshDto dto)
-    {
-        var lod0 = dto.LODs.FirstOrDefault()
-                   ?? throw new InvalidOperationException("mesh has no LOD data");
-        if (lod0.Vertices.Length == 0 || lod0.Indices.Length == 0)
-            throw new InvalidOperationException("mesh LOD0 is empty");
-
-        var vertices = new RenderVertex[lod0.Vertices.Length];
-        var min = new Vector3(float.MaxValue);
-        var max = new Vector3(float.MinValue);
-        for (var i = 0; i < vertices.Length; i++)
-        {
-            var v = lod0.Vertices[i];
-            if (!float.IsFinite(v.Position.X) || !float.IsFinite(v.Position.Y) || !float.IsFinite(v.Position.Z)
-                || MathF.Abs(v.Position.X) > 1_000_000f || MathF.Abs(v.Position.Y) > 1_000_000f || MathF.Abs(v.Position.Z) > 1_000_000f)
-                throw new InvalidOperationException("mesh vertex out of range");
-            var position = ToRender(v.Position.X, v.Position.Y, v.Position.Z);
-            var rawNormal = ToRenderNormal(v.Normal.X, v.Normal.Y, v.Normal.Z);
-            var normal = rawNormal.LengthSquared() > 1e-8f
-                ? Vector3.Normalize(rawNormal)
-                : Vector3.UnitY;
-            var tangent = new Vector4(ToRenderNormal(v.Tangent.X, v.Tangent.Y, v.Tangent.Z), v.Tangent.W);
-            // Game vertex colours are often masks/tints and make the editor view unreadable.
-            var color = Vector4.One;
-            vertices[i] = new RenderVertex(position, normal, tangent, new Vector2(v.Uv.U, 1f - v.Uv.V), color);
-            min = Vector3.Min(min, position);
-            max = Vector3.Max(max, position);
-        }
-
-        if ((max - min).Length() > 200_000f)
-            throw new InvalidOperationException("mesh bounds out of range");
-        var meshCenter = (min + max) * 0.5f;
-        var isSolid = IsSolidBounds(min, max)
-                      && meshCenter.Length() <= SolidMaxCenterOffsetM
-                      && lod0.Indices.Length / 3 >= SolidMinTriangles;
-        var sections = lod0.Sections.Select(s => new RenderSection(s.FirstIndex, s.NumFaces * 3, s.MaterialIndex)).ToArray();
-        var materials = ExtractMaterials(dto.Materials);
-        var lods = new[] { new RenderMeshLod
-        {
-            Indices = lod0.Indices,
-            Vertices = vertices,
-            Sections = sections,
-            ScreenSize = lod0.ScreenSize,
-        } };
-        var bytes = (long)vertices.Length * 64 + (long)lod0.Indices.Length * 4
-                    + materials.Sum(m => (long)(m.BaseTexture?.Rgba.Length ?? 0));
-        return new RenderMeshAsset
-        {
-            Key = key,
-            Lods = lods,
-            Materials = materials,
-            BoundsMin = min,
-            BoundsMax = max,
-            IsSolid = isSolid,
-            ApproxBytes = bytes,
-        };
+        return MeshConversion.FromStaticMesh(request.Key, mesh);
     }
 
     private RenderSceneAsset ExtractScene(DefaultFileProvider provider, AssetRequest request)
@@ -326,9 +254,8 @@ public sealed class MeshAssetService : IDisposable
                 var local = ToRenderMatrix(GetActorRelativeTransform(scene, rootScene));
                 if (scene is ULandscapeComponent landscape)
                 {
-                    using var dto = new LandscapeMeshDto(landscape, _options);
                     var key = $"landscape:{mapPath}:{owner.ExportIndex}:{scene.Name}";
-                    generatedMesh = ConvertStaticMesh(key, dto);
+                    generatedMesh = MeshConversion.FromLandscapeComponent(key, landscape);
                     foreach (var material in generatedMesh.Materials)
                     {
                         material.BaseColor = new Vector4(0.30f, 0.33f, 0.37f, 1f);
@@ -388,55 +315,6 @@ public sealed class MeshAssetService : IDisposable
         var position = new OpenTK.Mathematics.Vector3(x * 0.01f, z * 0.01f, -y * 0.01f);
         return Matrix4.CreateScale(scale) * Matrix4.CreateFromQuaternion(q) * Matrix4.CreateTranslation(position);
     }
-
-    private RenderMaterial[] ExtractMaterials(IReadOnlyList<MeshMaterialDto> slots)
-    {
-        // Raw game materials are not editor-friendly: masks and packed parameters produce
-        // extreme colours. Until a proper material approximation exists, use neutral geometry.
-        return Enumerable.Range(0, slots.Count)
-            .Select(_ => new RenderMaterial
-            {
-                BaseColor = new Vector4(0.60f, 0.64f, 0.70f, 1f),
-                BaseTexture = null,
-            })
-            .ToArray();
-    }
-
-    private static RenderTextureAsset? ConvertTexture(CTexture? texture)
-    {
-        if (texture is null || texture.Width <= 0 || texture.Height <= 0) return null;
-        var bgra = texture.PixelFormat is EPixelFormat.PF_B8G8R8A8 or EPixelFormat.PF_A8R8G8B8;
-        var rgba = texture.PixelFormat == EPixelFormat.PF_R8G8B8A8 || bgra;
-        if (!rgba || texture.Data.Length < texture.Width * texture.Height * 4) return null;
-
-        var data = new byte[texture.Width * texture.Height * 4];
-        for (var i = 0; i < data.Length; i += 4)
-        {
-            data[i + 0] = texture.Data[i + (bgra ? 2 : 0)];
-            data[i + 1] = texture.Data[i + 1];
-            data[i + 2] = texture.Data[i + (bgra ? 0 : 2)];
-            data[i + 3] = texture.Data[i + 3];
-        }
-        return new RenderTextureAsset { Width = texture.Width, Height = texture.Height, Rgba = data };
-    }
-
-    private static bool IsSolidBounds(Vector3 min, Vector3 max)
-    {
-        var extent = max - min;
-        if (!float.IsFinite(extent.X) || !float.IsFinite(extent.Y) || !float.IsFinite(extent.Z)) return false;
-        var smallest = MathF.Min(extent.X, MathF.Min(extent.Y, extent.Z));
-        var largest = MathF.Max(extent.X, MathF.Max(extent.Y, extent.Z));
-        return smallest >= SolidMinExtentM
-               && largest >= SolidMinLargestExtentM
-               && largest <= SolidMaxLargestExtentM
-               && extent.X * extent.Y * extent.Z >= SolidMinVolumeM3;
-    }
-
-    private static Vector3 ToRender(float x, float y, float z) =>
-        new(x * 0.01f, z * 0.01f, -y * 0.01f);
-
-    private static Vector3 ToRenderNormal(float x, float y, float z) =>
-        new(x, z, -y);
 
     private static UObject[] LoadExports(DefaultFileProvider provider, string path) =>
         LoadPackage(provider, path)?.GetExports()?.Where(e => e is not null).ToArray() ?? Array.Empty<UObject>();
