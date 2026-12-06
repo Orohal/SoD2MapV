@@ -611,7 +611,13 @@ public sealed class MapViewport3D : GLControl
         _moved = false;
     }
 
-    private void OnControllerState(IReadOnlyList<MapObject> _) => RebuildScene();
+    private void OnControllerState(IReadOnlyList<MapObject> selection)
+    {
+        RebuildScene();
+        if (Visible && selection.Count > 0)
+            FitSelection();
+    }
+
     private void OnControllerState() => RebuildScene();
 
     private void OnAssetReady(RenderMeshAsset asset)
