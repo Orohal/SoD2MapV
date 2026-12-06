@@ -15,7 +15,7 @@ oder `Control`-Typen und sind dadurch headless testbar.
 Die Grenze ist bewusst pragmatisch: Es wurde Behavior **nicht** verändert. Die
 Characterization-Tests sind Golden-Master-Checks, keine Wunschtests.
 
-## Inventar der 64 extrahierten Bausteine
+## Inventar der 65 extrahierten Bausteine
 
 Alle Dateien liegen direkt in `app/`; Mapper/Planner teilen sich die Datei mit
 ihrem DTO.
@@ -27,7 +27,7 @@ ihrem DTO.
 | **Export / Patch** (10) | `CookedTagsPatchService`, `TgcPatchService`, `SitesUmapPatchService`, `SitePakEntryBuilder`, `PakExportPaths`, `ExportSummaryBuilder`, `ExportIssueReporter`, `ExportSaveSpec`, `ExportStatusBuilder`, `ExportOrchestrator` | Cooked-Tags/tgc/Sites-Patches, PAK-Einträge/-Pfade, Export-Status/Summary/Spec, Orchestrierung mit injizierten Ports |
 | **Lade-Steuerung** (2) | `MapLoadCoordinator`, `MapLoadSafetyPlanner` | CTS/Sequenz-Guard, Stale/Cancel/Exception/Disposed, UI-Re-Enable; defensive RootComponent-/Index-Guards für den Map-Parse |
 | **SetMap-View** (7) | `SiteEntryBuilder`, `RegionSitesPlanner`, `SetMapSitesPlanner`, `SetMapViewPlanner`, `MapStatusBuilder`, `LegendBuilder`, `MapDisplayHelpers` | Site-/Regions-Einträge, Region-/SetMap-Sites-Plan, Background/Status/Pending-Plan, Statuszeile, Legende, Kompass/Tile/Site-Labels |
-| **UI-State** (9) | `EventLogBuffer`, `SelectionRestoreResolver`, `HeightEditPlanner`, `SelectionIndexMapper`, `EditStatusFormatter`, `NudgeMapper`, `CameraMoveMapper`, `StatusSeverityPlanner`, `TreeViewExpansionPlanner` | Status-Ringpuffer, Auswahl-Restore-Matches, Höhen-Änderungsplan, Auswahl-Indizes/Primary, Edit-Aktions-Statuszeilen, 3D-Nudge-Tasten (WASD/Z) -> Weltachsen-Delta, 3D-Kamera-Tasten (Alt+WASD/Z/Y) -> Kamera-Delta (rein), Severity->Farbe für Statuslabel (Info/Warn/Error, rein) |
+| **UI-State** (10) | `EventLogBuffer`, `SelectionRestoreResolver`, `HeightEditPlanner`, `SelectionIndexMapper`, `EditStatusFormatter`, `NudgeMapper`, `CameraMoveMapper`, `ShortcutResolver`, `StatusSeverityPlanner`, `TreeViewExpansionPlanner` | Status-Ringpuffer, Auswahl-Restore-Matches, Höhen-Änderungsplan, Auswahl-Indizes/Primary, Edit-Aktions-Statuszeilen, 3D-Nudge-Tasten (WASD/Z) -> Weltachsen-Delta, 3D-Kamera-Tasten (Alt+WASD/Z/Y) -> Kamera-Delta (rein), Shortcut-Scope-Matrix (Text-Input/3D-Viewport/Modifier) -> Aktions-DTO (rein), Severity->Farbe für Statuslabel (Info/Warn/Error, rein) |
 | **Accessibility/Policy** (1) | `AccessibilityPolicyPlanner` | Reine A11y-Label-Policy (Normalize/ForControl/ForToggle/ForFavorite) — WinForms-frei, deterministisch |
 | **Scene/3D** (8) | `MeshVisibilityPlanner`, `ScenePickGuard`, `ScenePickResolver`, `SceneExpansionPlanner`, `Player3DMarkerPlanner`, `MeshCachePolicyPlanner`, `CanvasSpatialIndex`, `MeshTransformGuard` | Mesh-Sichtbarkeits-Policy (VisibleOnly/WholeMap, Skip-Kategorien, AssetState Solid/Unknown/Rejected, Referenz-Selektion, Fallback-Marker-Policy) + 3D-Picking-Guard (WholeMap nur 2D-sichtbare Objekte selektierbar) + 3D-Fallback-Pick-Resolver (Screen-Distanz, behind-camera-Filter, Tiefen-Tie-Break) + Scene-Expansion-Plan (Prefab/Instanced/Foliage, Budget/Priorisierung, WholeMap + selektierte Owner in VisibleOnly) + Mesh-Cache-LRU-Policy (Accept/Evict/ResultingBytes, deterministisch) + Canvas-Spatial-Index (Grid, Query/Build/Clear, deterministisch, WinForms-frei) + Mesh-Transform-Guard (Scale-Clamp Extreme, NaN/Inf->1, Quaternion-Normalisierung/Degenerat->Identity) |
 | **Character-Position** (3) | `SaveCandidateSelector`, `CharacterPositionResolver`, `PlayerStartupPlanner` | Savegame-Auswahl per Delegate, reine `world = save - shift`-Berechnung inkl. Statuszeile, Start-Plan fuer zuletzt verwendeten Save (Tile/Baum, kein Marker-Autostart) |
@@ -35,11 +35,11 @@ ihrem DTO.
 | **Background/Calibration** (1) | `BackgroundFitPlanner` | Reiner Auto-Fit-Planer (Masken-Rasterisierung/Distanztransform, 4 Orientierungen, Scale/Offset-Suche) für Hintergrund-Kalibrierung — UI übernimmt nur per Preview/Bestätigung. |
 | **Config / Validation** (3) | `AppDataPathPlanner`, `AesKeyValidator`, `L10nKeyAudit` | LocalAppData-Pfadplanung/Migration für Override-Dateien, AES-Hex-64-Validierung, L10n-Key-Paritäts-Audit (de/en) |
 
-Jede der 63 Service-Klassen hat eine eigene Datei `app/<Name>.cs`. Die rein
+Jede der 64 Service-Klassen hat eine eigene Datei `app/<Name>.cs`. Die rein
 internen Mapper/Planner (`SessionCaptureMapper`, `SessionRestoreMapper`,
 `SessionRestorePlanner`) sind weitere Einheiten in denselben Dateien.
 
-## Golden-Test-Mapping — 355 Characterization-Checks
+## Golden-Test-Mapping — 367 Characterization-Checks
 
 `tests/SoD2MapViewer.Characterization` prüft die **12 bestehenden Goldens** und
 die extrahierten Service-Semantiken (inkl. der 9 neuen `SelectionIndexMapper`-
@@ -79,6 +79,7 @@ Checks):
 | HeightEditPlanner | 3 | Delta 0 = no-op, Deleted-Filter, Owner-Linked-Dedupe |
 | NudgeMapper | 8 | WASD/Z Weltachsen-Delta (100 cm / Shift 10 cm), Shift+Z runter, unbekannt/null, case-insensitive |
 | CameraMoveMapper | 8 | Alt+WASD/Z/Y Kamera-Delta (2m / Shift 0.5m), Richtungen rechts/hoch/vorwärts, unbekannt/null, case-insensitive |
+| ShortcutResolver | 11 | Scope-Matrix: Text-Input blockt M/F/Ctrl+Z/Delete und 3D-Navigation, 3D-Navigation nur View3D+fokussiert (Alt=Kamera, sonst Nudge), Ctrl+Z/Y=Undo/Redo, Escape=CancelTransform-vs-ClearSelection, +/- nur View3D, ungemappte Tasten None |
 | MeshVisibilityPlanner | 12 | kein Mesh / NonVisual / Deleted+NoTransform+NaN / Unknown+Solid+Rejected / Referenz-Selektion / VisibleOnly-vs-WholeMap(null) / Reihenfolge+Stats / leere Eingabe / WholeMap+Unknown ohne Fallback-Marker / Default-Policy |
 | ScenePickGuard | 3 | null -> false, VisibleOnly immer selektierbar, WholeMap nur Referenz-Treffer in 2D-visible (Namens-Zwilling false) |
 | ScenePickResolver | 6 | nächster Screen-Treffer, Tie-Break nach Tiefe (kleineres ClipW), behind-camera/invalid ignoriert, außerhalb Radius null, null-Objekt ignoriert, leer null |
@@ -114,7 +115,7 @@ Checks):
 | TreeViewExpansionPlanner | 4 | BuildPath(Root/Child, Whitespace->#index) + ToSet-Dedupe |
 | CanvasSpatialIndex | 6 | Build/Query (3 Punkte + Rect), leeres Rect, Dedup gleicher Punkt/anderer Index, Clear leert Count+Query, cellSize<=0 defensiv kein Crash/korrekte Counts |
 | MeshTransformGuard | 6 | GuardScale (Clamp Extremwerte, NaN->1, Infinity->1, pass-through in-range), GuardQuaternion (Normalisierung, degeneriert->Identity, non-finite->Identity) |
-Summe dieser Baseline: 12 + 343 = **355**. Das Gate prüft `>= 355` als Minimum -
+Summe dieser Baseline: 12 + 355 = **367**. Das Gate prüft `>= 367` als Minimum -
 Der 3D-Nudge im Viewport (WASD/Z, nur bei fokussiertem 3D-Viewport, Weltachsen, Shift=10 cm / normal 100 cm, Shift+Z nach unten) ist damit golden-getestet.
 die Zahl ist bewusst kein Exact-Match, damit neue Checks den Gate nicht brechen.
 `PakExportPaths.Resolve` ist nicht direkt charakterisiert (benötigt echten
@@ -131,8 +132,8 @@ damit die Assertions **immer** laufen und verständliche Fehlermeldungen liefern
 | Assertion | Bedingung | Zweck |
 |---|---|---|
 | SelfTest | Ergebnis-Zeile vorhanden, Exit 0, `>= 49 bestanden, 0 fehlgeschlagen` | Bestehendes Verhalten bleibt intakt |
-| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 355 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
-| WinForms-Freiheit | 59 explizit gelistete Service-Dateien ohne `System.Windows.Forms` / `Control` | Kein Rückfall in UI-abhängige Services |
+| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 367 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
+| WinForms-Freiheit | 63 explizit gelistete Service-Dateien ohne `System.Windows.Forms` / `Control` | Kein Rückfall in UI-abhängige Services |
 | MainForm-Größe | `(Get-Content app/MainForm.cs).Count -le 1962` | Wächter gegen erneutes Aufblähen (Baseline nach PR #1) |
 
 Der optionale Karten-Smoke (`--smoke-all`) bleibt manuell, weil CI-Runner das

@@ -1041,6 +1041,7 @@ internal static class Program
         SetMapViewPlannerChecks();
         NudgeMapperChecks();
         CameraMoveMapperChecks();
+        ShortcutResolverChecks();
         MeshVisibilityPlannerChecks();
         ScenePickGuardChecks();
         ScenePickResolverChecks();
@@ -2217,6 +2218,81 @@ internal static class Program
             && CameraMoveMapper.Map('w', false) == new CameraMoveDelta(0f, 0f, 2f)
             && CameraMoveMapper.Map('y', true) == new CameraMoveDelta(0f, -0.5f, 0f),
             $"X={CameraMoveMapper.Map('X', false)} w={CameraMoveMapper.Map('w', false)} y={CameraMoveMapper.Map('y', true)}");
+    }
+
+    private static void ShortcutResolverChecks()
+    {
+        Console.WriteLine("ShortcutResolver (scope matrix):");
+        static ShortcutAction Resolve(
+            ShortcutKey key, bool ctrl = false, bool alt = false, bool shift = false,
+            bool textInput = false, bool view3D = false, bool viewportFocused = false,
+            bool transform = false) =>
+            ShortcutResolver.Resolve(new ShortcutInput(
+                key, Ctrl: ctrl, Alt: alt, Shift: shift, IsTextInput: textInput,
+                View3DActive: view3D, ViewportFocused: viewportFocused, HasActiveTransform: transform));
+
+        Check("ShortcutResolver text input blocks M/F/Ctrl+Z/Delete",
+            Resolve(ShortcutKey.M, textInput: true).Kind == ShortcutActionKind.None
+            && Resolve(ShortcutKey.F, textInput: true).Kind == ShortcutActionKind.None
+            && Resolve(ShortcutKey.Z, ctrl: true, textInput: true).Kind == ShortcutActionKind.None
+            && Resolve(ShortcutKey.Delete, textInput: true).Kind == ShortcutActionKind.None);
+
+        Check("ShortcutResolver text input wins over active/focused 3D viewport",
+            Resolve(ShortcutKey.W, textInput: true, view3D: true, viewportFocused: true).Kind == ShortcutActionKind.None
+            && Resolve(ShortcutKey.W, alt: true, textInput: true, view3D: true, viewportFocused: true).Kind == ShortcutActionKind.None
+            && Resolve(ShortcutKey.Plus, textInput: true, view3D: true, viewportFocused: true).Kind == ShortcutActionKind.None
+            && Resolve(ShortcutKey.W, view3D: true, viewportFocused: true).Kind == ShortcutActionKind.Nudge);
+
+        Check("ShortcutResolver 3D navigation requires View3D + focused viewport",
+            Resolve(ShortcutKey.W, view3D: true).Kind == ShortcutActionKind.None
+            && Resolve(ShortcutKey.W, alt: true, viewportFocused: true).Kind == ShortcutActionKind.None
+            && Resolve(ShortcutKey.W, view3D: true, viewportFocused: true).Kind == ShortcutActionKind.Nudge);
+
+        Check("ShortcutResolver View3D+focused+Alt+W -> CameraMove",
+            Resolve(ShortcutKey.W, alt: true, view3D: true, viewportFocused: true)
+                is { Kind: ShortcutActionKind.CameraMove, Camera: { } camera }
+            && camera == CameraMoveMapper.Map('W', false));
+
+        Check("ShortcutResolver View3D+focused+W -> Nudge",
+            Resolve(ShortcutKey.W, view3D: true, viewportFocused: true)
+                is { Kind: ShortcutActionKind.Nudge, Nudge: { } nudge }
+            && nudge == NudgeMapper.Map('W', false));
+
+        Check("ShortcutResolver Shift fine steps (nudge 10cm / camera 0.5m)",
+            Resolve(ShortcutKey.W, shift: true, view3D: true, viewportFocused: true).Nudge == NudgeMapper.Map('W', true)
+            && Resolve(ShortcutKey.W, alt: true, shift: true, view3D: true, viewportFocused: true).Camera
+                == CameraMoveMapper.Map('W', true));
+
+        Check("ShortcutResolver Ctrl+Z/Y -> Undo/Redo, Ctrl blocks 3D navigation",
+            Resolve(ShortcutKey.Z, ctrl: true).Kind == ShortcutActionKind.Undo
+            && Resolve(ShortcutKey.Y, ctrl: true).Kind == ShortcutActionKind.Redo
+            && Resolve(ShortcutKey.W, ctrl: true, view3D: true, viewportFocused: true).Kind == ShortcutActionKind.None);
+
+        Check("ShortcutResolver Escape -> CancelTransform vs ClearSelection",
+            Resolve(ShortcutKey.Escape, transform: true).Kind == ShortcutActionKind.CancelTransform
+            && Resolve(ShortcutKey.Escape).Kind == ShortcutActionKind.ClearSelection);
+
+        Check("ShortcutResolver +/- only with View3D active",
+            Resolve(ShortcutKey.Plus).Kind == ShortcutActionKind.None
+            && Resolve(ShortcutKey.Minus).Kind == ShortcutActionKind.None
+            && Resolve(ShortcutKey.Plus, view3D: true).Kind == ShortcutActionKind.ZoomIn
+            && Resolve(ShortcutKey.Minus, view3D: true).Kind == ShortcutActionKind.ZoomOut);
+
+        Check("ShortcutResolver F/M/R/S/P/V/Delete -> Fit/Mode/Character/Mesh/Delete",
+            Resolve(ShortcutKey.F).Kind == ShortcutActionKind.Fit
+            && Resolve(ShortcutKey.M).Kind == ShortcutActionKind.ModeMove
+            && Resolve(ShortcutKey.R).Kind == ShortcutActionKind.ModeRotate
+            && Resolve(ShortcutKey.S).Kind == ShortcutActionKind.ModeScale
+            && Resolve(ShortcutKey.P).Kind == ShortcutActionKind.ShowCharacter
+            && Resolve(ShortcutKey.V).Kind == ShortcutActionKind.MeshViewer
+            && Resolve(ShortcutKey.Delete).Kind == ShortcutActionKind.DeleteSelection);
+
+        Check("ShortcutResolver unmapped keys -> None (Y nudge missing, Alt+Y camera)",
+            Resolve(ShortcutKey.None).Kind == ShortcutActionKind.None
+            && Resolve(ShortcutKey.Y, view3D: true, viewportFocused: true).Kind == ShortcutActionKind.None
+            && Resolve(ShortcutKey.Y, alt: true, view3D: true, viewportFocused: true)
+                is { Kind: ShortcutActionKind.CameraMove, Camera: { } down }
+            && down == CameraMoveMapper.Map('Y', false));
     }
 
     private static void MeshVisibilityPlannerChecks()

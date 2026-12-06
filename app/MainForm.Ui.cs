@@ -28,66 +28,7 @@ public sealed partial class MainForm
         StartPosition = FormStartPosition.CenterScreen;
         WindowState = FormWindowState.Maximized;
         KeyPreview = true;
-        KeyDown += (s, e) =>
-        {
-            if (e.KeyCode == Keys.F && ActiveControl is not TextBox)
-            {
-                _canvas.Fit();
-                if (_chkView3D.Checked) _viewport.FitAll();
-                e.Handled = true;
-            }
-            else if (e.Control && e.KeyCode == Keys.Z && ActiveControl is not TextBox)
-            {
-                UndoLastMove();
-                e.Handled = true;
-            }
-            else if (e.Control && e.KeyCode == Keys.Y && ActiveControl is not TextBox)
-            {
-                RedoLastMove();
-                e.Handled = true;
-            }
-            else if (_chkView3D.Checked && !e.Control &&
-                     (ActiveControl == _viewport || _viewport.ContainsFocus) &&
-                     (e.KeyCode == Keys.W || e.KeyCode == Keys.A || e.KeyCode == Keys.S ||
-                      e.KeyCode == Keys.D || e.KeyCode == Keys.Z || e.KeyCode == Keys.Y))
-            {
-                if (e.Alt)
-                {
-                    var cam = CameraMoveMapper.Map((char)e.KeyCode, (ModifierKeys & Keys.Shift) != 0);
-                    if (cam is not null) { _viewport.MoveCamera(cam); e.Handled = true; }
-                }
-                else
-                {
-                    var delta = NudgeMapper.Map((char)e.KeyCode, (ModifierKeys & Keys.Shift) != 0);
-                    if (delta is not null) { _viewport.NudgeSelection(delta); MarkCurrentMapModified(); e.Handled = true; }
-                }
-            }
-            else if (ActiveControl is not TextBox)
-            {
-                if (e.KeyCode == Keys.M) { SetMode(MapEditMode.Move); e.Handled = true; }
-                else if (e.KeyCode == Keys.R) { SetMode(MapEditMode.Rotate); e.Handled = true; }
-                else if (e.KeyCode == Keys.S) { SetMode(MapEditMode.Scale); e.Handled = true; }
-                else if (e.KeyCode == Keys.P) { ShowCharacterPosition(); e.Handled = true; }
-                else if (e.KeyCode == Keys.V) { OpenMeshViewerDialog(); e.Handled = true; }
-                else if (e.KeyCode == Keys.Delete) { _canvas.DeleteSelection(); e.Handled = true; }
-                else if (e.KeyCode == Keys.Escape)
-                {
-                    if (_controller.HasActiveTransform) _viewport.CancelTransform();
-                    else _controller.ClearSelection();
-                    e.Handled = true;
-                }
-                else if (_chkView3D.Checked && (e.KeyCode == Keys.Add || e.KeyCode == Keys.Oemplus))
-                {
-                    _viewport.ZoomBy(120f);
-                    e.Handled = true;
-                }
-                else if (_chkView3D.Checked && (e.KeyCode == Keys.Subtract || e.KeyCode == Keys.OemMinus))
-                {
-                    _viewport.ZoomBy(-120f);
-                    e.Handled = true;
-                }
-            }
-        };
+        KeyDown += (_, e) => HandleShortcutKey(e);
 
         // left: map filter + map list (grouped by region, collapsible) + legend
         var left = new Panel { Dock = DockStyle.Fill };
