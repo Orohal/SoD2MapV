@@ -23,9 +23,8 @@ public sealed partial class MainForm : Form
     private readonly Label _infoCoords = null!;
     private readonly Label _infoZoom = null!;
     private readonly Label _infoSelection = null!;
-    private readonly Button _btnModeMove = null!;
-    private readonly Button _btnModeRotate = null!;
-    private readonly Button _btnModeScale = null!;
+    private readonly ComboBox _cmbMode = null!;
+    private bool _suppressModeCombo;
     private readonly Button _btnRedo = null!;
     private readonly ComboBox _cmbSnap = null!;
     private readonly Button _btnFavorites = null!;
@@ -35,6 +34,7 @@ public sealed partial class MainForm : Form
     private readonly Panel _legendHost = null!;
     private readonly SplitContainer _bottomSplit = null!;
     private readonly SplitContainer _viewSplit = null!;
+    private readonly SplitContainer _leftColumn = null!;
     private readonly MapViewport3D _viewport = null!;
     private readonly CheckBox _chkView3D = null!;
     private CheckBox _chkWholeMap3D = null!;
@@ -218,7 +218,7 @@ public sealed partial class MainForm : Form
             SaveSessionState();
             RefreshFavoritesPanel();
         };
-        _legendHost = new Panel { Dock = DockStyle.Bottom, Height = 180, BackColor = Color.FromArgb(32, 34, 40) };
+        _legendHost = new Panel { Dock = DockStyle.Bottom, Height = 180, BackColor = Color.FromArgb(32, 34, 40), Visible = false };
         _mapFilter = new TextBox
         {
             Dock = DockStyle.Top,
@@ -230,13 +230,6 @@ public sealed partial class MainForm : Form
         left.Controls.Add(_legendHost);
         left.Controls.Add(_mapFilter);
 
-        // right: grid (top) + canvas (bottom)
-        var right = new SplitContainer
-        {
-            Dock = DockStyle.Fill,
-            Orientation = Orientation.Vertical,
-            IsSplitterFixed = false,
-        };
         _grid = new DataGridView
         {
             Dock = DockStyle.Fill,
@@ -323,18 +316,43 @@ public sealed partial class MainForm : Form
         _viewSplit.Panel2.Controls.Add(_viewport);
         // Panel2Collapsed must not be set before the splitter has a real Width.
 
-        right.Panel1.Controls.Add(_grid);
-        right.Panel2.Controls.Add(_viewSplit);
+        _leftColumn = new SplitContainer
+        {
+            Dock = DockStyle.Fill,
+            Orientation = Orientation.Horizontal,
+            SplitterWidth = 6,
+            BackColor = Color.FromArgb(22, 24, 29),
+        };
+        _leftColumn.Panel1.Controls.Add(left);
+        _leftColumn.Panel2.Controls.Add(_grid);
 
-        // outer splitter: left panel (maps) | right area (grid + canvas)
+        var chkShowMaps = UiTheme.Check(L10n.T("toolbar.showMaps", "Karten"));
+        chkShowMaps.Checked = true;
+        var chkShowLegend = UiTheme.Check(L10n.T("toolbar.showLegend", "Legende"));
+        chkShowLegend.Checked = false;
+        chkShowLegend.CheckedChanged += (_, _) => _legendHost.Visible = chkShowLegend.Checked;
+        var chkShowView = UiTheme.Check(L10n.T("toolbar.showMeshCanvas", "Objektliste"));
+        chkShowView.Checked = true;
+        chkShowMaps.CheckedChanged += (_, _) =>
+        {
+            if (!chkShowMaps.Checked && !chkShowView.Checked) { chkShowMaps.Checked = true; return; }
+            _leftColumn.Panel1Collapsed = !chkShowMaps.Checked;
+        };
+        chkShowView.CheckedChanged += (_, _) =>
+        {
+            if (!chkShowMaps.Checked && !chkShowView.Checked) { chkShowView.Checked = true; return; }
+            _leftColumn.Panel2Collapsed = !chkShowView.Checked;
+        };
+
+        // outer splitter: left column (maps + object list) | right area (2D/3D split view)
         var outer = new SplitContainer
         {
             Dock = DockStyle.Fill,
             Orientation = Orientation.Vertical,
             IsSplitterFixed = false,
         };
-        outer.Panel1.Controls.Add(left);
-        outer.Panel2.Controls.Add(right);
+        outer.Panel1.Controls.Add(_leftColumn);
+        outer.Panel2.Controls.Add(_viewSplit);
 
         // top toolbar (responsive flow layout, no absolute positioning -> no overlaps)
         // Top toolbar: two grouped, auto-sizing rows (no fixed height -> nothing gets clipped)
@@ -431,13 +449,27 @@ public sealed partial class MainForm : Form
         favMenu.Items.Add(L10n.T("menu.copyNames", "Namen kopieren"), null, (s, e) => CopySelectedNames());
         _btnFavorites.Click += (s, e) => favMenu.Show(_btnFavorites, new Point(0, _btnFavorites.Height));
 
-        _btnModeMove = UiTheme.Button(L10n.T("toolbar.move", "Bewegen (M)"));
-        _btnModeRotate = UiTheme.Button(L10n.T("toolbar.rotate", "Drehen (R)"));
-        _btnModeScale = UiTheme.Button(L10n.T("toolbar.scale", "Skalieren (S)"));
-        foreach (var b in new[] { _btnModeMove, _btnModeRotate, _btnModeScale }) b.AccessibleRole = AccessibleRole.CheckButton;
-        _btnModeMove.Click += (s, e) => SetMode(MapEditMode.Move);
-        _btnModeRotate.Click += (s, e) => SetMode(MapEditMode.Rotate);
-        _btnModeScale.Click += (s, e) => SetMode(MapEditMode.Scale);
+        _cmbMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 };
+        _cmbMode.Items.AddRange(new object[]
+        {
+            L10n.T("toolbar.modeNone", "—"),
+            L10n.T("toolbar.move", "Bewegen (M)"),
+            L10n.T("toolbar.rotate", "Drehen (R)"),
+            L10n.T("toolbar.scale", "Skalieren (S)"),
+        });
+        _cmbMode.SelectedIndex = 0;
+        _cmbMode.SelectedIndexChanged += (_, _) =>
+        {
+            if (_suppressModeCombo) return;
+            var mode = _cmbMode.SelectedIndex switch
+            {
+                1 => MapEditMode.Move,
+                2 => MapEditMode.Rotate,
+                3 => MapEditMode.Scale,
+                _ => MapEditMode.None,
+            };
+            _controller.SetMode(mode);
+        };
 
         _cmbSnap = UiTheme.Combo(118,
             L10n.T("toolbar.snapOff", "Raster: Aus"),
@@ -480,6 +512,11 @@ public sealed partial class MainForm : Form
         _chkSites = UiTheme.Check(L10n.T("toolbar.sites", "Sites (tgc)"));
         _chkSites.CheckedChanged += (s, e) => { _canvas.ShowSites = _chkSites.Checked; _canvas.Invalidate(); };
         _chkView3D = UiTheme.Check(L10n.T("toolbar.view3d", "3D-Ansicht"));
+        _chkView3D.Appearance = Appearance.Button;
+        _chkView3D.AutoSize = true;
+        _chkView3D.TextAlign = ContentAlignment.MiddleCenter;
+        _chkView3D.FlatStyle = FlatStyle.Flat;
+        _chkView3D.FlatAppearance.BorderColor = Color.FromArgb(90, 90, 90);
         InitRegionToolbar();
         InitBackgroundAutoFitToolbar();
         _chkWholeMap3D = UiTheme.Check(L10n.T("toolbar.wholeMap3D", "Ganze Karte (Mesh)"));
@@ -492,12 +529,14 @@ public sealed partial class MainForm : Form
         {
             _viewSplit.Panel2Collapsed = !_chkView3D.Checked;
             _chkWholeMap3D.Enabled = _chkView3D.Checked;
+            UpdateViewToggleStyle();
             if (_chkView3D.Checked)
             {
                 var min = _viewSplit.Panel1MinSize;
                 var max = _viewSplit.Width - _viewSplit.SplitterWidth - _viewSplit.Panel2MinSize;
                 if (max >= min)
-                    _viewSplit.SplitterDistance = Math.Clamp(_viewSplit.Width * 3 / 5, min, max);
+                    _viewSplit.SplitterDistance = Math.Clamp(_viewSplit.Width / 2, min, max);
+                _viewport.Focus();
                 if (_chkWholeMap3D.Checked)
                 {
                     if (_viewport.SceneMode == SceneBuildMode.WholeMap)
@@ -545,8 +584,8 @@ public sealed partial class MainForm : Form
         });
         rowTools.Controls.AddRange(new Control[]
         {
-            UiTheme.Label(L10n.T("toolbar.mode", "Modus"), bold: true), _btnModeMove, _btnModeRotate, _btnModeScale, _cmbSnap,
-            UiTheme.Label(L10n.T("toolbar.view", "Ansicht"), bold: true), _chkBg, _chkSites, _chkView3D, _chkWholeRegion, _chkWholeMap3D, _chkEditBg, _btnAutoFitBg, _chkEdit, btnHelp,
+            UiTheme.Label(L10n.T("toolbar.mode", "Modus"), bold: true), _cmbMode, _cmbSnap,
+            UiTheme.Label(L10n.T("toolbar.view", "Ansicht"), bold: true), chkShowMaps, chkShowView, chkShowLegend, _chkBg, _chkSites, _chkView3D, _chkWholeRegion, _chkWholeMap3D, _chkEditBg, _btnAutoFitBg, _chkEdit, btnHelp,
             UiTheme.Label(L10n.T("toolbar.language", "Sprache"), bold: true), btnLang, btnUpdate,
         });
         // C23: tooltips for every toolbar action.
@@ -560,11 +599,9 @@ public sealed partial class MainForm : Form
         _tips.SetToolTip(btnHelp, "Tastenkürzel und Hilfe anzeigen");
         _tips.SetToolTip(btnLang, "Sprache wechseln (DE/EN) – startet den Viewer neu");
         _tips.SetToolTip(btnUpdate, "Auf neue Version prüfen (nur Anzeige, kein Download)");
-        _tips.SetToolTip(_btnModeMove, "Objekte verschieben (M, nochmal = aus)");
-        _tips.SetToolTip(_btnModeRotate, "Objekte drehen (R, nochmal = aus)");
-        _tips.SetToolTip(_btnModeScale, "Objekte skalieren (S, nochmal = aus)");
+        _tips.SetToolTip(_cmbMode, "Bearbeitungsmodus wählen (M/R/S, nochmal = aus)");
         _tips.SetToolTip(_chkEdit, "Bearbeitung aktivieren/deaktivieren");
-        _tips.SetToolTip(_chkView3D, "Zusätzlichen 3D-Viewport mit Spiele-Meshes neben der 2D-Karte anzeigen (schreibgeschützt)");
+        _tips.SetToolTip(_chkView3D, "3D-Viewport neben der 2D-Karte ein-/ausblenden (schreibgeschützt)");
         _tips.SetToolTip(_chkWholeMap3D, "Zeigt alle Mesh-Objekte der Karte, körperlose Aktoren bleiben in 2D, Auswahl nur für 2D-sichtbare Objekte.");
 
         // WinForms docks the last-added control first: main / actions / tools from top to bottom.
@@ -714,28 +751,32 @@ public sealed partial class MainForm : Form
         // Set splitter distances once the form's actual size is known
         Load += (s, e) =>
         {
-            // inner: grid vs canvas height
-            right.Panel1MinSize = 200;
-            right.Panel2MinSize = 300;
-            var innerAvail = right.Height - right.SplitterWidth;
-            var innerMin = right.Panel1MinSize;
-            var innerMax = innerAvail - right.Panel2MinSize;
-            if (innerMax < innerMin) innerMax = innerMin;
-            right.SplitterDistance = Math.Clamp(420, innerMin, innerMax);
+            // left column: maps (top) / 2D-3D view (bottom)
+            _leftColumn.Panel1MinSize = 120;
+            _leftColumn.Panel2MinSize = 180;
+            var lcAvail = _leftColumn.Height - _leftColumn.SplitterWidth;
+            var lcMin = _leftColumn.Panel1MinSize;
+            var lcMax = lcAvail - _leftColumn.Panel2MinSize;
+            if (lcMax < lcMin) lcMax = lcMin;
+            _leftColumn.SplitterDistance = Math.Clamp(lcAvail / 3, lcMin, lcMax);
 
-            // 3D panel starts collapsed; min sizes and collapse need the final Width first.
-            _viewSplit.Panel1MinSize = Math.Min(240, Math.Max(40, (_viewSplit.Width - _viewSplit.SplitterWidth) / 2));
+            // 2D and 3D share the lower area equally (3D starts collapsed; 2D fills it).
+            _viewSplit.Panel1MinSize = Math.Min(200, Math.Max(40, (_viewSplit.Width - _viewSplit.SplitterWidth) / 2));
             _viewSplit.Panel2MinSize = _viewSplit.Panel1MinSize;
             _viewSplit.Panel2Collapsed = !_chkView3D.Checked;
+            if (!_viewSplit.Panel2Collapsed)
+                _viewSplit.SplitterDistance = Math.Clamp(_viewSplit.Width / 2,
+                    _viewSplit.Panel1MinSize, _viewSplit.Width - _viewSplit.SplitterWidth - _viewSplit.Panel2MinSize);
+            UpdateViewToggleStyle();
 
-            // outer: left panel width
-            outer.Panel1MinSize = 250;
-            outer.Panel2MinSize = 400;
+            // outer: left column (maps + object list) about 42%, right split view about 58%
+            outer.Panel1MinSize = 260;
+            outer.Panel2MinSize = 320;
             var outerAvail = outer.Width - outer.SplitterWidth;
             var omin = outer.Panel1MinSize;
             var omax = outerAvail - outer.Panel2MinSize;
             if (omax < omin) omax = omin;
-            outer.SplitterDistance = Math.Clamp(360, omin, omax);
+            outer.SplitterDistance = Math.Clamp((int)(outerAvail * 0.42f), omin, omax);
             UiTheme.ApplyGrid(_grid);
         };
 
@@ -1299,23 +1340,6 @@ public sealed partial class MainForm : Form
     private bool IsVisibleIndex(int idx) => idx >= 0 && idx < _visible.Count;
 
     /// <summary>Append a structured entry to the visible history and mark the map edited.</summary>
-    private void AddHistory(string action, string detail)
-    {
-        EditHistoryService.Append(_session.History, action, detail, DateTime.Now);
-        RefreshHistoryList();
-        ScheduleSessionSave();
-    }
-
-    private void RefreshHistoryList()
-    {
-        _historyList.BeginUpdate();
-        _historyList.Items.Clear();
-        foreach (var h in _session.History) _historyList.Items.Add(h);
-        if (_session.History.Count > 0) _historyList.SelectedIndex = _historyList.Items.Count - 1;
-        _historyList.EndUpdate();
-    }
-
-    /// <summary>Mark the currently loaded map as edited (red in the map filter).</summary>
     private void MarkCurrentMapModified()
     {
         var p = _map?.Path;
@@ -1340,289 +1364,6 @@ public sealed partial class MainForm : Form
                 }
             }
         }
-    }
-
-    private void OpenInjectDialog(System.Drawing.PointF? worldCm, float? zCm = null, float yawDeg = 0f, string? hint = null) =>
-        new InjectDialog(worldCm, zCm, yawDeg, hint).ShowDialog(this);
-
-    private void OpenItemInjectDialog() =>
-        new ItemInjectDialog().ShowDialog(this);
-
-    private void OpenPlatformInjectDialog()
-    {
-        if (_loader.Provider == null || string.IsNullOrWhiteSpace(_loader.GameDirectory))
-        {
-            MessageBox.Show(this, "Spielverzeichnis/Paks noch nicht geladen. Bitte zuerst \"Choose game folder...\" verwenden.",
-                "Plattform an Spieler-Position", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
-        }
-        using var dlg = new PlatformInjectDialog(_loader.Provider, _loader.GameDirectory);
-        dlg.ShowDialog(this);
-    }
-
-    private void OpenMeshViewerDialog()
-    {
-        if (_loader.Provider == null)
-        {
-            MessageBox.Show(this, "Provider noch nicht geladen. Bitte zuerst ein Spielverzeichnis wählen/laden.",
-                "Mesh-Viewer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
-        }
-        using var dlg = new MeshViewer.MeshViewDialog(_loader.Provider);
-        dlg.ShowDialog(this);
-    }
-
-    private Button? _btnChar;
-
-    private async void ShowCharacterPosition()
-    {
-        try
-        {
-            // toggle: if the marker is currently visible, hide it instead of re-reading the save
-            if (_canvas.PlayerWorldPos != null)
-            {
-                _canvas.PlayerWorldPos = null;
-                _canvas.PlayerLabel = "Player";
-                _viewport.SetPlayerMarker(null);
-                _canvas.Invalidate();
-                if (_btnChar != null) _btnChar.Text = "📍 " + L10n.T("toolbar.showCharacter", "Figur anzeigen (P)");
-                SetStatus("Character marker hidden.");
-                return;
-            }
-            var saves = Savegame.FindSavegames();
-            var candidates = saves
-                .Select(s => (Path: s.FullName, Directory: Path.GetDirectoryName(s.FullName)))
-                .ToArray();
-            var choice = SaveCandidateSelector.Choose(candidates, () =>
-            {
-                using var dlg = new OpenFileDialog
-                {
-                    Title = "Select savegame (.sav) — shows last player breadcrumb",
-                    Filter = "Savegame (*.sav)|*.sav|All files (*.*)|*.*",
-                    CheckFileExists = true,
-                };
-                if (saves.Length > 0)
-                    dlg.InitialDirectory = candidates[0].Directory;
-                return dlg.ShowDialog(this) == DialogResult.OK ? dlg.FileName : null;
-            });
-            if (choice.Path == null) return; // cancelled picker: original returned without a status
-            var savPath = choice.Path;
-            _session.LastPlayerSavePath = savPath;
-            ScheduleSessionSave();
-
-            var pos = Savegame.GetPlayerPosition(savPath);
-            if (pos == null)
-            {
-                _canvas.PlayerWorldPos = null;
-                _viewport.SetPlayerMarker(null);
-                _canvas.Invalidate();
-                SetStatus("Character position: no PlayerBreadcrumbs found in this save.");
-                return;
-            }
-
-            // auto-load the most likely map (tile) for the player's position before showing marker
-            var bestMap = FindBestMapForPlayer(pos.Value);
-            if (bestMap != null && !string.Equals(_map?.Path, bestMap, StringComparison.OrdinalIgnoreCase))
-            {
-                await LoadMapPathAsync(bestMap);
-            }
-            if (bestMap != null)
-                SelectTreeNodeForMapPath(bestMap);
-
-            var cal = Calibration.Get(savPath);
-            var resolved = CharacterPositionResolver.Resolve(
-                pos.Value, savPath,
-                cal == null ? null : (cal.ShiftX, cal.ShiftY, cal.ShiftZ),
-                _map?.Path, bestMap);
-            var wx = resolved.WorldX;
-            var wy = resolved.WorldY;
-            var wz = resolved.WorldZ;
-            _viewport.SetPlayerMarker(Player3DMarkerPlanner.Plan(
-                wx, wy, wz,
-                _map?.WorldTileOffsetX ?? 0, _map?.WorldTileOffsetY ?? 0,
-                _map?.HasWorldTileOffset ?? false));
-            _canvas.PlayerWorldPos = new System.Drawing.PointF(wx, wy);
-            _canvas.PlayerWorldZCm = wz;
-            _canvas.PlayerLabel = "Player";
-            if (_btnChar != null) _btnChar.Text = "📍 " + L10n.T("toolbar.hideCharacter", "Figur ausblenden (P)");
-            // canvas centers/edits in tile-local coords for tiled maps (world = local + offset)
-            _canvas.CenterOn(wx - _canvas.MapWorldOffsetX, wy - _canvas.MapWorldOffsetY);
-            _canvas.Invalidate();
-            SetStatus(resolved.Status);
-        }
-        catch (Exception ex)
-        {
-            SetStatus("Character position error: " + ex.Message, StatusSeverity.Error);
-        }
-    }
-
-    /// <summary>Best-effort: find the tile .umap that matches the player's breadcrumb (by archetype name, else by region+tile offset).</summary>
-    private string? FindBestMapForPlayer((float X, float Y, float Z, string MapArchetype) pos)
-        => PlayerMapLocator.FindBestMap(new PlayerBreadcrumb(pos.X, pos.Y, pos.Z, pos.MapArchetype), _loader.MapPaths, new LoaderOffsetSource(_loader));
-
-    private sealed class LoaderOffsetSource : IWorldTileOffsetSource
-    {
-        private readonly MapLoader _loader;
-        public LoaderOffsetSource(MapLoader loader) => _loader = loader;
-        public bool TryGetWorldTileOffset(string mapPath, out int offsetXCm, out int offsetYCm)
-        {
-            var data = _loader.ReadMapBytes(mapPath);
-            return MapLoader.TryReadWorldTileOffset(mapPath, data, _loader.Provider.Versions, out offsetXCm, out offsetYCm);
-        }
-    }
-
-    private void AdjustSelectionHeight()
-    {
-        if (_map == null)
-        {
-            MessageBox.Show(this, "Load a map first.", "Adjust height", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-        var sel = _canvas.Selection;
-        if (sel.Count == 0)
-        {
-            MessageBox.Show(this, "Select one or more objects first (click the map or pick a house group).", "Adjust height", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-
-        using var dlg = new Form
-        {
-            Text = "Adjust height (Z)",
-            FormBorderStyle = FormBorderStyle.FixedDialog,
-            StartPosition = FormStartPosition.CenterParent,
-            ClientSize = new Size(360, 150),
-            MaximizeBox = false,
-            MinimizeBox = false,
-        };
-        var lbl = new Label
-        {
-            AutoSize = false,
-            Text = $"Delta Z for {sel.Count} selected object(s) in meters\n(positive = up, negative = down). Use ',' or '.'.",
-            Left = 12, Top = 12, Width = 336, Height = 40,
-        };
-        var tb = new TextBox { Left = 12, Top = 56, Width = 336, Text = "0" };
-        var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, Left = 192, Top = 100, Width = 75 };
-        var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Left = 273, Top = 100, Width = 75 };
-        dlg.Controls.AddRange(new Control[] { lbl, tb, ok, cancel });
-        dlg.AcceptButton = ok;
-        dlg.CancelButton = cancel;
-        if (dlg.ShowDialog(this) != DialogResult.OK) return;
-
-        var s = (tb.Text ?? "").Trim().Replace(',', '.');
-        if (!float.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var dzM))
-        {
-            MessageBox.Show(this, "Invalid number.", "Adjust height", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
-        }
-        var dzCm = dzM * 100f;
-        var plan = HeightEditPlanner.Build(
-            sel, idx => _canvas.FindOwnerLinked(idx), _visible, dzCm);
-        if (plan.Changes.Count == 0)
-        {
-            SetStatus(plan.Status);
-            return;
-        }
-        var changes = plan.Changes.Select(c => (Obj: c.Obj, OldZ: c.OldZ)).ToList();
-        var result = _controller.CommitHeight(changes, dzCm);
-        MarkCurrentMapModified();
-        SetStatus(EditStatusFormatter.HeightAdjusted(result.Count, dzCm, dzM, _controller.UndoDepth));
-    }
-
-    /// <summary>
-    /// Builds a patch for the region tag database (.tgc) so a moved building's site box, rooms,
-    /// containers and spawn points follow it. Returns null when the map has no tag database or
-    /// no moved object is part of one. Translation only (rotation edits stay in the umap).
-    /// Also returns the moved primary-building markers (original world position + delta) so the
-    /// region sites umap can be patched automatically (auto multi-map).
-    /// </summary>
-    private (string Path, byte[] Data, List<TgcPatcher.MarkerMove> Markers, List<TgcPatcher.PositionShift> Shifts)? BuildTgcPatch()
-    {
-        var result = TgcPatchService.Build(
-            _map != null && _map.Error == null,
-            _map?.Path,
-            _loader.Provider,
-            _loader.ReadMapBytes,
-            _map?.Objects ?? (IReadOnlyList<MapObject>)Array.Empty<MapObject>());
-        if (result.Status != null) SetStatus(result.Status);
-        return result.Patch == null ? null : (result.Patch.Path, result.Patch.Data, result.Patch.Markers, result.Patch.Shifts);
-    }
-
-    /// <summary>
-    /// Builds the patch for the cooked tag database (Tagged/Cooked/&lt;region&gt;_Tags.uasset).
-    /// The runtime loads this asset - not the Compiled JSON - so it must carry the same shifts
-    /// or claim terminals/doors/containers stay at the original position in game.
-    /// Returns null when there is nothing to shift or the asset is absent.
-    /// </summary>
-    private (string Path, byte[] Data, int Patched, int Missing)? BuildCookedTagsPatch(List<TgcPatcher.PositionShift> shifts)
-    {
-        var mapReady = !(_map == null || _map.Error != null);
-        var result = CookedTagsPatchService.Build(
-            mapReady,
-            _map?.Path,
-            mapReady ? _loader.Provider : null,
-            _loader.ReadMapBytes,
-            shifts);
-        if (result.Status != null) SetStatus(result.Status);
-        return result.Patch == null ? null : (result.Patch.Path, result.Patch.Data, result.Patch.Patched, result.Patch.Missing);
-    }
-
-    /// <summary>
-    /// Auto multi-map: when site primary-building markers moved with their sites, patch the
-    /// matching TaggedSitePrimaryBuildingMarker actors in the region's site umap(s) so the
-    /// in-game map display follows, without the user having to load and edit that map manually.
-    /// Returns the patched (path, data) pairs; empty when no markers moved or nothing matched.
-    /// </summary>
-    private async Task<List<(string Path, byte[] Data)>> BuildSitesUmapPatches(List<TgcPatcher.MarkerMove> markers)
-    {
-        var patchResult = await SitesUmapPatchService.Build(
-            mapReady: _map != null && _map.Error == null,
-            mapPath: _map?.Path,
-            markers: markers,
-            providerFilePaths: _loader.Provider.Files.Values.Select(f => f.Path),
-            loadMapAsync: p => _loader.LoadMapAsync(p),
-            readMapBytes: _loader.ReadMapBytes);
-        foreach (var msg in patchResult.StatusMessages)
-            SetStatus(msg);
-        return patchResult.Patches.ToList();
-    }
-
-    /// <summary>Copies tag-database patch entries (Compiled JSON + cooked asset) into the standalone chunk-1095 pak.</summary>
-    private static void WriteTgcPakFor(string directory, IReadOnlyList<(string Path, byte[] Data)> entries, string mountPoint)
-    {
-        var path = Path.Combine(directory, MapChunk.GetTgcChunkPakFileName());
-        var pak = entries.Select(e => new PakWriter.Entry { Path = PakWriter.StripMount(e.Path, mountPoint), Data = e.Data });
-        PakWriter.Write(path, mountPoint, pak);
-    }
-
-    private async Task ExportModPakAsync()
-    {
-        var request = new ExportRequest(
-            MapPath: _map?.Path,
-            MapError: _map?.Error,
-            Objects: (IReadOnlyList<MapObject>?)_map?.Objects ?? Array.Empty<MapObject>(),
-            Provider: _loader.Provider,
-            ReadMapBytes: _loader.ReadMapBytes,
-            ResolveExportPath: p => PakExportPaths.Resolve(_loader.Provider, p),
-            BuildTgcPatch: BuildTgcPatch,
-            BuildSitesUmapPatches: async markers => (IReadOnlyList<(string Path, byte[] Data)>)await BuildSitesUmapPatches(markers.ToList()),
-            BuildCookedTagsPatch: shifts => BuildCookedTagsPatch(shifts.ToList()),
-            WritePak: (path, mount, entries) => { PakWriter.Write(path, mount, entries); },
-            WriteTgcPak: WriteTgcPakFor);
-
-        var ui = new ExportUiPorts(
-            ShowInfo: (msg, title) => MessageBox.Show(this, msg, title, MessageBoxButtons.OK, MessageBoxIcon.Information),
-            ShowError: (msg, title) => MessageBox.Show(this, msg, title, MessageBoxButtons.OK, MessageBoxIcon.Error),
-            ConfirmPatchFailures: (msg, title) => MessageBox.Show(this, msg, title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes,
-            PickSavePath: spec =>
-            {
-                using var dlg = new SaveFileDialog { Title = spec.Title, Filter = spec.Filter, FileName = spec.FileName };
-                return dlg.ShowDialog(this) == DialogResult.OK ? dlg.FileName : null;
-            },
-            SetStatus: s => SetStatus(s),
-            SetExportBaseline: () => _controller.SetExportBaseline(),
-            ShowSummary: (msg, title, warn) => MessageBox.Show(this, msg, title, MessageBoxButtons.OK, warn ? MessageBoxIcon.Warning : MessageBoxIcon.Information));
-
-        await ExportOrchestrator.RunAsync(request, ui);
     }
 
     private void UndoLastMove()
@@ -1718,119 +1459,6 @@ public sealed partial class MainForm : Form
     }
 
 
-    private string ObjectFavKey(MapObject o) => FavoritesService.ObjectKey(_map?.Path, o.Name);
-
-    private bool IsFavoriteObject(MapObject o) => FavoritesService.IsObjectFavorite(_session.FavoriteObjects, _map?.Path, o.Name);
-
-    private void SetFavoriteMap(string path, bool fav)
-        => FavoritesService.SetMapFavorite(_session.FavoriteMaps, path, fav);
-
-    private void SyncFavoriteMaps(TreeNodeCollection nodes, bool fav)
-    {
-        foreach (TreeNode n in nodes)
-            if (n.Tag is string p && p.Length > 0 && !p.StartsWith("region:", StringComparison.Ordinal))
-                SetFavoriteMap(p, fav);
-    }
-
-    private void SetObjectFavorites(bool fav)
-    {
-        int count = 0;
-        foreach (DataGridViewRow row in _grid.SelectedRows)
-        {
-            if (row.DataBoundItem is not MapObject o) continue;
-            var key = ObjectFavKey(o);
-            FavoritesService.SetObjectFavorite(_session.FavoriteObjects, key, fav);
-            count++;
-        }
-        SaveSessionState();
-        _grid.Refresh();
-        if (_miFavObjectsOnly.Checked) ApplyFilter();
-        RefreshFavoritesPanel();
-        SetStatus(count == 0 ? "Keine Objekte ausgewählt." : $"{count} Objekt(e) {(fav ? "als Favorit markiert" : "aus Favoriten entfernt")}.");
-    }
-
-    private void CopySelectedNames()
-    {
-        var selectedObjects = _grid.SelectedRows
-            .Cast<DataGridViewRow>()
-            .Select(r => r.DataBoundItem as MapObject);
-        var checkedPaths = _mapTree.Nodes.Cast<TreeNode>()
-            .SelectMany(parent => parent.Nodes.Cast<TreeNode>())
-            .Where(n => n.Checked && n.Tag is string p && p.Length > 0)
-            .Select(n => (string)n.Tag!);
-        var names = SelectionNameCollector.Collect(selectedObjects, checkedPaths);
-        if (names.Count == 0) { SetStatus("Nichts ausgewählt — bitte Zeilen oder Karten markieren."); return; }
-        Clipboard.SetText(SelectionNameCollector.ToClipboardText(names));
-        SetStatus($"{names.Count} Name(n) in die Zwischenablage kopiert.");
-    }
-
-    private void RefreshFavoritesPanel()
-    {
-        if (_favList == null || _favList.IsDisposed) return;
-        _favEntryKeys.Clear();
-        _favList.BeginUpdate();
-        try
-        {
-            _favList.Items.Clear();
-            var entries = FavoritesService.BuildEntries(_session.FavoriteMaps, _session.FavoriteObjects);
-            foreach (var e in entries)
-            {
-                _favList.Items.Add(e.Display);
-                _favEntryKeys.Add(e.Key);
-            }
-            var empty = _favList.Items.Count == 0;
-            _favList.Visible = !empty;
-            _favEmpty.Visible = empty;
-        }
-        finally { _favList.EndUpdate(); }
-    }
-
-    private async Task ActivateFavoriteEntry()
-    {
-        if (_favList == null) return;
-        var i = _favList.SelectedIndex;
-        if (i < 0 || i >= _favEntryKeys.Count) return;
-        var key = _favEntryKeys[i];
-        var sep = key.IndexOf('|');
-        if (sep > 0 && sep < key.Length - 1)
-        {
-            var mapPath = key[..sep];
-            var objName = key[(sep + 1)..];
-            if (_map == null || !string.Equals(_map.Path, mapPath, StringComparison.OrdinalIgnoreCase))
-            {
-                SetStatus(L10n.T("favorites.objectNotVisible", "Favoriten-Objekt ist in der aktuellen Ansicht nicht sichtbar (ggf. Karte laden oder Filter leeren)."));
-                return;
-            }
-            var idx = _visible.FindIndex(o => string.Equals(o.Name, objName, StringComparison.OrdinalIgnoreCase));
-            if (idx < 0)
-            {
-                SetStatus(L10n.T("favorites.objectNotVisible", "Favoriten-Objekt ist in der aktuellen Ansicht nicht sichtbar (ggf. Karte laden oder Filter leeren)."));
-                return;
-            }
-            var obj = _visible[idx];
-            _controller.SetSelection(new[] { obj }, obj);
-            _canvas.CenterOn(obj.X, obj.Y);
-            SetStatus(L10n.T("favorites.objectSelected", "Favoriten-Objekt ausgewählt: ") + objName);
-            return;
-        }
-
-        if (_map != null && string.Equals(_map.Path, key, StringComparison.OrdinalIgnoreCase))
-        {
-            SetStatus(L10n.T("favorites.mapAlready", "Favoriten-Karte ist bereits geladen: ") + Path.GetFileName(key));
-            return;
-        }
-        var node = FindNodeByTag(_mapTree.Nodes, key);
-        if (node != null)
-        {
-            node.Parent?.Expand();
-            _mapTree.SelectedNode = node;
-            node.EnsureVisible();
-            return;
-        }
-        await LoadMapPathAsync(key);
-    }
-
-    // Clicking the active mode again (or pressing its key twice) switches it off.
     private void SetMode(MapEditMode mode) => _controller.ToggleMode(mode);
 
     private void ApplyModeToViews()
@@ -1853,9 +1481,26 @@ public sealed partial class MainForm : Form
 
     private void UpdateModeButtons()
     {
-        MarkModeButton(_btnModeMove, _controller.Mode == MapEditMode.Move);
-        MarkModeButton(_btnModeRotate, _controller.Mode == MapEditMode.Rotate);
-        MarkModeButton(_btnModeScale, _controller.Mode == MapEditMode.Scale);
+        if (_cmbMode is null || _cmbMode.IsDisposed) return;
+        var idx = _controller.Mode switch
+        {
+            MapEditMode.Move => 1,
+            MapEditMode.Rotate => 2,
+            MapEditMode.Scale => 3,
+            _ => 0,
+        };
+        if (_cmbMode.SelectedIndex == idx) return;
+        _suppressModeCombo = true;
+        _cmbMode.SelectedIndex = idx;
+        _suppressModeCombo = false;
+    }
+
+    private void UpdateViewToggleStyle()
+    {
+        if (_chkView3D is null || _chkView3D.IsDisposed) return;
+        _chkView3D.BackColor = _chkView3D.Checked ? UiTheme.Accent : UiTheme.Panel;
+        _chkView3D.ForeColor = _chkView3D.Checked ? Color.Black : UiTheme.Text;
+        _chkView3D.FlatAppearance.BorderColor = _chkView3D.Checked ? UiTheme.Accent : Color.FromArgb(90, 90, 90);
     }
 
     private void UpdateUndoRedoButtons()
@@ -1872,16 +1517,6 @@ public sealed partial class MainForm : Form
         _btnRedo.Cursor = active ? Cursors.Hand : Cursors.Default;
     }
 
-    private static void MarkModeButton(Button button, bool active)
-    {
-        button.BackColor = active ? UiTheme.Active : UiTheme.Surface;
-        button.ForeColor = active ? Color.White : UiTheme.Text;
-        button.FlatAppearance.BorderColor = active ? UiTheme.Accent : UiTheme.Surface;
-        button.FlatAppearance.BorderSize = active ? 2 : 1;
-        var a = AccessibilityPolicyPlanner.ForToggle(button.Text, active);
-        button.AccessibleName = a.Name;
-        button.AccessibleDescription = a.Description;
-    }
 
     private void UpdateInfo()
     {
