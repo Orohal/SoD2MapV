@@ -55,6 +55,17 @@ public sealed class SceneCamera
         Target += up * (dy * worldPerPixel);
     }
 
+    /// <summary>Moves the camera target in camera-local axes (metres). Used by keyboard camera control.</summary>
+    public void MoveTarget(float rightMeters, float upMeters, float forwardMeters)
+    {
+        var yaw = YawDeg * MathF.PI / 180f;
+        var right = new Vector3(MathF.Cos(yaw), 0f, -MathF.Sin(yaw));
+        var forward = new Vector3(-MathF.Sin(yaw), 0f, -MathF.Cos(yaw));
+        Target += right * rightMeters;
+        Target += Vector3.UnitY * upMeters;
+        Target += forward * forwardMeters;
+    }
+
     public void Zoom(float wheelDelta)
     {
         var factor = wheelDelta > 0 ? 0.88f : 1.12f;

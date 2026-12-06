@@ -121,13 +121,21 @@ public sealed partial class MainForm : Form
                 RedoLastMove();
                 e.Handled = true;
             }
-            else if (_chkView3D.Checked && !e.Control && !e.Alt &&
+            else if (_chkView3D.Checked && !e.Control &&
                      (ActiveControl == _viewport || _viewport.ContainsFocus) &&
                      (e.KeyCode == Keys.W || e.KeyCode == Keys.A || e.KeyCode == Keys.S ||
-                      e.KeyCode == Keys.D || e.KeyCode == Keys.Z))
+                      e.KeyCode == Keys.D || e.KeyCode == Keys.Z || e.KeyCode == Keys.Y))
             {
-                var delta = NudgeMapper.Map((char)e.KeyCode, (ModifierKeys & Keys.Shift) != 0);
-                if (delta is not null) { _viewport.NudgeSelection(delta); MarkCurrentMapModified(); e.Handled = true; }
+                if (e.Alt)
+                {
+                    var cam = CameraMoveMapper.Map((char)e.KeyCode, (ModifierKeys & Keys.Shift) != 0);
+                    if (cam is not null) { _viewport.MoveCamera(cam); e.Handled = true; }
+                }
+                else
+                {
+                    var delta = NudgeMapper.Map((char)e.KeyCode, (ModifierKeys & Keys.Shift) != 0);
+                    if (delta is not null) { _viewport.NudgeSelection(delta); MarkCurrentMapModified(); e.Handled = true; }
+                }
             }
             else if (ActiveControl is not TextBox)
             {

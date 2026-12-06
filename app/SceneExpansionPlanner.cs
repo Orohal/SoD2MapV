@@ -34,7 +34,7 @@ public static class SceneExpansionPlanner
         Func<string, bool> assetReady,
         (float X, float Y, float Z) focusUe)
     {
-        if (mode == SceneBuildMode.VisibleOnly)
+        if (mode == SceneBuildMode.VisibleOnly && (selected is null || selected.Count == 0))
             return new SceneExpansionPlan(Array.Empty<SceneExpansionRequest>(), Array.Empty<SceneExpansionInstance>(), 0, 0, 0);
 
         ArgumentNullException.ThrowIfNull(source);
@@ -49,6 +49,7 @@ public static class SceneExpansionPlanner
             if (o is null) continue;
             if (!o.HasTransform || !o.HasFiniteTransform || o.Deleted) continue;
             if (!IsExpandable(o)) continue;
+            if (mode == SceneBuildMode.VisibleOnly && !selectedSet.Contains(o)) continue;
             candidates.Add(o);
         }
 

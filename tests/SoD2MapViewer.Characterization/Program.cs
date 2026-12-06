@@ -985,8 +985,10 @@ internal static class Program
         SetMapSitesPlannerChecks();
         SetMapViewPlannerChecks();
         NudgeMapperChecks();
+        CameraMoveMapperChecks();
         MeshVisibilityPlannerChecks();
         ScenePickGuardChecks();
+        ScenePickResolverChecks();
         SceneExpansionPlannerChecks();
         RegionMapPlannerChecks();
         TileWorldProjectorChecks();
@@ -1623,6 +1625,64 @@ internal static class Program
             $"ref={ScenePickGuard.CanSelect(a, SceneBuildMode.WholeMap, visible)} twin={ScenePickGuard.CanSelect(twin, SceneBuildMode.WholeMap, visible)}");
     }
 
+    private static void ScenePickResolverChecks()
+    {
+        Console.WriteLine("ScenePickResolver (pure semantics):");
+        var near = new MapObject { Name = "near" };
+        var far = new MapObject { Name = "far" };
+        var behind = new MapObject { Name = "behind" };
+
+        var pickNear = ScenePickResolver.PickBest(new[]
+        {
+            new ScenePickCandidate(far, 101f, 100f, 5f),
+            new ScenePickCandidate(near, 103f, 100f, 2f),
+        }, 100f, 100f, 14f);
+        Check("ScenePickResolver: nearest screen distance wins",
+            ReferenceEquals(pickNear, far),
+            $"picked={pickNear?.Name}");
+
+        var pickDepthTie = ScenePickResolver.PickBest(new[]
+        {
+            new ScenePickCandidate(far, 102f, 100f, 10f),
+            new ScenePickCandidate(near, 102f, 100f, 2f),
+        }, 100f, 100f, 14f);
+        Check("ScenePickResolver: tie on distance prefers closer depth (smaller ClipW)",
+            ReferenceEquals(pickDepthTie, near),
+            $"picked={pickDepthTie?.Name}");
+
+        var pickBehind = ScenePickResolver.PickBest(new[]
+        {
+            new ScenePickCandidate(behind, 100f, 100f, -1f),
+            new ScenePickCandidate(behind, 100f, 100f, 0f),
+            new ScenePickCandidate(near, 200f, 200f, 1f),
+        }, 100f, 100f, 14f);
+        Check("ScenePickResolver: behind-camera/invalid ClipW ignored",
+            pickBehind is null,
+            $"picked={pickBehind?.Name}");
+
+        var pickRadius = ScenePickResolver.PickBest(new[]
+        {
+            new ScenePickCandidate(near, 120f, 100f, 1f),
+        }, 100f, 100f, 14f);
+        Check("ScenePickResolver: outside radius returns null",
+            pickRadius is null,
+            $"picked={pickRadius?.Name}");
+
+        var pickNull = ScenePickResolver.PickBest(new ScenePickCandidate[]
+        {
+            new ScenePickCandidate(null!, 100f, 100f, 1f),
+            new ScenePickCandidate(near, 101f, 100f, 1f),
+        }, 100f, 100f, 14f);
+        Check("ScenePickResolver: null object ignored",
+            ReferenceEquals(pickNull, near),
+            $"picked={pickNull?.Name}");
+
+        var pickEmpty = ScenePickResolver.PickBest(Array.Empty<ScenePickCandidate>(), 100f, 100f, 14f);
+        Check("ScenePickResolver: empty returns null",
+            pickEmpty is null,
+            $"picked={pickEmpty?.Name}");
+    }
+
     private static void SceneExpansionPlannerChecks()
     {
         static MapObject Mk(string name, string cls, bool hasTransform = true, float x = 0, float y = 0, float z = 0, int exportIndex = 0, bool deleted = false, string componentClass = "")
@@ -1658,6 +1718,33 @@ internal static class Program
             visibleOnly.OwnersToRequest.Count == 0 && visibleOnly.Instances.Count == 0
             && visibleOnly.PendingNodes == 0 && visibleOnly.TotalOwners == 0 && visibleOnly.TotalNodes == 0,
             $"req={visibleOnly.OwnersToRequest.Count} inst={visibleOnly.Instances.Count} pending={visibleOnly.PendingNodes} owners={visibleOnly.TotalOwners} nodes={visibleOnly.TotalNodes}");
+
+        // 1b) VisibleOnly + selektierter expandierbarer Prefab -> Expansion (budgetiert)
+        var visibleOnlySelected = SceneExpansionPlanner.Build(
+            SceneBuildMode.VisibleOnly,
+            new[] { prefab },
+            new[] { prefab },
+            _ => new[] { new SceneNodeInfo("/Game/Mesh.A"), new SceneNodeInfo("/Game/Mesh.B") },
+            _ => true,
+            (0, 0, 0));
+        Check("SceneExpansion VisibleOnly + selected prefab -> expanded",
+            visibleOnlySelected.OwnersToRequest.Count == 0 && visibleOnlySelected.Instances.Count == 2
+            && visibleOnlySelected.Instances.All(i => ReferenceEquals(i.Owner, prefab))
+            && visibleOnlySelected.TotalOwners == 1 && visibleOnlySelected.TotalNodes == 2,
+            $"req={visibleOnlySelected.OwnersToRequest.Count} inst={visibleOnlySelected.Instances.Count} owners={visibleOnlySelected.TotalOwners} nodes={visibleOnlySelected.TotalNodes}");
+
+        // 1c) VisibleOnly + selected aber nicht expandierbar -> leer
+        var visibleOnlySelectedStatic = SceneExpansionPlanner.Build(
+            SceneBuildMode.VisibleOnly,
+            new[] { Mk("Sx", "StaticMeshActor") },
+            new[] { Mk("Sx", "StaticMeshActor") },
+            _ => new[] { new SceneNodeInfo("/Game/Mesh.A") },
+            _ => true,
+            (0, 0, 0));
+        Check("SceneExpansion VisibleOnly + selected non-expandable -> leer",
+            visibleOnlySelectedStatic.OwnersToRequest.Count == 0 && visibleOnlySelectedStatic.Instances.Count == 0
+            && visibleOnlySelectedStatic.TotalOwners == 0 && visibleOnlySelectedStatic.TotalNodes == 0,
+            $"req={visibleOnlySelectedStatic.OwnersToRequest.Count} inst={visibleOnlySelectedStatic.Instances.Count} owners={visibleOnlySelectedStatic.TotalOwners}");
 
         // 2) IsExpandable: PrefabActor/InstancedStaticMesh/Foliage true, StaticMeshActor false
         var instancedByClass = Mk("I1", "BP_InstancedStaticMeshActor_C");
@@ -2041,6 +2128,40 @@ internal static class Program
             && NudgeMapper.Map('w', false) == new NudgeDelta(100f, 0f, 0f)
             && NudgeMapper.Map('z', true) == new NudgeDelta(0f, 0f, -10f),
             $"X={NudgeMapper.Map('X', false)} w={NudgeMapper.Map('w', false)}");
+    }
+
+    private static void CameraMoveMapperChecks()
+    {
+        Console.WriteLine("CameraMoveMapper (pure semantics):");
+        Check("CameraMoveMapper.Map W normal -> forward +2m",
+            CameraMoveMapper.Map('W', false) == new CameraMoveDelta(0f, 0f, 2f),
+            $"got={CameraMoveMapper.Map('W', false)}");
+        Check("CameraMoveMapper.Map S normal -> back -2m",
+            CameraMoveMapper.Map('S', false) == new CameraMoveDelta(0f, 0f, -2f),
+            $"got={CameraMoveMapper.Map('S', false)}");
+        Check("CameraMoveMapper.Map A normal -> left -2m",
+            CameraMoveMapper.Map('A', false) == new CameraMoveDelta(-2f, 0f, 0f),
+            $"got={CameraMoveMapper.Map('A', false)}");
+        Check("CameraMoveMapper.Map D normal -> right +2m",
+            CameraMoveMapper.Map('D', false) == new CameraMoveDelta(2f, 0f, 0f),
+            $"got={CameraMoveMapper.Map('D', false)}");
+        Check("CameraMoveMapper.Map Z normal -> up +2m",
+            CameraMoveMapper.Map('Z', false) == new CameraMoveDelta(0f, 2f, 0f),
+            $"got={CameraMoveMapper.Map('Z', false)}");
+        Check("CameraMoveMapper.Map Y normal -> down -2m",
+            CameraMoveMapper.Map('Y', false) == new CameraMoveDelta(0f, -2f, 0f),
+            $"got={CameraMoveMapper.Map('Y', false)}");
+        Check("CameraMoveMapper.Map Shift fine step (sample)",
+            CameraMoveMapper.Map('W', true) == new CameraMoveDelta(0f, 0f, 0.5f)
+            && CameraMoveMapper.Map('A', true) == new CameraMoveDelta(-0.5f, 0f, 0f)
+            && CameraMoveMapper.Map('Z', true) == new CameraMoveDelta(0f, 0.5f, 0f)
+            && CameraMoveMapper.Map('Y', true) == new CameraMoveDelta(0f, -0.5f, 0f),
+            $"W={CameraMoveMapper.Map('W', true)} A={CameraMoveMapper.Map('A', true)} Z={CameraMoveMapper.Map('Z', true)} Y={CameraMoveMapper.Map('Y', true)}");
+        Check("CameraMoveMapper.Map unknown/null/case-insensitive",
+            CameraMoveMapper.Map('X', false) is null
+            && CameraMoveMapper.Map('w', false) == new CameraMoveDelta(0f, 0f, 2f)
+            && CameraMoveMapper.Map('y', true) == new CameraMoveDelta(0f, -0.5f, 0f),
+            $"X={CameraMoveMapper.Map('X', false)} w={CameraMoveMapper.Map('w', false)} y={CameraMoveMapper.Map('y', true)}");
     }
 
     private static void MeshVisibilityPlannerChecks()

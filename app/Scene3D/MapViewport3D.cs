@@ -237,6 +237,12 @@ public sealed class MapViewport3D : GLControl
         Invalidate();
     }
 
+    public void MoveCamera(CameraMoveDelta delta)
+    {
+        _camera.MoveTarget(delta.Right, delta.Up, delta.Forward);
+        Invalidate();
+    }
+
     public void NudgeSelection(NudgeDelta delta)
     {
         if (!_controller.EditingEnabled || _controller.Selection.Count == 0) return;
@@ -411,6 +417,15 @@ public sealed class MapViewport3D : GLControl
                     StatusChanged?.Invoke("3D pick: object is outside the 2D filter; selection unchanged.");
             }
             else _controller.ClearSelection();
+        }
+        if (e.Button == MouseButtons.Right && _rightDown && !_moved)
+        {
+            var hit = Pick(e.Location);
+            if (hit is not null && ScenePickGuard.CanSelect(hit, _sceneMode, _controller.Visible))
+            {
+                _controller.SetSelection(new[] { hit }, hit);
+                ShowPositionEditMenu(hit, e.Location);
+            }
         }
         _leftDown = false;
         _rightDown = false;
@@ -680,6 +695,105 @@ public sealed class MapViewport3D : GLControl
         catch (InvalidOperationException) { }
     }
 
+    private void ShowPositionEditMenu(MapObject obj, Point screenLocation)
+    {
+        var menu = new ContextMenuStrip();
+        var edit = new ToolStripMenuItem(L10n.T("viewport3d.editPosition", "Position bearbeiten..."));
+        edit.Click += (_, _) => BeginInvoke(new Action(() => EditObjectPosition(obj)));
+        menu.Items.Add(edit);
+        menu.Closed += (_, _) => BeginInvoke(new Action(() => { if (!menu.IsDisposed) menu.Dispose(); }));
+        menu.Show(this, screenLocation);
+    }
+
+    private void EditObjectPosition(MapObject obj)
+    {
+        if (!_controller.EditingEnabled)
+        {
+            StatusChanged?.Invoke(L10n.T("viewport3d.editDisabled", "Bearbeitung ist deaktiviert (Bearbeiten-Checkbox)."));
+            return;
+        }
+        if (obj.Deleted) return;
+
+        float oldX = obj.X, oldY = obj.Y, oldZ = obj.Z;
+        using var form = new Form
+        {
+            Text = L10n.T("viewport3d.editPositionTitle", "3D-Position bearbeiten"),
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            StartPosition = FormStartPosition.CenterParent,
+            MinimizeBox = false,
+            MaximizeBox = false,
+            ShowInTaskbar = false,
+            ClientSize = new Size(320, 190),
+        };
+
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 5, Padding = new Padding(10) };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+
+        static TextBox AddRow(TableLayoutPanel tlp, string label, float value, int row)
+        {
+            tlp.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Padding = new Padding(0, 6, 0, 0) }, 0, row);
+            var tb = new TextBox { Dock = DockStyle.Fill, Text = value.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) };
+            tlp.Controls.Add(tb, 1, row);
+            return tb;
+        }
+
+        var tbX = AddRow(layout, "X (cm)", oldX, 0);
+        var tbY = AddRow(layout, "Y (cm)", oldY, 1);
+        var tbZ = AddRow(layout, "Z (cm)", oldZ, 2);
+
+        var info = new Label
+        {
+            Text = obj.Name ?? obj.ClassName ?? "(object)",
+            AutoSize = true,
+            ForeColor = SystemColors.GrayText,
+            Dock = DockStyle.Fill,
+            Padding = new Padding(0, 6, 0, 0),
+        };
+        layout.Controls.Add(info, 0, 3);
+        layout.SetColumnSpan(info, 2);
+
+        var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, AutoSize = true };
+        var btnCancel = new Button { Text = L10n.T("dialog.cancel", "Abbrechen"), DialogResult = DialogResult.Cancel, AutoSize = true };
+        var btnOk = new Button { Text = L10n.T("dialog.ok", "OK"), DialogResult = DialogResult.OK, AutoSize = true };
+        buttons.Controls.Add(btnCancel);
+        buttons.Controls.Add(btnOk);
+        layout.Controls.Add(buttons, 0, 4);
+        layout.SetColumnSpan(buttons, 2);
+
+        form.Controls.Add(layout);
+        form.AcceptButton = btnOk;
+        form.CancelButton = btnCancel;
+
+        if (form.ShowDialog(this) != DialogResult.OK) return;
+
+        if (!float.TryParse(tbX.Text.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var newX)
+            || !float.TryParse(tbY.Text.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var newY)
+            || !float.TryParse(tbZ.Text.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var newZ))
+        {
+            StatusChanged?.Invoke(L10n.T("viewport3d.invalidPosition", "Ungültige Position (Zahl erwartet)."));
+            return;
+        }
+        if (!float.IsFinite(newX) || !float.IsFinite(newY) || !float.IsFinite(newZ))
+        {
+            StatusChanged?.Invoke(L10n.T("viewport3d.invalidPosition", "Ungültige Position (Zahl erwartet)."));
+            return;
+        }
+        if (newX == oldX && newY == oldY && newZ == oldZ) return;
+
+        var session = _controller.BeginTransform(new[] { obj });
+        if (session is null) return;
+        session.Preview(o => { o.X = newX; o.Y = newY; o.Z = newZ; });
+        var detail = $"{obj.Name}  pos ({oldX:0.##},{oldY:0.##},{oldZ:0.##}) -> ({newX:0.##},{newY:0.##},{newZ:0.##}) cm";
+        var result = session.Commit("move", detail);
+        if (result != null)
+        {
+            _controller.SetSelection(new[] { obj }, obj);
+            StatusChanged?.Invoke($"{result.Kind}: {result.Detail}");
+            Invalidate();
+        }
+    }
+
     private MapObject? Pick(Point screen)
     {
         if (_glReady && _instances.Count > 0)
@@ -695,24 +809,16 @@ public sealed class MapViewport3D : GLControl
         if (_pickPoints.Count == 0) return null;
         var aspect = Math.Max(1, ClientSize.Width) / (float)Math.Max(1, ClientSize.Height);
         var vp = _camera.ViewProjection(aspect);
-        MapObject? best = null;
-        var bestDistance = 14f * 14f;
+        var candidates = new List<ScenePickCandidate>(_pickPoints.Count);
         foreach (var point in _pickPoints)
         {
             var clip = SceneCamera.Project(point.Position, vp);
-            if (MathF.Abs(clip.W) < 1e-6f) continue;
+            if (clip.W <= 1e-6f) continue;
             var sx = (clip.X / clip.W + 1f) * 0.5f * ClientSize.Width;
             var sy = (1f - clip.Y / clip.W) * 0.5f * ClientSize.Height;
-            var dx = sx - screen.X;
-            var dy = sy - screen.Y;
-            var d = dx * dx + dy * dy;
-            if (d < bestDistance)
-            {
-                bestDistance = d;
-                best = point.Object;
-            }
+            candidates.Add(new ScenePickCandidate(point.Object, sx, sy, clip.W));
         }
-        return best;
+        return ScenePickResolver.PickBest(candidates, screen.X, screen.Y, 14f);
     }
 
     private void RebuildScene()
