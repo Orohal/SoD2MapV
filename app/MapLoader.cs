@@ -95,11 +95,15 @@ public sealed class MapLoader : IDisposable
     /// large maps). This is an accepted trade-off: UmapPatcher does byte-level surgery
     /// with random access; a stream-based redesign would be needed to avoid it.
     /// </summary>
-    public byte[] ReadMapBytes(string mapPath)
+    public byte[] ReadMapBytes(string mapPath) => ReadMapBytes(Provider, mapPath);
+
+    /// <summary>Static core of <see cref="ReadMapBytes"/>: also used by the header read in
+    /// <see cref="ParseMap"/> when the package was loaded without a byte image.</summary>
+    private static byte[] ReadMapBytes(DefaultFileProvider provider, string mapPath)
     {
-        if (Provider[mapPath] is FPakEntry pe && Lz4Linked.NeedsLinkedDecode(pe))
-            return Lz4Linked.Decode(Provider, pe);
-        var f = Provider[mapPath];
+        if (provider[mapPath] is FPakEntry pe && Lz4Linked.NeedsLinkedDecode(pe))
+            return Lz4Linked.Decode(provider, pe);
+        var f = provider[mapPath];
         using var ar = f.CreateReader();
         return ar.ReadBytes((int)f.Size);
     }
@@ -266,7 +270,7 @@ public sealed class MapLoader : IDisposable
 
             model.LoadMs = sw.ElapsedMilliseconds;
             ct.ThrowIfCancellationRequested();
-            ReadWorldTileOffset(mapPath, pkgData, provider.Versions, model);
+            ReadWorldTileOffset(provider, mapPath, pkgData, provider.Versions, model);
             return model;
     }
 
@@ -275,9 +279,19 @@ public sealed class MapLoader : IDisposable
     /// store their actors with tile-local transforms; the true world position = local + this offset.
     /// Location comes from the saved WorldTileInfoDataOffset (verified byte-exact against
     /// faustite_x2_y3 = (49600, -99200)). Best-effort: never fails the map parse.
+    /// A missing byte image (<paramref name="data"/> null, e.g. an uncompressed pak entry or the
+    /// same .umap shipped by several paks where TrySavePackage fails) is re-read from the pak:
+    /// otherwise the offset is silently lost and objects stay tile-local while the background
+    /// map and player marker are drawn in world coordinates.
     /// </summary>
-    private static void ReadWorldTileOffset(string name, byte[]? data, VersionContainer vc, MapModel model)
+    private static void ReadWorldTileOffset(
+        DefaultFileProvider provider, string name, byte[]? data, VersionContainer vc, MapModel model)
     {
+        if (data == null)
+        {
+            try { data = ReadMapBytes(provider, name); }
+            catch { return; }
+        }
         if (TryReadWorldTileOffset(name, data, vc, out var x, out var y))
         {
             model.WorldTileOffsetX = x;
