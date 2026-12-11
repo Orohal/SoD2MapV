@@ -18,7 +18,7 @@ Details: [Features](#features) · [Repo-Status / Versionshistorie](#repo-status-
 
 > **Seitenprojekt:** Das DX11-In-Game-Koordinaten-Overlay ([Orohal/SoD2InGameOverlay](https://github.com/Orohal/SoD2InGameOverlay)) ist ein eigenes Repository und nicht mehr Teil dieses Repos. Die Kompass-Logik ist dort und hier bewusst dupliziert (P22).
 
-![Beschreibung des Bildes](https://github.com/Orohal/SoD2MapV/blob/main/nexus/sod2MY.jpg)
+![Beschreibung des Bildes](https://github.com/Orohal/SoD2MapV/blob/main/nexus/neuest.JPG)
 ## Features
 
 - **890 Karten** aus allen 35 PAKs, fehlerfrei lesbar (eigener LZ4-Linked-Blocks-Decoder)
