@@ -477,7 +477,19 @@ public sealed class OpenTkSceneRenderer : IDisposable
         }
 
         DrawMarkers(fallbackMarkers);
-        DrawMarkers(playerMarkers);
+
+        // Player marker is a thin line symbol (ground ring + pin + diamond), drawn last
+        // without depth testing so it stays visible without occluding the scene like a cube.
+        if (playerMarkers.Count > 0)
+        {
+            var playerLines = new List<float>(playerMarkers.Count * 64 * 6);
+            var radius = Math.Clamp(camera.Distance * 0.012f, 0.7f, 3f);
+            foreach (var m in playerMarkers)
+                AppendPlayerMarker(playerLines, m, radius);
+            GL.Disable(EnableCap.DepthTest);
+            DrawLines(playerLines, vp);
+            GL.Enable(EnableCap.DepthTest);
+        }
 
         GL.BindVertexArray(0);
         GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
@@ -526,8 +538,8 @@ public sealed class OpenTkSceneRenderer : IDisposable
         GL.ReadPixels(Math.Clamp(x, 0, width - 1), height - 1 - Math.Clamp(y, 0, height - 1),
             1, 1, PixelFormat.Rgba, PixelType.UnsignedByte, pixel);
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
-        var encoded = pixel[0] | (pixel[1] << 8) | (pixel[2] << 16);
-        return encoded > 0 ? encoded - 1 : 0;
+        // Pick IDs are 1-based (0 = background); decode must not shift them.
+        return PickIdCodec.Decode(pixel[0], pixel[1], pixel[2]);
     }
 
     private void EnsurePickTarget(int width, int height)
@@ -705,6 +717,59 @@ public sealed class OpenTkSceneRenderer : IDisposable
         AddLine(lines, origin, origin + new Vector3(spacing * 2f, 0f, 0f), new Vector3(0.95f, 0.30f, 0.30f));
         AddLine(lines, origin, origin + new Vector3(0f, spacing * 2f, 0f), new Vector3(0.35f, 0.65f, 1f));
         AddLine(lines, origin, origin + new Vector3(0f, 0f, spacing * 2f), new Vector3(0.35f, 0.90f, 0.45f));
+    }
+
+    private void DrawLines(List<float> lines, Matrix4 vp)
+    {
+        if (lines.Count == 0) return;
+        GL.UseProgram(_lineProgram);
+        GL.UniformMatrix4(_lineVpLocation, true, ref vp);
+        GL.BindVertexArray(_lineVao);
+        GL.BindBuffer(BufferTarget.ArrayBuffer, _lineVbo);
+        GL.BufferData(BufferTarget.ArrayBuffer, lines.Count * sizeof(float), lines.ToArray(), BufferUsageHint.DynamicDraw);
+        GL.DrawArrays(PrimitiveType.Lines, 0, lines.Count / 6);
+    }
+
+    /// <summary>Ground ring, centre cross, vertical pin and a small octahedron (diamond) head.</summary>
+    private static void AppendPlayerMarker(List<float> lines, RenderMarker m, float radius)
+    {
+        var c = m.Position;
+        var color = m.Color;
+        const int segments = 28;
+        for (var i = 0; i < segments; i++)
+        {
+            var a0 = i * (MathF.PI * 2f / segments);
+            var a1 = (i + 1) * (MathF.PI * 2f / segments);
+            AddLine(lines,
+                c + new Vector3(MathF.Cos(a0) * radius, 0f, MathF.Sin(a0) * radius),
+                c + new Vector3(MathF.Cos(a1) * radius, 0f, MathF.Sin(a1) * radius),
+                color);
+        }
+        // Centre cross on the ground.
+        AddLine(lines, c + new Vector3(-radius * 0.45f, 0f, 0f), c + new Vector3(radius * 0.45f, 0f, 0f), color);
+        AddLine(lines, c + new Vector3(0f, 0f, -radius * 0.45f), c + new Vector3(0f, 0f, radius * 0.45f), color);
+
+        // Pin up to the diamond head.
+        var headCenter = c + new Vector3(0f, radius * 2.2f, 0f);
+        AddLine(lines, c + new Vector3(0f, 0.05f, 0f), headCenter, color);
+
+        // Octahedron head: top/bottom apices plus an equator square (12 edges).
+        var s = Math.Max(0.18f, radius * 0.35f);
+        var top = headCenter + new Vector3(0f, s, 0f);
+        var bottom = headCenter - new Vector3(0f, s, 0f);
+        var px = headCenter + new Vector3(s, 0f, 0f);
+        var nx = headCenter - new Vector3(s, 0f, 0f);
+        var pz = headCenter + new Vector3(0f, 0f, s);
+        var nz = headCenter - new Vector3(0f, 0f, s);
+        foreach (var eq in new[] { px, pz, nx, nz })
+        {
+            AddLine(lines, top, eq, color);
+            AddLine(lines, bottom, eq, color);
+        }
+        AddLine(lines, px, pz, color);
+        AddLine(lines, pz, nx, color);
+        AddLine(lines, nx, nz, color);
+        AddLine(lines, nz, px, color);
     }
 
     private static void AddLine(List<float> target, Vector3 a, Vector3 b, Vector3 color)

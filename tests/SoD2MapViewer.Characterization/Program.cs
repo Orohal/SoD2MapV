@@ -1045,6 +1045,7 @@ internal static class Program
         MeshVisibilityPlannerChecks();
         ScenePickGuardChecks();
         ScenePickResolverChecks();
+        PickIdCodecChecks();
         SceneExpansionPlannerChecks();
         RegionMapPlannerChecks();
         TileWorldProjectorChecks();
@@ -1737,6 +1738,59 @@ internal static class Program
         Check("ScenePickResolver: empty returns null",
             pickEmpty is null,
             $"picked={pickEmpty?.Name}");
+
+        // World-distance cap: 10 px at ClipW 4700 (WholeMap fit) is ~77 m -> rejected at 3 m cap.
+        const float tanHalfFov = 0.57735027f; // tan(30 deg), FOV 60 deg
+        var pickFarWorld = ScenePickResolver.PickBest(new[]
+        {
+            new ScenePickCandidate(far, 110f, 100f, 4700f),
+        }, 100f, 100f, 14f, 700f, tanHalfFov, 3f);
+        Check("ScenePickResolver: world cap rejects far-depth candidate within px radius",
+            pickFarWorld is null,
+            $"picked={pickFarWorld?.Name}");
+
+        // Same screen distance close-up (ClipW 50 -> ~0.8 m) stays pickable.
+        var pickNearWorld = ScenePickResolver.PickBest(new[]
+        {
+            new ScenePickCandidate(near, 110f, 100f, 50f),
+        }, 100f, 100f, 14f, 700f, tanHalfFov, 3f);
+        Check("ScenePickResolver: world cap allows close-depth candidate",
+            ReferenceEquals(pickNearWorld, near),
+            $"picked={pickNearWorld?.Name}");
+
+        // Exact hit (0 px) is 0 m at any depth.
+        var pickExactWorld = ScenePickResolver.PickBest(new[]
+        {
+            new ScenePickCandidate(far, 100f, 100f, 4700f),
+        }, 100f, 100f, 14f, 700f, tanHalfFov, 3f);
+        Check("ScenePickResolver: world cap allows exact-origin hit at any depth",
+            ReferenceEquals(pickExactWorld, far),
+            $"picked={pickExactWorld?.Name}");
+    }
+
+    private static void PickIdCodecChecks()
+    {
+        Console.WriteLine("PickIdCodec (pure semantics):");
+
+        // Regression: IDs are 1-based; decode must return the encoded ID unchanged (no -1).
+        var b1 = PickIdCodec.ToBytes(1);
+        Check("PickIdCodec: id 1 round-trips unchanged",
+            b1 == ((byte)1, (byte)0, (byte)0) && PickIdCodec.Decode(b1.R, b1.G, b1.B) == 1,
+            $"bytes={b1} decoded={PickIdCodec.Decode(b1.R, b1.G, b1.B)}");
+
+        var b255 = PickIdCodec.ToBytes(255);
+        var b256 = PickIdCodec.ToBytes(256);
+        var bMax = PickIdCodec.ToBytes(PickIdCodec.MaxId);
+        Check("PickIdCodec: byte boundaries and 24-bit max round-trip",
+            b255 == ((byte)255, (byte)0, (byte)0) && PickIdCodec.Decode(b255.R, b255.G, b255.B) == 255
+            && b256 == ((byte)0, (byte)1, (byte)0) && PickIdCodec.Decode(b256.R, b256.G, b256.B) == 256
+            && bMax == ((byte)255, (byte)255, (byte)255) && PickIdCodec.Decode(bMax.R, bMax.G, bMax.B) == PickIdCodec.MaxId,
+            $"255={b255} 256={b256} max={bMax}");
+
+        var b0 = PickIdCodec.ToBytes(0);
+        Check("PickIdCodec: 0 stays background",
+            b0 == ((byte)0, (byte)0, (byte)0) && PickIdCodec.Decode(b0.R, b0.G, b0.B) == 0,
+            $"bytes={b0} decoded={PickIdCodec.Decode(b0.R, b0.G, b0.B)}");
     }
 
     private static void SceneExpansionPlannerChecks()

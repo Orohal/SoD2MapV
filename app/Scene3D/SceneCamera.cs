@@ -13,6 +13,9 @@ public sealed class SceneCamera
 {
     private const float Fov = MathF.PI / 3f;
 
+    /// <summary>Tangent of half the vertical field of view (for meters-per-pixel at a depth).</summary>
+    public static float TanHalfFov => MathF.Tan(Fov * 0.5f);
+
     public Vector3 Target { get; private set; } = Vector3.Zero;
     public float YawDeg { get; private set; } = 35f;
     public float PitchDeg { get; private set; } = 45f;

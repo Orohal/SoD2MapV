@@ -824,7 +824,10 @@ public sealed class MapViewport3D : GLControl
             var sy = (1f - clip.Y / clip.W) * 0.5f * ClientSize.Height;
             candidates.Add(new ScenePickCandidate(point.Object, sx, sy, clip.W));
         }
-        return ScenePickResolver.PickBest(candidates, screen.X, screen.Y, 14f);
+        // Fallback candidates are object origins, not mesh surfaces: additionally cap the
+        // world distance of the click ray at 3 m so distant origins (WholeMap fit) are not picked.
+        return ScenePickResolver.PickBest(candidates, screen.X, screen.Y, 14f,
+            Math.Max(1, ClientSize.Height), SceneCamera.TanHalfFov, 3f);
     }
 
     private void RebuildScene()
@@ -834,6 +837,7 @@ public sealed class MapViewport3D : GLControl
         _instances.Clear();
         _pickPoints.Clear();
         _pickIdOwners.Clear();
+        _nextPickId = 0;
         UpdateGrid();
         var policy = _sceneMode == SceneBuildMode.WholeMap
             ? new SceneBuildPolicy(false)
