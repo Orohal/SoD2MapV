@@ -43,7 +43,10 @@ public static class SceneExpansionPlanner
         Func<string, bool> assetReady,
         (float X, float Y, float Z) focusUe)
     {
-        if (mode == SceneBuildMode.VisibleOnly && (selected is null || selected.Count == 0))
+        // VisibleOnly without a selection stays empty, except for landscape: terrain is always
+        // expanded, independent of selection, object-list filter and owner budget.
+        if (mode == SceneBuildMode.VisibleOnly && (selected is null || selected.Count == 0)
+            && !ContainsLandscape(source))
             return new SceneExpansionPlan(Array.Empty<SceneExpansionRequest>(), Array.Empty<SceneExpansionInstance>(), 0, 0, 0);
 
         ArgumentNullException.ThrowIfNull(source);
@@ -58,12 +61,17 @@ public static class SceneExpansionPlanner
             if (o is null) continue;
             if (!o.HasTransform || !o.HasFiniteTransform || o.Deleted) continue;
             if (!IsExpandable(o)) continue;
-            if (mode == SceneBuildMode.VisibleOnly && !selectedSet.Contains(o)) continue;
+            if (mode == SceneBuildMode.VisibleOnly && !selectedSet.Contains(o) && !IsLandscape(o)) continue;
             candidates.Add(o);
         }
 
         candidates.Sort((a, b) =>
         {
+            // Landscape first: it carries no owner budget and should always be requested.
+            bool la = IsLandscape(a);
+            bool lb = IsLandscape(b);
+            if (la != lb) return la ? -1 : 1;
+
             bool sa = selectedSet.Contains(a);
             bool sb = selectedSet.Contains(b);
             if (sa != sb) return sa ? -1 : 1;
@@ -83,11 +91,19 @@ public static class SceneExpansionPlanner
         var instances = new List<SceneExpansionInstance>();
         int pendingNodes = 0;
         int totalNodes = 0;
-        int ownerBudget = Math.Min(MaxOwnersPerRebuild, candidates.Count);
+        int ownerCount = 0;
 
-        for (int i = 0; i < ownerBudget; i++)
+        // Landscape owners are processed first (sort order) and do not consume the owner
+        // budget; the node cap still applies globally.
+        for (int i = 0; i < candidates.Count; i++)
         {
             var owner = candidates[i];
+            if (!IsLandscape(owner))
+            {
+                if (ownerCount >= MaxOwnersPerRebuild) break;
+                ownerCount++;
+            }
+
             var nodes = cachedScene(owner);
             if (nodes is null)
             {
@@ -107,6 +123,14 @@ public static class SceneExpansionPlanner
         }
 
         return new SceneExpansionPlan(ownersToRequest, instances, pendingNodes, candidates.Count, totalNodes);
+    }
+
+    private static bool ContainsLandscape(IReadOnlyList<MapObject>? source)
+    {
+        if (source is null) return false;
+        foreach (var o in source)
+            if (o is not null && IsLandscape(o)) return true;
+        return false;
     }
 
     private static float DistSq(MapObject o, (float X, float Y, float Z) focusUe)

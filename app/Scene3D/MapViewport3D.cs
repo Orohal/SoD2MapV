@@ -880,9 +880,32 @@ public sealed class MapViewport3D : GLControl
                 _fallbackMarkers.Add(marker);
         }
 
-        IReadOnlyList<MapObject> planSource = _sceneMode == SceneBuildMode.WholeMap
-            ? (IReadOnlyList<MapObject>?)_controller.Model?.Objects ?? Array.Empty<MapObject>()
-            : _controller.Visible;
+        // WholeMap expands from the full tile model. VisibleOnly normally expands from the
+        // filtered visible list, but the object-list filter may hide a LandscapeProxy; landscape
+        // must always be found, so the model's landscape owners are merged in (deduped).
+        IReadOnlyList<MapObject> planSource;
+        if (_sceneMode == SceneBuildMode.WholeMap)
+        {
+            planSource = (IReadOnlyList<MapObject>?)_controller.Model?.Objects ?? Array.Empty<MapObject>();
+        }
+        else
+        {
+            var visible = _controller.Visible;
+            var objects = _controller.Model?.Objects;
+            if (objects is null || objects.Count == 0)
+            {
+                planSource = visible;
+            }
+            else
+            {
+                var seen = new HashSet<MapObject>(visible, ReferenceEqualityComparer.Instance);
+                var merged = new List<MapObject>(visible);
+                foreach (var o in objects)
+                    if (o is not null && SceneExpansionPlanner.IsLandscape(o) && seen.Add(o))
+                        merged.Add(o);
+                planSource = merged;
+            }
+        }
         var focus = (_camera.Target.X * 100f, -_camera.Target.Z * 100f, _camera.Target.Y * 100f);
         var expansion = SceneExpansionPlanner.Build(
             _sceneMode,

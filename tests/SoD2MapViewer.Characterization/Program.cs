@@ -1890,6 +1890,51 @@ internal static class Program
             && landscapePlan.TotalOwners == 1 && landscapePlan.Instances.Count == 0,
             $"req={landscapePlan.OwnersToRequest.Count} owners={landscapePlan.TotalOwners}");
 
+        // 2c) VisibleOnly ohne Auswahl + Landscape -> Landscape wird trotzdem expandiert
+        var landscapeVisibleOnly = SceneExpansionPlanner.Build(
+            SceneBuildMode.VisibleOnly,
+            new[] { landscape, prefab },
+            Array.Empty<MapObject>(),
+            o => ReferenceEquals(o, landscape) ? new[] { new SceneNodeInfo("/Game/Landscape.L") } : null,
+            _ => true,
+            (0, 0, 0));
+        Check("SceneExpansion VisibleOnly ohne Auswahl + Landscape -> Landscape expandiert",
+            landscapeVisibleOnly.OwnersToRequest.Count == 0 && landscapeVisibleOnly.Instances.Count == 1
+            && ReferenceEquals(landscapeVisibleOnly.Instances[0].Owner, landscape)
+            && landscapeVisibleOnly.TotalOwners == 1,
+            $"req={landscapeVisibleOnly.OwnersToRequest.Count} inst={landscapeVisibleOnly.Instances.Count} owners={landscapeVisibleOnly.TotalOwners}");
+
+        var landscapeVisibleOnlyUncached = SceneExpansionPlanner.Build(
+            SceneBuildMode.VisibleOnly,
+            new[] { landscape },
+            Array.Empty<MapObject>(),
+            _ => null,
+            _ => false,
+            (0, 0, 0));
+        Check("SceneExpansion VisibleOnly ohne Auswahl + Landscape uncached -> Owner angefragt",
+            landscapeVisibleOnlyUncached.OwnersToRequest.Count == 1
+            && ReferenceEquals(landscapeVisibleOnlyUncached.OwnersToRequest[0].Owner, landscape),
+            $"req={landscapeVisibleOnlyUncached.OwnersToRequest.Count}");
+
+        // 2d) Landscape reserviert Owner-Budget: 13 nähere Prefabs -> 12 Prefabs + Landscape, Landscape zuerst
+        var nearPrefabs = Enumerable.Range(0, 13)
+            .Select(i => Mk($"Near{i}", "PrefabActor_C", x: i + 1, exportIndex: i))
+            .ToArray();
+        var farLandscape = Mk("LandscapeProxyFar", "LandscapeStreamingProxy", x: 100000, exportIndex: 99);
+        var landscapeBudget = SceneExpansionPlanner.Build(
+            SceneBuildMode.WholeMap,
+            nearPrefabs.Append(farLandscape).ToArray(),
+            Array.Empty<MapObject>(),
+            _ => null,
+            _ => false,
+            (0, 0, 0));
+        Check("SceneExpansion Landscape zuerst + ohne Owner-Budget (13 Prefabs -> 12 + Landscape)",
+            landscapeBudget.OwnersToRequest.Count == 13
+            && ReferenceEquals(landscapeBudget.OwnersToRequest[0].Owner, farLandscape)
+            && landscapeBudget.OwnersToRequest.Skip(1).Count(r => r.Owner.ClassName == "PrefabActor_C") == 12
+            && landscapeBudget.TotalOwners == 14,
+            $"req={landscapeBudget.OwnersToRequest.Count} first={(landscapeBudget.OwnersToRequest.Count > 0 ? landscapeBudget.OwnersToRequest[0].Owner.Name : "<none>")} totalOwners={landscapeBudget.TotalOwners}");
+
         // 3) WholeMap, kein gecachter Scene -> OwnersToRequest enthält Owner
         var noCache = SceneExpansionPlanner.Build(
             SceneBuildMode.WholeMap,
