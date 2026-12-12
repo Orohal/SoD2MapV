@@ -29,7 +29,8 @@ public readonly record struct RenderVertex(
     Vector3 Normal,
     Vector4 Tangent,
     Vector2 Uv,
-    Vector4 Color);
+    Vector4 Color,
+    Vector4 Weights);
 
 public readonly record struct RenderSection(int FirstIndex, int IndexCount, int MaterialIndex);
 
@@ -38,13 +39,24 @@ public sealed class RenderMaterial
     public Vector4 BaseColor = new(0.75f, 0.75f, 0.75f, 1f);
     public RenderTextureAsset? BaseTexture;
     public bool TwoSided;
+    /// <summary>Blend the four <see cref="LayerTextures"/> by the vertex weights (landscape).</summary>
+    public bool LayerBlend;
+    public RenderTextureAsset?[] LayerTextures = Array.Empty<RenderTextureAsset?>();
 }
 
 public sealed class RenderTextureAsset
 {
+    /// <summary>Stable identity for renderer-side texture dedupe (package + object name).</summary>
+    public string Key = "";
     public int Width;
     public int Height;
     public byte[] Rgba = Array.Empty<byte>();
+    /// <summary>Source texture is sRGB (UTexture.SRGB) - upload as Srgb8Alpha8.</summary>
+    public bool Srgb = true;
+    /// <summary>The source texture had a mip chain; the renderer generates it with
+    /// GenerateMipmap after uploading the base level.</summary>
+    public bool HasMips;
+    public long ApproxBytes;
 }
 
 /// <summary>One actor instance of an extracted mesh in the current scene.</summary>
@@ -55,7 +67,9 @@ public sealed class RenderSceneAsset
 {
     public MapObject Owner = null!;
     public RenderSceneNode[] Nodes = Array.Empty<RenderSceneNode>();
-    public RenderMeshAsset? GeneratedMesh;
+    /// <summary>Meshes generated from the owner's components (landscape terrain). Their keys
+    /// also appear as <see cref="Nodes"/> entries and must not be requested as static meshes.</summary>
+    public RenderMeshAsset[] GeneratedMeshes = Array.Empty<RenderMeshAsset>();
     internal int Generation;
 }
 

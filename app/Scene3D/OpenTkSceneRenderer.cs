@@ -68,12 +68,15 @@ public sealed class OpenTkSceneRenderer : IDisposable
         layout(location = 5) in mat4 aModel;
         layout(location = 9) in vec3 aTint;
         layout(location = 10) in float aSelected;
+        layout(location = 12) in vec4 aWeights;
         uniform mat4 uViewProjection;
         out vec3 vNormal;
         out vec2 vUv;
         out vec4 vColor;
         out vec3 vTint;
         out float vSelected;
+        out vec4 vWeights;
+        out vec3 vWorldPos;
         void main()
         {
             vec4 world = vec4(aPosition, 1.0) * aModel;
@@ -87,6 +90,8 @@ public sealed class OpenTkSceneRenderer : IDisposable
             vColor = aColor;
             vTint = aTint;
             vSelected = aSelected;
+            vWeights = aWeights;
+            vWorldPos = world.xyz;
         }
         """;
 
@@ -97,18 +102,53 @@ public sealed class OpenTkSceneRenderer : IDisposable
         in vec4 vColor;
         in vec3 vTint;
         in float vSelected;
+        in vec4 vWeights;
+        in vec3 vWorldPos;
         uniform sampler2D uBaseTexture;
         uniform bool uHasTexture;
         uniform vec4 uBaseColor;
+        uniform bool uLayerBlend;
+        uniform sampler2D uLayer0;
+        uniform sampler2D uLayer1;
+        uniform sampler2D uLayer2;
+        uniform sampler2D uLayer3;
+        uniform float uLayerUvScale;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
+        uniform vec3 uSkyColor;
+        uniform vec3 uGroundColor;
+        uniform float uExposure;
         layout(location = 0) out vec4 fragColor;
         void main()
         {
-            vec4 texel = uHasTexture ? texture(uBaseTexture, vUv) : vec4(1.0);
-            vec4 color = uBaseColor * texel * vColor;
-            float light = 0.38 + 0.62 * max(dot(normalize(vNormal), normalize(vec3(-0.4, -1.0, -0.6))), 0.0);
-            color.rgb *= light * vTint;
-            color.rgb = mix(color.rgb, vec3(1.0, 0.78, 0.47), vSelected * 0.38);
-            fragColor = vec4(color.rgb, 1.0);
+            vec3 albedo;
+            if (uLayerBlend)
+            {
+                // Terrain layers tile in world XZ; weights come from the landscape weightmaps.
+                vec2 uv = vWorldPos.xz * uLayerUvScale;
+                vec4 w = vWeights;
+                float inv = 1.0 / max(w.x + w.y + w.z + w.w, 1e-4);
+                vec3 blended = texture(uLayer0, uv).rgb * w.x
+                             + texture(uLayer1, uv).rgb * w.y
+                             + texture(uLayer2, uv).rgb * w.z
+                             + texture(uLayer3, uv).rgb * w.w;
+                albedo = blended * inv;
+            }
+            else
+            {
+                vec4 texel = uHasTexture ? texture(uBaseTexture, vUv) : vec4(1.0);
+                albedo = (uBaseColor * texel * vColor).rgb;
+            }
+            vec3 n = normalize(vNormal);
+            vec3 hemisphere = mix(uGroundColor, uSkyColor, 0.5 + 0.5 * n.y);
+            float sun = max(dot(n, -uSunDir), 0.0);
+            vec3 light = hemisphere + uSunColor * sun;
+            vec3 color = albedo * light * uExposure * vTint;
+            color = mix(color, vec3(1.0, 0.78, 0.47), vSelected * 0.38);
+            // Manual gamma: the default framebuffer is not sRGB, so do not enable
+            // FramebufferSrgb (that would apply the conversion twice).
+            color = pow(max(color, vec3(0.0)), vec3(1.0 / 2.2));
+            fragColor = vec4(color, 1.0);
         }
         """;
 
@@ -136,11 +176,16 @@ public sealed class OpenTkSceneRenderer : IDisposable
 
     private sealed class GpuMeshAsset : IDisposable
     {
+        public OpenTkSceneRenderer Owner = null!;
         public int Vao;
         public int Vbo;
         public int Ebo;
         public int InstanceVbo;
         public int[] Textures = Array.Empty<int>();
+        /// <summary>Four layer texture ids per material (landscape blend).</summary>
+        public int[][] LayerTextures = Array.Empty<int[]>();
+        /// <summary>Texture cache keys acquired by this asset (released on dispose).</summary>
+        public string[] TextureKeys = Array.Empty<string>();
         public RenderMeshLod Lod = null!;
         public RenderMaterial[] Materials = Array.Empty<RenderMaterial>();
         public Vector3 BoundsMin;
@@ -153,8 +198,8 @@ public sealed class OpenTkSceneRenderer : IDisposable
             GL.DeleteBuffer(Ebo);
             GL.DeleteBuffer(InstanceVbo);
             GL.DeleteVertexArray(Vao);
-            foreach (var texture in Textures)
-                if (texture != 0) GL.DeleteTexture(texture);
+            Owner?.ReleaseTextures(TextureKeys);
+            TextureKeys = Array.Empty<string>();
         }
     }
 
@@ -179,11 +224,32 @@ public sealed class OpenTkSceneRenderer : IDisposable
     private int _pickVpLocation = -1;
     private int _meshBaseColorLocation = -1;
     private int _meshHasTextureLocation = -1;
+    private int _meshBaseTextureLocation = -1;
+    private int _meshLayerBlendLocation = -1;
+    private readonly int[] _meshLayerLocations = { -1, -1, -1, -1 };
+    private int _meshLayerUvScaleLocation = -1;
+    private int _meshSunDirLocation = -1;
+    private int _meshSunColorLocation = -1;
+    private int _meshSkyColorLocation = -1;
+    private int _meshGroundColorLocation = -1;
+    private int _meshExposureLocation = -1;
+    private int _whiteTexture;
+    private readonly Dictionary<string, (int Id, int Refs)> _textureCache = new(StringComparer.Ordinal);
     private readonly Dictionary<string, GpuMeshAsset> _assets = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _assetOrder = new();
     private long _gpuBytes;
     private bool _initialized;
     private const long MaxGpuBytes = 768L * 1024L * 1024L;
+
+    // Daylight defaults for the 3D preview (all meshes share them).
+    private static readonly Vector3 SunDir = Vector3.Normalize(new Vector3(-0.35f, -0.85f, -0.40f));
+    private static readonly Vector3 SunColor = new Vector3(1.0f, 0.94f, 0.82f) * 1.1f;
+    private static readonly Vector3 SkyColor = new(0.42f, 0.55f, 0.75f);
+    private static readonly Vector3 GroundColor = new(0.22f, 0.20f, 0.16f);
+    private const float Exposure = 1.0f;
+    // Landscape layer textures repeat every 8 m of world space: a 64² preview texture then
+    // covers ~12.5 cm per texel, which reads well at typical 3D camera distances.
+    private const float LandscapeUvScale = 1f / 8f;
 
     public event Action<string>? AssetEvicted;
     public int VisibleInstanceCount { get; private set; }
@@ -203,6 +269,18 @@ public sealed class OpenTkSceneRenderer : IDisposable
         _pickVpLocation = GL.GetUniformLocation(_pickProgram, "uViewProjection");
         _meshBaseColorLocation = GL.GetUniformLocation(_meshProgram, "uBaseColor");
         _meshHasTextureLocation = GL.GetUniformLocation(_meshProgram, "uHasTexture");
+        _meshBaseTextureLocation = GL.GetUniformLocation(_meshProgram, "uBaseTexture");
+        _meshLayerBlendLocation = GL.GetUniformLocation(_meshProgram, "uLayerBlend");
+        for (var i = 0; i < _meshLayerLocations.Length; i++)
+            _meshLayerLocations[i] = GL.GetUniformLocation(_meshProgram, $"uLayer{i}");
+        _meshLayerUvScaleLocation = GL.GetUniformLocation(_meshProgram, "uLayerUvScale");
+        _meshSunDirLocation = GL.GetUniformLocation(_meshProgram, "uSunDir");
+        _meshSunColorLocation = GL.GetUniformLocation(_meshProgram, "uSunColor");
+        _meshSkyColorLocation = GL.GetUniformLocation(_meshProgram, "uSkyColor");
+        _meshGroundColorLocation = GL.GetUniformLocation(_meshProgram, "uGroundColor");
+        _meshExposureLocation = GL.GetUniformLocation(_meshProgram, "uExposure");
+
+        _whiteTexture = CreateWhiteTexture();
 
         var cube = BuildCube();
         _cubeVao = GL.GenVertexArray();
@@ -285,19 +363,33 @@ public sealed class OpenTkSceneRenderer : IDisposable
             _gpuBytes -= old.ApproxGpuBytes;
         }
         GpuMeshAsset? gpu = null;
+        var acquiredTextures = new List<string>();
         try
         {
         var lod = asset.Lods.FirstOrDefault() ?? throw new InvalidOperationException("mesh has no LOD");
         var vertices = BuildVertexData(lod.Vertices);
         gpu = new GpuMeshAsset
         {
+            Owner = this,
             Lod = lod,
             Materials = asset.Materials,
             BoundsMin = new Vector3(asset.BoundsMin.X, asset.BoundsMin.Y, asset.BoundsMin.Z),
             BoundsMax = new Vector3(asset.BoundsMax.X, asset.BoundsMax.Y, asset.BoundsMax.Z),
-            Textures = asset.Materials.Select(m => UploadTexture(m.BaseTexture)).ToArray(),
             ApproxGpuBytes = asset.ApproxBytes,
         };
+        gpu.Textures = asset.Materials.Select(m => AcquireTexture(m.BaseTexture, acquiredTextures)).ToArray();
+        gpu.LayerTextures = asset.Materials.Select(m =>
+        {
+            var layers = new int[LandscapeLayerPlanner.MaxLayers];
+            for (var i = 0; i < layers.Length; i++)
+                layers[i] = m.LayerTextures is not null && i < m.LayerTextures.Length
+                    ? AcquireTexture(m.LayerTextures[i], acquiredTextures)
+                    : 0;
+            return layers;
+        }).ToArray();
+        // Ownership of the acquired cache entries passes to the GPU asset.
+        gpu.TextureKeys = acquiredTextures.ToArray();
+        acquiredTextures.Clear();
 
         gpu.Vao = GL.GenVertexArray();
         GL.BindVertexArray(gpu.Vao);
@@ -305,7 +397,7 @@ public sealed class OpenTkSceneRenderer : IDisposable
         gpu.Vbo = GL.GenBuffer();
         GL.BindBuffer(BufferTarget.ArrayBuffer, gpu.Vbo);
         GL.BufferData(BufferTarget.ArrayBuffer, vertices.Length * sizeof(float), vertices, BufferUsageHint.StaticDraw);
-        const int vertexStride = 16 * sizeof(float);
+        const int vertexStride = 20 * sizeof(float);
         GL.EnableVertexAttribArray(0);
         GL.VertexAttribPointer(0, 3, VertexAttribPointerType.Float, false, vertexStride, 0);
         GL.EnableVertexAttribArray(1);
@@ -316,6 +408,8 @@ public sealed class OpenTkSceneRenderer : IDisposable
         GL.VertexAttribPointer(3, 4, VertexAttribPointerType.Float, false, vertexStride, 8 * sizeof(float));
         GL.EnableVertexAttribArray(4);
         GL.VertexAttribPointer(4, 4, VertexAttribPointerType.Float, false, vertexStride, 12 * sizeof(float));
+        GL.EnableVertexAttribArray(12);
+        GL.VertexAttribPointer(12, 4, VertexAttribPointerType.Float, false, vertexStride, 16 * sizeof(float));
 
         gpu.Ebo = GL.GenBuffer();
         GL.BindBuffer(BufferTarget.ElementArrayBuffer, gpu.Ebo);
@@ -361,8 +455,46 @@ public sealed class OpenTkSceneRenderer : IDisposable
         {
             // The previous asset was already removed above; clean up the partial upload
             // so the caller's RemoveAsset(key) fallback cannot leak these GL objects.
+            ReleaseTextures(acquiredTextures);
             gpu?.Dispose();
             throw;
+        }
+    }
+
+    private int AcquireTexture(RenderTextureAsset? texture, List<string> acquired)
+    {
+        if (texture is null || texture.Rgba.Length == 0) return 0;
+        var key = string.IsNullOrEmpty(texture.Key)
+            ? $"{texture.Width}x{texture.Height}:{texture.Rgba.Length}"
+            : texture.Key;
+        if (_textureCache.TryGetValue(key, out var entry))
+        {
+            _textureCache[key] = (entry.Id, entry.Refs + 1);
+            acquired.Add(key);
+            return entry.Id;
+        }
+        var id = UploadTexture(texture);
+        if (id == 0) return 0;
+        _textureCache[key] = (id, 1);
+        acquired.Add(key);
+        return id;
+    }
+
+    private void ReleaseTextures(IReadOnlyList<string>? keys)
+    {
+        if (keys is null) return;
+        foreach (var key in keys)
+        {
+            if (!_textureCache.TryGetValue(key, out var entry)) continue;
+            if (entry.Refs <= 1)
+            {
+                _textureCache.Remove(key);
+                GL.DeleteTexture(entry.Id);
+            }
+            else
+            {
+                _textureCache[key] = (entry.Id, entry.Refs - 1);
+            }
         }
     }
 
@@ -381,6 +513,9 @@ public sealed class OpenTkSceneRenderer : IDisposable
         _assets.Clear();
         _assetOrder.Clear();
         _gpuBytes = 0;
+        // Anything still referenced after disposing all assets is stale.
+        foreach (var entry in _textureCache.Values) GL.DeleteTexture(entry.Id);
+        _textureCache.Clear();
     }
 
     public void Render(SceneCamera camera, IReadOnlyList<RenderMarker> fallbackMarkers,
@@ -398,7 +533,7 @@ public sealed class OpenTkSceneRenderer : IDisposable
         CulledInstanceCount = 0;
 
         GL.Viewport(0, 0, width, height);
-        GL.ClearColor(0.06f, 0.06f, 0.10f, 1f);
+        GL.ClearColor(0.52f, 0.62f, 0.78f, 1f); // daylight sky
         GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
         GL.Enable(EnableCap.DepthTest);
         GL.Disable(EnableCap.CullFace);
@@ -429,11 +564,18 @@ public sealed class OpenTkSceneRenderer : IDisposable
             var data = BuildInstanceData(visible);
             GL.UseProgram(_meshProgram);
             GL.UniformMatrix4(_meshVpLocation, true, ref vp);
+            GL.Uniform3(_meshSunDirLocation, SunDir);
+            GL.Uniform3(_meshSunColorLocation, SunColor);
+            GL.Uniform3(_meshSkyColorLocation, SkyColor);
+            GL.Uniform3(_meshGroundColorLocation, GroundColor);
+            GL.Uniform1(_meshExposureLocation, Exposure);
+            GL.Uniform1(_meshLayerUvScaleLocation, LandscapeUvScale);
+            GL.Uniform1(_meshBaseTextureLocation, 0);
+            for (var i = 0; i < _meshLayerLocations.Length; i++)
+                GL.Uniform1(_meshLayerLocations[i], i);
             GL.BindVertexArray(asset.Vao);
             GL.BindBuffer(BufferTarget.ArrayBuffer, asset.InstanceVbo);
             GL.BufferData(BufferTarget.ArrayBuffer, data.Length * sizeof(float), data, BufferUsageHint.DynamicDraw);
-            GL.ActiveTexture(TextureUnit.Texture0);
-            GL.Uniform1(GL.GetUniformLocation(_meshProgram, "uBaseTexture"), 0);
 
             foreach (var section in asset.Lod.Sections)
             {
@@ -443,12 +585,30 @@ public sealed class OpenTkSceneRenderer : IDisposable
                 var material = index >= 0 ? asset.Materials[index] : null;
                 var color = material?.BaseColor ?? new System.Numerics.Vector4(0.75f, 0.75f, 0.75f, 1f);
                 GL.Uniform4(_meshBaseColorLocation, color.X, color.Y, color.Z, color.W);
-                var texture = index >= 0 ? asset.Textures[index] : 0;
-                if (texture != 0) GL.BindTexture(TextureTarget.Texture2D, texture);
-                GL.Uniform1(_meshHasTextureLocation, texture != 0 ? 1 : 0);
+                var layerBlend = material?.LayerBlend == true;
+                GL.Uniform1(_meshLayerBlendLocation, layerBlend ? 1 : 0);
+                if (layerBlend)
+                {
+                    var layers = index >= 0 && index < asset.LayerTextures.Length
+                        ? asset.LayerTextures[index] : Array.Empty<int>();
+                    for (var i = 0; i < _meshLayerLocations.Length; i++)
+                    {
+                        GL.ActiveTexture(TextureUnit.Texture0 + i);
+                        var layerTexture = i < layers.Length ? layers[i] : 0;
+                        GL.BindTexture(TextureTarget.Texture2D, layerTexture != 0 ? layerTexture : _whiteTexture);
+                    }
+                }
+                else
+                {
+                    GL.ActiveTexture(TextureUnit.Texture0);
+                    var texture = index >= 0 && index < asset.Textures.Length ? asset.Textures[index] : 0;
+                    if (texture != 0) GL.BindTexture(TextureTarget.Texture2D, texture);
+                    GL.Uniform1(_meshHasTextureLocation, texture != 0 ? 1 : 0);
+                }
                 GL.DrawElementsInstanced(PrimitiveType.Triangles, section.IndexCount,
                     DrawElementsType.UnsignedInt, new IntPtr(section.FirstIndex * sizeof(uint)), visible.Count);
             }
+            GL.ActiveTexture(TextureUnit.Texture0);
         }
 
         void DrawMarkers(IReadOnlyList<RenderMarker> list)
@@ -586,10 +746,12 @@ public sealed class OpenTkSceneRenderer : IDisposable
         if (_pickTexture != 0) GL.DeleteTexture(_pickTexture);
         if (_pickDepth != 0) GL.DeleteRenderbuffer(_pickDepth);
         if (_pickFbo != 0) GL.DeleteFramebuffer(_pickFbo);
+        if (_whiteTexture != 0) GL.DeleteTexture(_whiteTexture);
         _cubeVbo = _instanceVbo = _lineVbo = 0;
         _cubeVao = _lineVao = 0;
         _cubeProgram = _lineProgram = _meshProgram = _pickProgram = 0;
         _pickTexture = _pickDepth = _pickFbo = 0;
+        _whiteTexture = 0;
         _initialized = false;
     }
 
@@ -625,16 +787,17 @@ public sealed class OpenTkSceneRenderer : IDisposable
 
     private static float[] BuildVertexData(RenderVertex[] vertices)
     {
-        var data = new float[vertices.Length * 16];
+        var data = new float[vertices.Length * 20];
         for (var i = 0; i < vertices.Length; i++)
         {
             var v = vertices[i];
-            var o = i * 16;
+            var o = i * 20;
             data[o + 0] = v.Position.X; data[o + 1] = v.Position.Y; data[o + 2] = v.Position.Z;
             data[o + 3] = v.Normal.X; data[o + 4] = v.Normal.Y; data[o + 5] = v.Normal.Z;
             data[o + 6] = v.Uv.X; data[o + 7] = v.Uv.Y;
             data[o + 8] = v.Color.X; data[o + 9] = v.Color.Y; data[o + 10] = v.Color.Z; data[o + 11] = v.Color.W;
             data[o + 12] = v.Tangent.X; data[o + 13] = v.Tangent.Y; data[o + 14] = v.Tangent.Z; data[o + 15] = v.Tangent.W;
+            data[o + 16] = v.Weights.X; data[o + 17] = v.Weights.Y; data[o + 18] = v.Weights.Z; data[o + 19] = v.Weights.W;
         }
         return data;
     }
@@ -668,16 +831,41 @@ public sealed class OpenTkSceneRenderer : IDisposable
         var handle = System.Runtime.InteropServices.GCHandle.Alloc(texture.Rgba, System.Runtime.InteropServices.GCHandleType.Pinned);
         try
         {
-            GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.Rgba8,
+            // sRGB source textures are uploaded as sRGB so the shader receives linear values
+            // (the fragment shader does the single manual gamma encode at the end).
+            var internalFormat = texture.Srgb ? PixelInternalFormat.Srgb8Alpha8 : PixelInternalFormat.Rgba8;
+            GL.TexImage2D(TextureTarget.Texture2D, 0, internalFormat,
                 texture.Width, texture.Height, 0, PixelFormat.Rgba, PixelType.UnsignedByte,
                 handle.AddrOfPinnedObject());
         }
         finally { handle.Free(); }
-        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.LinearMipmapLinear);
+        // Only synthesize a mip chain when the source really carried mip data and the base
+        // level is larger than 1x1 (a 64² single-mip preview texture stays linear filtered).
+        var generateMips = texture.HasMips && texture.Width > 1 && texture.Height > 1;
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter,
+            (int)(generateMips ? TextureMinFilter.LinearMipmapLinear : TextureMinFilter.Linear));
         GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
         GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.Repeat);
         GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.Repeat);
-        GL.GenerateMipmap(GenerateMipmapTarget.Texture2D);
+        if (generateMips) GL.GenerateMipmap(GenerateMipmapTarget.Texture2D);
+        GL.BindTexture(TextureTarget.Texture2D, 0);
+        return id;
+    }
+
+    private static int CreateWhiteTexture()
+    {
+        var id = GL.GenTexture();
+        GL.BindTexture(TextureTarget.Texture2D, id);
+        var white = new byte[] { 255, 255, 255, 255 };
+        var handle = System.Runtime.InteropServices.GCHandle.Alloc(white, System.Runtime.InteropServices.GCHandleType.Pinned);
+        try
+        {
+            GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.Rgba8,
+                1, 1, 0, PixelFormat.Rgba, PixelType.UnsignedByte, handle.AddrOfPinnedObject());
+        }
+        finally { handle.Free(); }
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Linear);
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
         GL.BindTexture(TextureTarget.Texture2D, 0);
         return id;
     }

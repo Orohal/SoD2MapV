@@ -106,7 +106,7 @@ public static class MapTex
                 foreach (var e in objs) Console.WriteLine($"    {e.GetType().Name}");
                 return 3;
             }
-            var cTex = TextureDecode.Decode(tex, 8192);
+            var cTex = TextureDecode.Decode(tex, 8192, loader.Provider);
             if (cTex is not { } decoded)
             {
                 Console.Error.WriteLine("[maptex] decode returned null");

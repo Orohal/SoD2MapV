@@ -29,17 +29,17 @@ ihrem DTO.
 | **SetMap-View** (7) | `SiteEntryBuilder`, `RegionSitesPlanner`, `SetMapSitesPlanner`, `SetMapViewPlanner`, `MapStatusBuilder`, `LegendBuilder`, `MapDisplayHelpers` | Site-/Regions-Einträge, Region-/SetMap-Sites-Plan, Background/Status/Pending-Plan, Statuszeile, Legende, Kompass/Tile/Site-Labels |
 | **UI-State** (10) | `EventLogBuffer`, `SelectionRestoreResolver`, `HeightEditPlanner`, `SelectionIndexMapper`, `EditStatusFormatter`, `NudgeMapper`, `CameraMoveMapper`, `ShortcutResolver`, `StatusSeverityPlanner`, `TreeViewExpansionPlanner` | Status-Ringpuffer, Auswahl-Restore-Matches, Höhen-Änderungsplan, Auswahl-Indizes/Primary, Edit-Aktions-Statuszeilen, 3D-Nudge-Tasten (WASD/Z) -> Weltachsen-Delta, 3D-Kamera-Tasten (Alt+WASD/Z/Y) -> Kamera-Delta (rein), Shortcut-Scope-Matrix (Text-Input/3D-Viewport/Modifier) -> Aktions-DTO (rein), Severity->Farbe für Statuslabel (Info/Warn/Error, rein) |
 | **Accessibility/Policy** (1) | `AccessibilityPolicyPlanner` | Reine A11y-Label-Policy (Normalize/ForControl/ForToggle/ForFavorite) — WinForms-frei, deterministisch |
-| **Scene/3D** (9) | `MeshVisibilityPlanner`, `ScenePickGuard`, `ScenePickResolver`, `SceneExpansionPlanner`, `Player3DMarkerPlanner`, `MeshCachePolicyPlanner`, `CanvasSpatialIndex`, `MeshTransformGuard`, `PickIdCodec` | Mesh-Sichtbarkeits-Policy (VisibleOnly/WholeMap, Skip-Kategorien, AssetState Solid/Unknown/Rejected, Referenz-Selektion, Fallback-Marker-Policy) + 3D-Picking-Guard (WholeMap nur 2D-sichtbare Objekte selektierbar) + 3D-Fallback-Pick-Resolver (Screen-Distanz, behind-camera-Filter, Tiefen-Tie-Break) + Scene-Expansion-Plan (Prefab/Instanced/Foliage, Budget/Priorisierung, WholeMap + selektierte Owner in VisibleOnly) + Mesh-Cache-LRU-Policy (Accept/Evict/ResultingBytes, deterministisch) + Canvas-Spatial-Index (Grid, Query/Build/Clear, deterministisch, WinForms-frei) + Mesh-Transform-Guard (Scale-Clamp Extreme, NaN/Inf->1, Quaternion-Normalisierung/Degenerat->Identity) + Pick-ID-Codec (1-basierte 24-Bit GPU-Pick-IDs ohne Versatz) |
+| **Scene/3D** (11) | `MeshVisibilityPlanner`, `ScenePickGuard`, `ScenePickResolver`, `SceneExpansionPlanner`, `Player3DMarkerPlanner`, `MeshCachePolicyPlanner`, `CanvasSpatialIndex`, `MeshTransformGuard`, `PickIdCodec`, `LandscapeLayerPlanner`, `MapDisplayTransform` | Mesh-Sichtbarkeits-Policy (VisibleOnly/WholeMap, Skip-Kategorien, AssetState Solid/Unknown/Rejected, Referenz-Selektion, Fallback-Marker-Policy) + 3D-Picking-Guard (WholeMap nur 2D-sichtbare Objekte selektierbar) + 3D-Fallback-Pick-Resolver (Screen-Distanz, behind-camera-Filter, Tiefen-Tie-Break) + Scene-Expansion-Plan (Prefab/Instanced/Foliage/Landscape, Budget/Priorisierung, WholeMap + selektierte Owner in VisibleOnly) + Mesh-Cache-LRU-Policy (Accept/Evict/ResultingBytes, deterministisch) + Canvas-Spatial-Index (Grid, Query/Build/Clear, deterministisch, WinForms-frei) + Mesh-Transform-Guard (Scale-Clamp Extreme, NaN/Inf->1, Quaternion-Normalisierung/Degenerat->Identity) + Pick-ID-Codec (1-basierte 24-Bit GPU-Pick-IDs ohne Versatz) + Landscape-Layer-Auswahl (Top-4, Normalisierung, Token-Matching Layer->Texturparameter, deterministisch) + Owner-relative Anzeige-Transformation (UE-FTransform-Komposition, Zyklus-/Self-Owner-Guard, Fallback auf lokale Werte; Editierwerte bleiben relativ) |
 | **Character-Position** (3) | `SaveCandidateSelector`, `CharacterPositionResolver`, `PlayerStartupPlanner` | Savegame-Auswahl per Delegate, reine `world = save - shift`-Berechnung inkl. Statuszeile, Start-Plan fuer zuletzt verwendeten Save (Tile/Baum, kein Marker-Autostart) |
 | **Region/Multi-Tile** (10) | `RegionMapPlanner`, `TileWorldProjector`, `CrossTileSelectionMapper`, `RegionCompositePlanner`, `RegionTileLoadCoordinator`, `RegionEditRouter`, `RegionDisplayPlanner`, `GridRowCapPlanner`, `RegionGridCapPlanner`, `RegionStabilityPlanner` | Reine Region/Tile-Planung, Tile↔World-Offset-Projektion, tile-übergreifende Objekt-Refs/Restore, reiner Region-Composit-Plan (Tile-Status + World-Projektion + tile-qualifizierte Auswahl), reiner Edit-Router (pro Quell-Tile, Deleted-Vorrang, kein Cross-Tile-Patch), reiner Region-Display-Plan (ObjectsByTile gruppiert, Warnings kopiert, WorldX/Y unverändert, DisplayPosition), generischer Grid-Cap-Plan (Limit/DisplayedCount/Status) für große Objektlisten, Regions-Grid-Cap als kompatibler Wrapper, Region-Stability-Policy (Publish-Guard + NaN/Inf-Skip-Status, rein). |
 | **Background/Calibration** (1) | `BackgroundFitPlanner` | Reiner Auto-Fit-Planer (Masken-Rasterisierung/Distanztransform, 4 Orientierungen, Scale/Offset-Suche) für Hintergrund-Kalibrierung — UI übernimmt nur per Preview/Bestätigung. |
 | **Config / Validation** (3) | `AppDataPathPlanner`, `AesKeyValidator`, `L10nKeyAudit` | LocalAppData-Pfadplanung/Migration für Override-Dateien, AES-Hex-64-Validierung, L10n-Key-Paritäts-Audit (de/en) |
 
-Jede der 64 Service-Klassen hat eine eigene Datei `app/<Name>.cs`. Die rein
+Jede der 66 Service-Klassen hat eine eigene Datei `app/<Name>.cs`. Die rein
 internen Mapper/Planner (`SessionCaptureMapper`, `SessionRestoreMapper`,
 `SessionRestorePlanner`) sind weitere Einheiten in denselben Dateien.
 
-## Golden-Test-Mapping — 372 Characterization-Checks
+## Golden-Test-Mapping — 391 Characterization-Checks
 
 `tests/SoD2MapViewer.Characterization` prüft die **12 bestehenden Goldens** und
 die extrahierten Service-Semantiken (inkl. der 9 neuen `SelectionIndexMapper`-
@@ -85,7 +85,8 @@ Checks):
 | ScenePickResolver | 9 | nächster Screen-Treffer, Tie-Break nach Tiefe (kleineres ClipW), behind-camera/invalid ignoriert, außerhalb Radius null, null-Objekt ignoriert, leer null, Welt-Distanz-Schranke (fern verworfen, nah erlaubt, exakter Ursprung immer erlaubt) |
 | PickIdCodec | 3 | 1-basierte Pick-ID Round-Trip ohne Versatz (Regression Off-by-one), Byte-Grenzen/24-Bit-Max, 0 bleibt Hintergrund |
 | Player3DMarkerPlanner | 7 | World->Render (ToRender-Konvention), Tile-Offset, null-Koordinaten -> null, Size/Default, Determinismus, NaN/Infinity pass-through |
-| SceneExpansionPlanner | 12 | VisibleOnly ohne Auswahl leer; VisibleOnly+selektierter expandierbarer Prefab expandiert; nicht-expandierbar leer; IsExpandable (Prefab/Instanced/Foliage), uncached Request, cached+ready Instances, assetReady=false pending, Owner/Node-Budget, Selektions-/Distanz-Priorität, Determinismus+Tie-Breaker, Deleted/!HasTransform/NaN gefiltert |
+| SceneExpansionPlanner | 14 | VisibleOnly ohne Auswahl leer; VisibleOnly+selektierter expandierbarer Prefab expandiert; nicht-expandierbar leer; IsExpandable (Prefab/Instanced/Foliage), uncached Request, cached+ready Instances, assetReady=false pending, Owner/Node-Budget, Selektions-/Distanz-Priorität, Determinismus+Tie-Breaker, Deleted/!HasTransform/NaN gefiltert, Landscape-Actor expandierbar (ClassName, leerer MeshPath) + WholeMap-Owner-Request |
+| LandscapeLayerPlanner | 8 | Top-4 bei 6 Layern + Normalisierung (Summe 1), deterministischer Tie-Break nach Allokationsreihenfolge, fehlende Weightmap -> erster Layer dominant, NaN/Inf/negativ -> 0, Token-Matching (grass/dirt/rock/exposed/hill/gravel/scrub/water), Textur-Fallback PM_Diffuse/Diffuse/erste, Vertex-Blend normalisiert + Guard, BGRA/RGBA-Kanal-Mapping |
 | MeshCachePolicyPlanner | 6 | Fit ohne Eviction, LRU-Eviction (oldest first), incoming>max reject, Tie-Breaker Ordinal Key, ungültige max/incoming defensiv, leere Entries deterministisch || SelectionIndexMapper | 9 | `FromObjects`: Reihenfolge, Referenzidentität, leere Auswahl, Primary; `FromGrid`: Zeilen, CurrentRow, Fallback, Grenzen |
 | SaveCandidateSelector | 4 | 0 Saves öffnet trotzdem den Picker, 1 Save direkt, n per Delegate, Abbruch ohne Status |
 | SessionLayout (Capture/Restore) | 5 | Layout-Felder (3 Ratios + 4 Bools) Round-Trip, null behält Defaults, Ratio-Clamp 0..100 (150/-10/0), corrupt Values kein Crash, SessionRestoreMapper Snapshot |
@@ -98,7 +99,7 @@ Checks):
 | RegionMapPlanner | 10 | Region-Match/LOD/x-y/Sortierung/Warnungen/Fallback, deterministisch |
 | TileWorldProjector | 10 | FromModel(null)->Default, Offset/No-Offset-Frame, World/Local-Roundtrip, Identity ohne Offset, NaN/Infinity-Pass-Through |
 | CrossTileSelectionMapper | 6 | Refs+Reihenfolge, Tile-Pfad trennt Namens-Zwillinge, ExportIndex vor Name, Fallback, Skip+Primary |
-| RegionCompositePlanner | 10 | Tile-Status/Reihenfolge, World-Offset-Projektion ohne Objektmutation, missing/error, tile-qualifizierte Auswahl (Index vor Name), Duplicate-Warnung, null/leer, Determinismus, NaN/Infinity |
+| RegionCompositePlanner | 11 | Tile-Status/Reihenfolge, World-Offset-Projektion ohne Objektmutation, missing/error, tile-qualifizierte Auswahl (Index vor Name), Duplicate-Warnung, null/leer, Determinismus, NaN/Infinity, Owner-relatives Kind (komponiert tile-lokal + Offset, lokale Werte unverändert) |
 | RegionTileLoadCoordinator | 10 | Sequenzieller Multi-Tile-Load: Erfolg/Reihenfolge, Teilfehler isoliert, Cancel/Stale verwerfen, disposed vor/waehrend Load, OCE, leere/null-Pfade, CTS-Dispose |
 | RegionEditRouter | 10 | Reiner Edit-Router pro Quell-Tile: Editable/NeedsSourceTileLoad/Blocked, Deleted-Vorrang, fehlender Source-Tile-Warnung+Route, Composite-Reihenfolge, Determinismus, null/leer defensiv |
 | RegionDisplayPlanner | 6 | Gruppierung nach Tile (Reihenfolge stabil), case-insensitiver Key, Warnings kopiert (nicht aliasiert), null/leer defensiv, WorldX/Y unverändert + DisplayPosition |
@@ -116,7 +117,8 @@ Checks):
 | TreeViewExpansionPlanner | 4 | BuildPath(Root/Child, Whitespace->#index) + ToSet-Dedupe |
 | CanvasSpatialIndex | 6 | Build/Query (3 Punkte + Rect), leeres Rect, Dedup gleicher Punkt/anderer Index, Clear leert Count+Query, cellSize<=0 defensiv kein Crash/korrekte Counts |
 | MeshTransformGuard | 6 | GuardScale (Clamp Extremwerte, NaN->1, Infinity->1, pass-through in-range), GuardQuaternion (Normalisierung, degeneriert->Identity, non-finite->Identity) |
-Summe dieser Baseline: 12 + 360 = **372**. Das Gate prüft `>= 372` als Minimum -
+| MapDisplayTransform | 8 | Owner-Translation, Owner-Rotation 90°, Owner-Skalierung, fehlender Owner -> unverändert, Self-Owner-Guard, Owner-Zyklus-Guard, Ancestor-Kette, NaN-Owner -> Fallback ohne NaN |
+Summe dieser Baseline: 12 + 379 = **391**. Das Gate prüft `>= 391` als Minimum -
 Der 3D-Nudge im Viewport (WASD/Z, nur bei fokussiertem 3D-Viewport, Weltachsen, Shift=10 cm / normal 100 cm, Shift+Z nach unten) ist damit golden-getestet.
 die Zahl ist bewusst kein Exact-Match, damit neue Checks den Gate nicht brechen.
 `PakExportPaths.Resolve` ist nicht direkt charakterisiert (benötigt echten
@@ -133,8 +135,8 @@ damit die Assertions **immer** laufen und verständliche Fehlermeldungen liefern
 | Assertion | Bedingung | Zweck |
 |---|---|---|
 | SelfTest | Ergebnis-Zeile vorhanden, Exit 0, `>= 49 bestanden, 0 fehlgeschlagen` | Bestehendes Verhalten bleibt intakt |
-| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 372 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
-| WinForms-Freiheit | 63 explizit gelistete Service-Dateien ohne `System.Windows.Forms` / `Control` | Kein Rückfall in UI-abhängige Services |
+| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 391 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
+| WinForms-Freiheit | 66 explizit gelistete Service-Dateien ohne `System.Windows.Forms` / `Control` | Kein Rückfall in UI-abhängige Services |
 | MainForm-Größe | `(Get-Content app/MainForm.cs).Count -le 1962` | Wächter gegen erneutes Aufblähen (Baseline nach PR #1) |
 
 Der optionale Karten-Smoke (`--smoke-all`) bleibt manuell, weil CI-Runner das

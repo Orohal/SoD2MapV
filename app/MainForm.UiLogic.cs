@@ -533,6 +533,11 @@ public sealed partial class MainForm
         }
         BalanceColumns();
         UiTheme.ApplyGrid(_grid);
+        // Owner-relative actors (containers/interactables under a prefab) are drawn at their
+        // composed world position; the region composite supplies explicit display positions.
+        _canvas.SetOwnerLookup(!_regionMode && _map != null
+            ? MapDisplayTransform.BuildLookup(_map.Objects)
+            : null);
         _canvas.SetObjects(visible);
         _controller.SetVisible(visible);
         _viewport?.Invalidate();

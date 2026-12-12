@@ -231,6 +231,21 @@ namespace SoD2MapViewer;
 
     private IReadOnlyList<(float X, float Y)>? _displayPositions;
     private CanvasSpatialIndex? _spatialIndex;
+    private IReadOnlyDictionary<string, MapObject>? _ownerLookup;
+
+    /// <summary>
+    /// Optional name -> object lookup of the FULL map used to compose display positions of
+    /// owner-relative actors (containers/interactables nested under a prefab). Only consulted
+    /// when no explicit <see cref="SetDisplayPositions"/> overlay is set. Null = previous
+    /// behaviour (draw at the stored local X/Y).
+    /// </summary>
+    public void SetOwnerLookup(IReadOnlyDictionary<string, MapObject>? lookup)
+    {
+        _ownerLookup = lookup;
+        if (_displayPositions is null)
+            RebuildSpatialIndex();
+        Invalidate();
+    }
 
     /// <summary>
     /// Optional overlay positions (world-space) for drawing/hit-testing/selection.
@@ -261,6 +276,12 @@ namespace SoD2MapViewer;
             return (_center.X, _center.Y);
         }
         var o = Objects[index];
+        if (_ownerLookup is { Count: > 0 } && o.Owner.Length > 0)
+        {
+            var p = MapDisplayTransform.Position(o, _ownerLookup);
+            if (float.IsFinite(p.X) && float.IsFinite(p.Y))
+                return p;
+        }
         return (o.X, o.Y);
     }
 
@@ -1017,7 +1038,8 @@ namespace SoD2MapViewer;
                 }
                 else if (Mode == EditMode.Scale)
                 {
-                    var selPos = WorldToScreen(o.X, o.Y);
+                    var sp = PosOf(hit);
+                    var selPos = WorldToScreen(sp.X, sp.Y);
                     _dragStartDist = (float)MathF.Sqrt((e.X - selPos.X) * (e.X - selPos.X) + (e.Y - selPos.Y) * (e.Y - selPos.Y));
                 }
 
@@ -1309,7 +1331,8 @@ namespace SoD2MapViewer;
             }
             else if (Mode == EditMode.Scale)
             {
-                var selPos = WorldToScreen(o.X, o.Y);
+                var dp = PosOf(_dragIndex);
+                var selPos = WorldToScreen(dp.X, dp.Y);
                 float curDist = (float)MathF.Sqrt((e.X - selPos.X) * (e.X - selPos.X) + (e.Y - selPos.Y) * (e.Y - selPos.Y));
                 float factor = curDist / MathF.Max(_dragStartDist, 1f);
                 float nsx = _dragOldSX * factor;

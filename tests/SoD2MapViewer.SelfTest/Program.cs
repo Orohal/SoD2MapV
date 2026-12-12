@@ -43,6 +43,36 @@ internal static class Program
         Check("faustite -> region found",
             MapRegions.FromMapPath("StateOfDecay2/Content/maps/faustite/f/f_x0_y0.umap") is not null);
 
+        Console.WriteLine("TextureMipSource:");
+        var mipCandidates = TextureMipSource.SelectMipCandidates(new[]
+        {
+            new TextureMipInfo(2048, 2048),
+            new TextureMipInfo(1024, 1024),
+            new TextureMipInfo(512, 512),
+            new TextureMipInfo(256, 256),
+            new TextureMipInfo(64, 64),
+        }, 512);
+        Check("cap 512 -> 512/256/64 in order",
+            mipCandidates.SequenceEqual(new[] { 2, 3, 4 }), string.Join(",", mipCandidates));
+        Check("non-positive dimensions skipped",
+            TextureMipSource.SelectMipCandidates(new[]
+            {
+                new TextureMipInfo(0, 512),
+                new TextureMipInfo(512, 0),
+                new TextureMipInfo(256, 128),
+            }, 512).SequenceEqual(new[] { 2 }));
+        Check("empty list / zero cap defensive",
+            TextureMipSource.SelectMipCandidates(Array.Empty<TextureMipInfo>(), 512).Length == 0
+            && TextureMipSource.SelectMipCandidates(new[] { new TextureMipInfo(64, 64) }, 0).Length == 0);
+        Check("range valid: full archive and slice",
+            TextureMipSource.IsRangeValid(0, 100, 100)
+            && TextureMipSource.IsRangeValid(50, 50, 100));
+        Check("range invalid: overflow/negative/empty",
+            !TextureMipSource.IsRangeValid(51, 50, 100)
+            && !TextureMipSource.IsRangeValid(-1, 10, 100)
+            && !TextureMipSource.IsRangeValid(0, 0, 100)
+            && !TextureMipSource.IsRangeValid(0, 101, 100));
+
         Console.WriteLine("WebpDecode (embedded fandom basemap):");
         var fandomBitmap = FandomMaps.GetBitmap(FandomMaps.Trumbull);
         Check("trumbull webp -> 1196x1366 ARGB",

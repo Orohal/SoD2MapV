@@ -5,6 +5,7 @@ using System.Linq;
 using System.Numerics;
 using CUE4Parse.UE4.Assets.Exports.Component.Landscape;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
+using CUE4Parse.UE4.Assets.Exports.Texture;
 using CUE4Parse.UE4.Objects.Core.Math;
 using CUE4Parse.UE4.Readers;
 
@@ -80,13 +81,15 @@ public static class MeshConversion
                 NormalizeRenderNormal(normal.X, normal.Y, normal.Z),
                 new Vector4(ToRenderNormal(tangent.X, tangent.Y, tangent.Z), tangent.W),
                 new Vector2(uv.U, 1f - uv.V),
-                Vector4.One);
+                Vector4.One,
+                Vector4.Zero);
         }
 
         return Build(key, vertices, indices, sections, screenSize, materialCount);
     }
 
-    public static RenderMeshAsset FromLandscapeComponent(string key, ULandscapeComponent component)
+    public static RenderMeshAsset FromLandscapeComponent(string key, ULandscapeComponent component,
+        out LandscapeLayerPlan layerPlan)
     {
         var sizeQuads = component.ComponentSizeQuads;
         if (sizeQuads <= 0) throw new InvalidOperationException("landscape component has no quads");
@@ -127,27 +130,50 @@ public static class MeshConversion
         if (platformData.PixelFormat is not ("PF_B8G8R8A8" or "PF_A8R8G8B8"))
             throw new NotSupportedException(
                 $"landscape heightmap format {platformData.PixelFormat} is not supported (expected 4-byte BGRA like PF_B8G8R8A8)");
-        var mip = heightmapTexture.GetMip(0)
-                  ?? throw new InvalidOperationException("heightmap has no mip 0");
-        var bulkData = mip.BulkData?.Data
-                       ?? throw new InvalidOperationException("heightmap bulk data is null");
+        // The full-resolution heightmap mips may live in a separate bulk file (not loadable
+        // here); the largest mip with inline data is used and the texel coordinates are
+        // scaled from the full platform size down to that mip.
+        var heightSample = GetLargestReadableMip(heightmapTexture, platformData.SizeX, platformData.SizeY)
+                           ?? throw new InvalidOperationException("heightmap has no readable mip");
 
         FColor[] heightMipData;
-        using (var archive = new FStreamArchive("HeightMap", new MemoryStream(bulkData)))
+        using (var archive = new FStreamArchive("HeightMap", new MemoryStream(heightSample.Data)))
         {
-            heightMipData = archive.ReadArray<FColor>(bulkData.Length / 4);
+            heightMipData = archive.ReadArray<FColor>(heightSample.Data.Length / 4);
         }
 
-        var heightmapStride = platformData.SizeX;
-        var heightmapOffsetX = (int) (platformData.SizeX * component.HeightmapScaleBias.Z);
-        var heightmapOffsetY = (int) (platformData.SizeY * component.HeightmapScaleBias.W);
+        var heightmapStride = heightSample.SizeX;
+        var heightmapOffsetX = platformData.SizeX * component.HeightmapScaleBias.Z;
+        var heightmapOffsetY = platformData.SizeY * component.HeightmapScaleBias.W;
+        var heightmapScaleX = heightSample.ScaleX;
+        var heightmapScaleY = heightSample.ScaleY;
         var subsectionSizeVerts = component.SubsectionSizeQuads + 1;
-        var componentTransform = component.GetComponentTransform();
+        var scale = component.GetComponentTransform().Scale3D;
+        // The component's own relative transform (translation in quad units, scale 1 in the
+        // cooked SoD2 tiles) is part of the placement: SectionBaseX/Y additionally carries the
+        // landscape section offset and must not be used as the vertex position. The scene node
+        // keeps the full component transform (see MeshAssetService.ExtractScene).
         var relativeLocation = component.GetRelativeLocation();
-        var scale = componentTransform.Scale3D;
         if (MathF.Abs(scale.X) < 1e-6f || MathF.Abs(scale.Y) < 1e-6f || MathF.Abs(scale.Z) < 1e-6f)
             throw new InvalidOperationException(
                 $"landscape component scale is degenerate ({scale.X}, {scale.Y}, {scale.Z})");
+
+        // Weightmaps: raw per-vertex layer weights -> top-4 plan (texture slots). The plan is
+        // chosen once per component from the average weights so all vertices share the same
+        // four texture slots; per-vertex weights are normalised against that plan.
+        var allocations = ReadLayerAllocations(component);
+        var rawWeights = ReadWeightmapWeights(component, allocations, componentSizeVerts, subsectionSizeVerts);
+        var averageWeights = new float[allocations.Length];
+        if (allocations.Length > 0)
+        {
+            for (var i = 0; i < allocations.Length; i++)
+            {
+                double sum = 0;
+                for (var v = 0; v < componentVertexCount; v++) sum += rawWeights[v * allocations.Length + i];
+                averageWeights[i] = (float) (sum / componentVertexCount);
+            }
+        }
+        layerPlan = LandscapeLayerPlanner.Plan(allocations, averageWeights);
 
         var vertices = new RenderVertex[componentVertexCount];
         for (var vertexIndex = 0; vertexIndex < componentVertexCount; vertexIndex++)
@@ -155,10 +181,14 @@ public static class MeshConversion
             var vertexX = vertexIndex % componentSizeVerts;
             var vertexY = vertexIndex / componentSizeVerts;
             var texel = GetHeightData(heightMipData, vertexX, vertexY,
-                subsectionSizeVerts, heightmapStride, heightmapOffsetX, heightmapOffsetY);
+                subsectionSizeVerts, heightmapStride, heightmapOffsetX, heightmapOffsetY,
+                heightmapScaleX, heightmapScaleY);
             var height = (ushort) ((texel.R << 8) + texel.G);
 
             var localZ = (height - 32768f) / 128f;
+            // Landscape-local space in quad units (component relative location + vertex).
+            // The actor transform is applied later by the scene instance matrix and the
+            // component transform by the scene node, so all components of one actor line up.
             var position = new FVector(vertexX + relativeLocation.X, vertexY + relativeLocation.Y,
                 localZ + relativeLocation.Z);
 
@@ -176,24 +206,168 @@ public static class MeshConversion
             tangent.Normalize();
             if (tangent.ContainsNaN()) tangent = FVector.RightVector;
 
+            var weights = allocations.Length > 0
+                ? LandscapeLayerPlanner.Blend(layerPlan,
+                    new ArraySegment<float>(rawWeights, vertexIndex * allocations.Length, allocations.Length))
+                : Vector4.Zero;
+
             vertices[vertexIndex] = new RenderVertex(
                 ToRender(position.X, position.Y, position.Z),
                 NormalizeRenderNormal(normal.X, normal.Y, normal.Z),
                 new Vector4(ToRenderNormal(tangent.X, tangent.Y, tangent.Z), 1f),
                 new Vector2(vertexX + component.SectionBaseX, 1f - (vertexY + component.SectionBaseY)),
-                Vector4.One);
+                Vector4.One,
+                weights);
         }
 
         var sections = new[] { new RenderSection(0, facesPerComponent * 3, 0) };
         return Build(key, vertices, indices, sections, 1f, 1);
     }
 
+    private static LandscapeLayerAllocation[] ReadLayerAllocations(ULandscapeComponent component)
+    {
+        try
+        {
+            var allocations = component.GetWeightmapLayerAllocations();
+            if (allocations is null || allocations.Length == 0) return Array.Empty<LandscapeLayerAllocation>();
+            var result = new LandscapeLayerAllocation[allocations.Length];
+            for (var i = 0; i < allocations.Length; i++)
+            {
+                var allocation = allocations[i];
+                result[i] = new LandscapeLayerAllocation(allocation.GetLayerName(),
+                    allocation.WeightmapTextureIndex, allocation.WeightmapTextureChannel);
+            }
+            return result;
+        }
+        catch
+        {
+            return Array.Empty<LandscapeLayerAllocation>();
+        }
+    }
+
+    /// <summary>Reads the raw weightmap value of every vertex/layer pair (row-major
+    /// vertexIndex * layerCount + layerIndex). Missing weightmaps leave all values 0.</summary>
+    private static float[] ReadWeightmapWeights(ULandscapeComponent component,
+        LandscapeLayerAllocation[] allocations, int componentSizeVerts, int subsectionSizeVerts)
+    {
+        var layerCount = allocations.Length;
+        if (layerCount == 0) return Array.Empty<float>();
+        var raw = new float[componentSizeVerts * componentSizeVerts * layerCount];
+
+        UTexture2D[] textures;
+        try { textures = component.GetWeightmapTextures(); }
+        catch { return raw; }
+        if (textures is null || textures.Length == 0) return raw;
+
+        var samples = new MipSample?[textures.Length];
+        var format = new string?[textures.Length];
+        var offsetX = new float[textures.Length];
+        var offsetY = new float[textures.Length];
+        for (var t = 0; t < textures.Length; t++)
+        {
+            try
+            {
+                var texture = textures[t];
+                var platformData = texture?.PlatformData;
+                if (platformData is null) continue;
+                samples[t] = GetLargestReadableMip(texture!, platformData.SizeX, platformData.SizeY);
+                if (samples[t] is null) continue;
+                format[t] = platformData.PixelFormat;
+                offsetX[t] = platformData.SizeX * component.WeightmapScaleBias.Z;
+                offsetY[t] = platformData.SizeY * component.WeightmapScaleBias.W;
+            }
+            catch
+            {
+                // One unreadable weightmap must not discard the whole component.
+            }
+        }
+
+        // VertexXYToTexelXY lays out the subsections with a stride of SubsectionSizeQuads+1
+        // texels, which is exactly WeightmapSubsectionOffset * weightmap size in UE, so the
+        // component's WeightmapSubsectionOffset is implicitly honoured here. The per-mip
+        // offset from WeightmapScaleBias.Z/W is converted to the selected mip below.
+        for (var vertexIndex = 0; vertexIndex < componentSizeVerts * componentSizeVerts; vertexIndex++)
+        {
+            var vertexX = vertexIndex % componentSizeVerts;
+            var vertexY = vertexIndex / componentSizeVerts;
+            VertexXYToTexelXY(vertexX, vertexY, subsectionSizeVerts, out var texelX, out var texelY);
+            for (var l = 0; l < layerCount; l++)
+            {
+                var t = allocations[l].TextureIndex;
+                if (t < 0 || t >= textures.Length || samples[t] is not { } sample) continue;
+                raw[vertexIndex * layerCount + l] = ReadWeightChannel(sample.Data, sample.SizeX,
+                    (int) ((texelX + offsetX[t]) * sample.ScaleX),
+                    (int) ((texelY + offsetY[t]) * sample.ScaleY),
+                    format[t], allocations[l].Channel);
+            }
+        }
+        return raw;
+    }
+
+    private static float ReadWeightChannel(byte[] data, int stride, int x, int y, string? format, int channel)
+    {
+        if (x < 0 || y < 0 || stride <= 0) return 0f;
+        var texel = x + y * stride;
+        if (format is "PF_B8G8R8A8" or "PF_A8R8G8B8")
+        {
+            var offset = texel * 4;
+            if (offset + 3 >= data.Length) return 0f;
+            return data[offset + LandscapeLayerPlanner.ChannelByteOffset(channel, true)] / 255f;
+        }
+        if (format is "PF_R8G8B8A8")
+        {
+            var offset = texel * 4;
+            if (offset + 3 >= data.Length) return 0f;
+            return data[offset + LandscapeLayerPlanner.ChannelByteOffset(channel, false)] / 255f;
+        }
+        if (format is "PF_G8")
+        {
+            if (texel >= data.Length) return 0f;
+            return channel == 0 ? data[texel] / 255f : 0f;
+        }
+        // Unknown single/multi-channel format: assume 4-byte BGRA when the data allows it.
+        var fallback = texel * 4;
+        if (fallback + 3 < data.Length)
+            return data[fallback + LandscapeLayerPlanner.ChannelByteOffset(channel, true)] / 255f;
+        return 0f;
+    }
+
+    private readonly record struct MipSample(byte[] Data, int SizeX, int SizeY, float ScaleX, float ScaleY);
+
+    /// <summary>Largest mip (highest resolution) whose bulk data is readable in this session.
+    /// ScaleX/Y convert full-platform texel coordinates to this mip's coordinates.</summary>
+    private static MipSample? GetLargestReadableMip(UTexture2D texture, int fullSizeX, int fullSizeY)
+    {
+        var mips = texture?.PlatformData?.Mips;
+        if (mips is null) return null;
+        for (var i = 0; i < mips.Length; i++)
+        {
+            try
+            {
+                var mip = texture!.GetMip(i);
+                var data = mip?.BulkData?.Data;
+                if (data is not { Length: > 0 }) continue;
+                return new MipSample(data, mip!.SizeX, mip.SizeY,
+                    fullSizeX > 0 ? mip.SizeX / (float) fullSizeX : 1f,
+                    fullSizeY > 0 ? mip.SizeY / (float) fullSizeY : 1f);
+            }
+            catch
+            {
+                // Unreadable mip (separate bulk file) -> try the next smaller one.
+            }
+        }
+        return null;
+    }
+
     private static FColor GetHeightData(FColor[] data, int localX, int localY,
-        int subsectionSizeVerts, int stride, int offsetX, int offsetY)
+        int subsectionSizeVerts, int stride, float offsetX, float offsetY, float scaleX, float scaleY)
     {
         VertexXYToTexelXY(localX, localY, subsectionSizeVerts,
             out var texelX, out var texelY);
-        return data[texelX + offsetX + (texelY + offsetY) * stride];
+        var x = (int) ((texelX + offsetX) * scaleX);
+        var y = (int) ((texelY + offsetY) * scaleY);
+        var index = x + y * stride;
+        return index >= 0 && index < data.Length ? data[index] : default;
     }
 
     private static void VertexXYToTexelXY(int vertexX, int vertexY,

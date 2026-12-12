@@ -23,7 +23,16 @@ public static class SceneExpansionPlanner
         return o.ClassName.Contains("PrefabActor", StringComparison.OrdinalIgnoreCase)
             || o.ClassName.Contains("InstancedStaticMesh", StringComparison.OrdinalIgnoreCase)
             || o.ComponentClass.Contains("InstancedStaticMesh", StringComparison.OrdinalIgnoreCase)
-            || o.ClassName.Contains("Foliage", StringComparison.OrdinalIgnoreCase);
+            || o.ClassName.Contains("Foliage", StringComparison.OrdinalIgnoreCase)
+            || IsLandscape(o);
+    }
+
+    /// <summary>Landscape actors (ALandscape/ALandscapeStreamingProxy) have no mesh path of
+    /// their own; their terrain is expanded from the embedded landscape components.</summary>
+    public static bool IsLandscape(MapObject o)
+    {
+        return o.ClassName.Contains("Landscape", StringComparison.OrdinalIgnoreCase)
+            || o.ComponentClass.Contains("Landscape", StringComparison.OrdinalIgnoreCase);
     }
 
     public static SceneExpansionPlan Build(

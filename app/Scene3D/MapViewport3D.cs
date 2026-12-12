@@ -36,6 +36,9 @@ public sealed class MapViewport3D : GLControl
     private readonly HashSet<string> _requestedAssets = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<MapObject> _sceneRequested = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<MapObject, RenderSceneAsset> _sceneAssets = new(ReferenceEqualityComparer.Instance);
+    private IReadOnlyDictionary<string, MapObject> _ownerLookup = new Dictionary<string, MapObject>(StringComparer.Ordinal);
+    private MapModel? _ownerLookupModel;
+    private IReadOnlyList<MapObject>? _ownerLookupVisible;
     private int _loadedAssetCount;
     private SceneBuildMode _sceneMode = SceneBuildMode.VisibleOnly;
     private SceneBuildPlan? _lastPlan;
@@ -176,7 +179,7 @@ public sealed class MapViewport3D : GLControl
         {
             if (!o.HasTransform || !o.HasFiniteTransform || o.Deleted) continue;
             if (string.IsNullOrWhiteSpace(o.MeshPath)) continue;
-            var actorModel = BuildModel(o, ToRender(o));
+            var actorModel = BuildModel(DisplayOf(o));
             if (_renderer.TryGetWorldBounds(o.MeshPath, actorModel, out var meshMin, out var meshMax))
                 AddBounds(meshMin, meshMax);
         }
@@ -462,7 +465,7 @@ public sealed class MapViewport3D : GLControl
             foreach (var owner in _sceneRequested)
             {
                 if (!_assetService.TryGetCachedScene(owner, out var scene)) continue;
-                if (scene.GeneratedMesh is not null) _renderer.UploadAsset(scene.GeneratedMesh);
+                foreach (var generated in scene.GeneratedMeshes) _renderer.UploadAsset(generated);
             }
             RebuildScene();
             StatusChanged?.Invoke("3D context recovered.");
@@ -669,17 +672,26 @@ public sealed class MapViewport3D : GLControl
     private void ApplySceneAsset(RenderSceneAsset scene)
     {
         _sceneAssets[scene.Owner] = scene;
-        if (scene.GeneratedMesh is { IsSolid: true })
+        // Generated meshes (landscape terrain) are uploaded directly and never go through
+        // the static-mesh solid gate or the asset request path.
+        var generatedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var generated in scene.GeneratedMeshes)
         {
-            try { _renderer.UploadAsset(scene.GeneratedMesh); }
+            generatedKeys.Add(generated.Key);
+            try { _renderer.UploadAsset(generated); }
             catch (Exception ex)
             {
-                _renderer.RemoveAsset(scene.GeneratedMesh.Key);
-                StatusChanged?.Invoke($"3D generated mesh upload failed: {scene.GeneratedMesh.Key}: {ex.Message}");
+                _renderer.RemoveAsset(generated.Key);
+                StatusChanged?.Invoke($"3D generated mesh upload failed: {generated.Key}: {ex.Message}");
             }
         }
         foreach (var node in scene.Nodes)
+        {
+            // Requesting a generated mesh as a static mesh asset would only produce a
+            // "not found" failure.
+            if (generatedKeys.Contains(node.MeshPath)) continue;
             RequestAsset(node.MeshPath);
+        }
         RebuildScene();
         StatusChanged?.Invoke($"3D scene nodes loaded: {scene.Nodes.Length} ({scene.Owner.Name})");
     }
@@ -838,6 +850,7 @@ public sealed class MapViewport3D : GLControl
         _pickPoints.Clear();
         _pickIdOwners.Clear();
         _nextPickId = 0;
+        EnsureOwnerLookup();
         UpdateGrid();
         var policy = _sceneMode == SceneBuildMode.WholeMap
             ? new SceneBuildPolicy(false)
@@ -851,14 +864,15 @@ public sealed class MapViewport3D : GLControl
         foreach (var c in plan.Candidates)
         {
             var o = c.Object;
-            var position = ToRender(o);
+            var display = DisplayOf(o);
+            var position = ToRender(display);
             var marker = new RenderMarker(position,
                 ToVector(c.Selected ? UiTheme.Accent : MapCanvas.GetPaletteColor(ClassCategory.From(o.ClassName))), 0.45f);
             _pickPoints.Add((o, position));
             if (c.Selected) _selectedMarkers.Add(marker);
             if (c.AssetState == MeshAssetState.Solid)
             {
-                AddInstance(c.MeshPath, BuildModel(o, position), c.Selected, o);
+                AddInstance(c.MeshPath, BuildModel(display), c.Selected, o);
                 continue;
             }
             RequestAsset(c.MeshPath);
@@ -888,7 +902,7 @@ public sealed class MapViewport3D : GLControl
             if (inst.NodeIndex < 0 || inst.NodeIndex >= scene.Nodes.Length) continue;
             var owner = inst.Owner;
             var node = scene.Nodes[inst.NodeIndex];
-            var root = BuildModel(owner, ToRender(owner));
+            var root = BuildModel(DisplayOf(owner));
             var model = root * node.LocalModel;   // Row-Vector: local zuerst, dann Owner-World
             AddInstance(inst.MeshPath, model, _controller.Selection.Contains(owner), owner);
             if (pickedOwners.Add(owner))
@@ -896,6 +910,25 @@ public sealed class MapViewport3D : GLControl
         }
         _lastExpansion = expansion;
         Invalidate();
+    }
+
+    /// <summary>
+    /// Owner-relative actors resolve against the full model (a filter may hide the owner);
+    /// the visible list is merged in for region composites whose owners live in other tiles.
+    /// Cached by model/visible identity: RebuildScene also runs on every drag preview, where
+    /// the lookup contents (object references) stay valid.
+    /// </summary>
+    private void EnsureOwnerLookup()
+    {
+        var model = _controller.Model;
+        var visible = _controller.Visible;
+        if (ReferenceEquals(_ownerLookupModel, model) && ReferenceEquals(_ownerLookupVisible, visible))
+            return;
+        _ownerLookupModel = model;
+        _ownerLookupVisible = visible;
+        _ownerLookup = MapDisplayTransform.BuildLookup(model is { } tileModel
+            ? tileModel.Objects.Concat(visible)
+            : visible);
     }
 
     private void UpdateGrid()
@@ -937,17 +970,22 @@ public sealed class MapViewport3D : GLControl
         _assetService.RequestAsset(path);
     }
 
-    private static Matrix4 BuildModel(MapObject o, Vector3 position)
+    private static Matrix4 BuildModel(in DisplayTransform t)
     {
-        var (qx, qy, qz, qw) = MeshTransformGuard.GuardQuaternion(o.QX, o.QZ, -o.QY, o.QW);
+        var (qx, qy, qz, qw) = MeshTransformGuard.GuardQuaternion(t.QX, t.QZ, -t.QY, t.QW);
         var q = new Quaternion(qx, qy, qz, qw);
-        var (sx, sy, sz) = MeshTransformGuard.GuardScale(o.SX, o.SZ, o.SY);
+        var (sx, sy, sz) = MeshTransformGuard.GuardScale(t.SX, t.SZ, t.SY);
         var scale = new Vector3(sx, sy, sz);
-        return Matrix4.CreateScale(scale) * Matrix4.CreateFromQuaternion(q) * Matrix4.CreateTranslation(position);
+        return Matrix4.CreateScale(scale) * Matrix4.CreateFromQuaternion(q) * Matrix4.CreateTranslation(ToRender(t));
     }
 
-    private static Vector3 ToRender(MapObject o) =>
-        new(o.X * 0.01f, o.Z * 0.01f, -o.Y * 0.01f);
+    /// <summary>Display transform: owner-relative actors are composed into tile-local space.</summary>
+    private DisplayTransform DisplayOf(MapObject o) => MapDisplayTransform.Resolve(o, _ownerLookup);
+
+    private Vector3 ToRender(MapObject o) => ToRender(DisplayOf(o));
+
+    private static Vector3 ToRender(in DisplayTransform t) =>
+        new(t.X * 0.01f, t.Z * 0.01f, -t.Y * 0.01f);
 
     private static Vector3 ToVector(Color c) =>
         new(c.R / 255f, c.G / 255f, c.B / 255f);

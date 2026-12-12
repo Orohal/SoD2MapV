@@ -5,6 +5,7 @@ using AssetRipper.TextureDecoder.Bc;
 using AssetRipper.TextureDecoder.Etc;
 using AssetRipper.TextureDecoder.Pvrtc;
 using AssetRipper.TextureDecoder.Rgb.Formats;
+using CUE4Parse.FileProvider;
 using CUE4Parse.UE4.Assets.Exports.Texture;
 using CUE4Parse.UE4.Exceptions;
 
@@ -22,16 +23,36 @@ internal readonly record struct DecodedTexture(int Width, int Height, EPixelForm
 /// </summary>
 internal static class TextureDecode
 {
-    public static DecodedTexture? Decode(UTexture texture, int maxMipSize)
+    public static DecodedTexture? Decode(UTexture texture, int maxMipSize, IFileProvider? provider = null)
     {
         if (texture.PlatformData is { FirstMipToSerialize: >= 0, VTData: { } vt } && vt.IsInitialized())
             throw new NotSupportedException("virtual textures are not supported without CUE4Parse-Conversion");
 
-        var mip = texture.GetMip(texture.GetMipIndexByMaxSize(maxMipSize));
-        if (mip is null) return null;
+        var mips = texture.PlatformData?.Mips;
+        if (mips is null || mips.Length == 0) return null;
+        var infos = new TextureMipInfo[mips.Length];
+        for (var i = 0; i < mips.Length; i++) infos[i] = new TextureMipInfo(mips[i].SizeX, mips[i].SizeY);
+
+        // Largest readable mip within the cap: inline payloads, provider-backed mips and
+        // generic external .ubulk files all resolve through TextureMipSource.
+        foreach (var index in TextureMipSource.SelectMipCandidates(infos, maxMipSize))
+        {
+            var bytes = TextureMipSource.ReadMipBytes(texture, mips[index], index, provider);
+            if (bytes is not { Length: > 0 }) continue;
+            return DecodeMip(texture, mips[index], bytes);
+        }
+        return null;
+    }
+
+    /// <summary>Decodes already-read mip bytes (same format/channel contract as
+    /// <see cref="Decode"/>). Throws for unsupported formats like the former path.</summary>
+    public static DecodedTexture? DecodeMip(UTexture texture, FTexture2DMipMap mip, byte[] bytes)
+    {
+        if (texture.PlatformData is { FirstMipToSerialize: >= 0, VTData: { } vt } && vt.IsInitialized())
+            throw new NotSupportedException("virtual textures are not supported without CUE4Parse-Conversion");
 
         var format = texture.Format;
-        if (mip.BulkData?.Data is not { Length: > 0 } bytes)
+        if (bytes is not { Length: > 0 })
             throw new ParserException("Supplied MipMap is null or has empty data!");
         if (!PixelFormatUtils.PixelFormats.TryGetValue(format, out var formatInfo) ||
             !formatInfo.Supported || formatInfo.BlockBytes == 0)

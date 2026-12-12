@@ -117,12 +117,15 @@ public static class RegionCompositePlanner
             var tileName = tile.TileName ?? string.Empty;
             var frame = TileWorldProjector.FromModel(model);
             var modelObjects = model.Objects ?? new List<MapObject>();
+            var ownerLookup = MapDisplayTransform.BuildLookup(modelObjects);
             for (var j = 0; j < modelObjects.Count; j++)
             {
                 var obj = modelObjects[j];
                 if (obj == null)
                     continue;
-                var world = TileWorldProjector.ToWorld(obj.X, obj.Y, frame);
+                // Owner-relative actors first compose into tile-local space, then the tile offset.
+                var display = MapDisplayTransform.Position(obj, ownerLookup);
+                var world = TileWorldProjector.ToWorld(display.X, display.Y, frame);
                 objects.Add(new CompositeObjectView(obj, tilePath, tileName, world.X, world.Y, selectedSet.Contains(obj)));
             }
         }

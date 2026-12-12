@@ -1047,6 +1047,7 @@ internal static class Program
         ScenePickResolverChecks();
         PickIdCodecChecks();
         SceneExpansionPlannerChecks();
+        LandscapeLayerPlannerChecks();
         RegionMapPlannerChecks();
         TileWorldProjectorChecks();
         CrossTileSelectionMapperChecks();
@@ -1074,6 +1075,7 @@ internal static class Program
         TreeViewExpansionPlannerChecks();
         CanvasSpatialIndexChecks();
         MeshTransformGuardChecks();
+        MapDisplayTransformChecks();
     }
 
     private static void CanvasSpatialIndexChecks()
@@ -1869,6 +1871,25 @@ internal static class Program
             && !SceneExpansionPlanner.IsExpandable(staticMesh),
             $"prefab={SceneExpansionPlanner.IsExpandable(prefab)} instClass={SceneExpansionPlanner.IsExpandable(instancedByClass)} instComp={SceneExpansionPlanner.IsExpandable(instancedByComponent)} foliage={SceneExpansionPlanner.IsExpandable(foliage)} static={SceneExpansionPlanner.IsExpandable(staticMesh)}");
 
+        // 2b) Landscape-Actor: expandierbar über die Klasse, ohne eigenen MeshPath
+        var landscape = Mk("LandscapeStreamingProxy4_0", "LandscapeStreamingProxy", componentClass: "SceneComponent", exportIndex: 20);
+        Check("SceneExpansion Landscape-Actor expandierbar (ClassName, leerer MeshPath)",
+            SceneExpansionPlanner.IsExpandable(landscape)
+            && SceneExpansionPlanner.IsLandscape(landscape)
+            && !SceneExpansionPlanner.IsLandscape(staticMesh),
+            $"expandable={SceneExpansionPlanner.IsExpandable(landscape)} landscape={SceneExpansionPlanner.IsLandscape(landscape)} static={SceneExpansionPlanner.IsLandscape(staticMesh)}");
+        var landscapePlan = SceneExpansionPlanner.Build(
+            SceneBuildMode.WholeMap,
+            new[] { landscape },
+            Array.Empty<MapObject>(),
+            _ => null,
+            _ => false,
+            (0, 0, 0));
+        Check("SceneExpansion WholeMap Landscape -> Owner angefragt",
+            landscapePlan.OwnersToRequest.Count == 1 && ReferenceEquals(landscapePlan.OwnersToRequest[0].Owner, landscape)
+            && landscapePlan.TotalOwners == 1 && landscapePlan.Instances.Count == 0,
+            $"req={landscapePlan.OwnersToRequest.Count} owners={landscapePlan.TotalOwners}");
+
         // 3) WholeMap, kein gecachter Scene -> OwnersToRequest enthält Owner
         var noCache = SceneExpansionPlanner.Build(
             SceneBuildMode.WholeMap,
@@ -1984,6 +2005,99 @@ internal static class Program
         Check("SceneExpansion filtert Deleted/!HasTransform/NaN/nicht-expandierbar",
             filtered.TotalOwners == 0 && filtered.OwnersToRequest.Count == 0 && filtered.Instances.Count == 0,
             $"totalOwners={filtered.TotalOwners} req={filtered.OwnersToRequest.Count}");
+    }
+
+    private static void LandscapeLayerPlannerChecks()
+    {
+        Console.WriteLine("LandscapeLayerPlanner (pure semantics):");
+
+        var allocations = new[]
+        {
+            new LandscapeLayerAllocation("dirt_blend", 0, 0),
+            new LandscapeLayerAllocation("grass_blend", 0, 1),
+            new LandscapeLayerAllocation("rock_blend", 0, 2),
+            new LandscapeLayerAllocation("exposed", 0, 3),
+            new LandscapeLayerAllocation("hill", 1, 0),
+            new LandscapeLayerAllocation("watered", 1, 2),
+        };
+
+        // 1) Top-4 aus 6 Layern, absteigend, auf Summe 1 normalisiert
+        var plan = LandscapeLayerPlanner.Plan(allocations, new[] { 6f, 5f, 4f, 3f, 2f, 1f });
+        var sum = plan.Slots.Sum(s => s.Weight);
+        Check("LandscapeLayerPlanner Top-4 bei 6 Layern + Normalisierung",
+            plan.Slots.Count == 4
+            && plan.Slots.Select(s => s.LayerName).SequenceEqual(new[] { "dirt_blend", "grass_blend", "rock_blend", "exposed" })
+            && MathF.Abs(sum - 1f) < 1e-5f
+            && MathF.Abs(plan.Slots[0].Weight - 6f / 18f) < 1e-5f
+            && MathF.Abs(plan.TotalWeight - 18f) < 1e-5f,
+            $"slots={string.Join(",", plan.Slots.Select(s => s.LayerName + ":" + s.Weight.ToString("0.###", CultureInfo.InvariantCulture)))} sum={sum}");
+
+        // 2) Deterministisch + Tie-Break nach Allokationsreihenfolge
+        var tieA = LandscapeLayerPlanner.Plan(allocations, new[] { 1f, 1f, 1f, 1f, 1f, 1f });
+        var tieB = LandscapeLayerPlanner.Plan(allocations, new[] { 1f, 1f, 1f, 1f, 1f, 1f });
+        Check("LandscapeLayerPlanner deterministisch + Tie-Break Allokationsreihenfolge",
+            tieA.Slots.Select(s => s.AllocationIndex).SequenceEqual(new[] { 0, 1, 2, 3 })
+            && tieA.Slots.Select(s => s.LayerName).SequenceEqual(tieB.Slots.Select(s => s.LayerName))
+            && tieA.Slots.All(s => MathF.Abs(s.Weight - 0.25f) < 1e-5f),
+            $"order={string.Join(",", tieA.Slots.Select(s => s.LayerName))}");
+
+        // 3) Fehlende Weightmap -> erster Layer dominant (Fallback), kein leeres Plan
+        var fallback = LandscapeLayerPlanner.Plan(allocations, null);
+        var noAllocations = LandscapeLayerPlanner.Plan(Array.Empty<LandscapeLayerAllocation>(), new[] { 1f });
+        Check("LandscapeLayerPlanner fehlende Weightmap -> erster Layer dominant",
+            fallback.UsedFallback && fallback.Slots.Count == 1 && fallback.Slots[0].LayerName == "dirt_blend"
+            && MathF.Abs(fallback.Slots[0].Weight - 1f) < 1e-5f
+            && noAllocations.Slots.Count == 0 && !noAllocations.UsedFallback,
+            $"fallback={fallback.UsedFallback} slots={fallback.Slots.Count} empty={noAllocations.Slots.Count}");
+
+        // 4) Ungültige Gewichte werden geklemmt
+        Check("LandscapeLayerPlanner NaN/Inf/negativ -> 0",
+            LandscapeLayerPlanner.Sanitize(float.NaN) == 0f
+            && LandscapeLayerPlanner.Sanitize(float.PositiveInfinity) == 0f
+            && LandscapeLayerPlanner.Sanitize(-2f) == 0f
+            && LandscapeLayerPlanner.Sanitize(0.5f) == 0.5f);
+
+        // 5) Token-Matching Layer -> Texturparameter
+        var matches = new[]
+        {
+            ("grass_blend", "Grass A"), ("dirt_blend", "Soil A"), ("rock_blend", "Rock a"),
+            ("exposed", "P1 A"), ("hill", "P3 A"), ("gravel", "Gravel A"), ("scrub", "Scrub A"),
+            ("watered", "Soil A"), ("unbekannt", ""),
+        };
+        Check("LandscapeLayerPlanner Token-Matching (grass/dirt/rock/exposed/hill/gravel/scrub/water)",
+            matches.All(m => LandscapeLayerPlanner.MatchTextureParameter(m.Item1) == m.Item2),
+            string.Join(",", matches.Select(m => m.Item1 + "->" + LandscapeLayerPlanner.MatchTextureParameter(m.Item1))));
+
+        // 6) Textur-Fallback: Token fehlt -> PM_Diffuse -> Diffuse -> erste Textur -> null
+        Check("LandscapeLayerPlanner Textur-Fallback PM_Diffuse/Diffuse/erste",
+            LandscapeLayerPlanner.ResolveTextureParameter("grass_blend", new[] { "noise", "Grass A" }) == "Grass A"
+            && LandscapeLayerPlanner.ResolveTextureParameter("unbekannt", new[] { "noise", "PM_Diffuse" }) == "PM_Diffuse"
+            && LandscapeLayerPlanner.ResolveTextureParameter("unbekannt", new[] { "noise", "Diffuse" }) == "Diffuse"
+            && LandscapeLayerPlanner.ResolveTextureParameter("unbekannt", new[] { "noise" }) == "noise"
+            && LandscapeLayerPlanner.ResolveTextureParameter("grass_blend", Array.Empty<string>()) is null,
+            $"grass={LandscapeLayerPlanner.ResolveTextureParameter("grass_blend", new[] { "noise", "Grass A" })} unknown={LandscapeLayerPlanner.ResolveTextureParameter("unbekannt", new[] { "noise" })}");
+
+        // 7) Vertex-Blend: normalisiert, Guard bei Summe 0
+        var blendPlan = LandscapeLayerPlanner.Plan(new[]
+        {
+            new LandscapeLayerAllocation("a", 0, 0),
+            new LandscapeLayerAllocation("b", 0, 1),
+        }, new[] { 3f, 1f });
+        var blend = LandscapeLayerPlanner.Blend(blendPlan, new[] { 3f, 1f });
+        var zeroBlend = LandscapeLayerPlanner.Blend(blendPlan, new[] { 0f, 0f });
+        Check("LandscapeLayerPlanner Vertex-Blend normalisiert + Guard",
+            MathF.Abs(blend.X - 0.75f) < 1e-5f && MathF.Abs(blend.Y - 0.25f) < 1e-5f
+            && MathF.Abs(zeroBlend.X - 1f) < 1e-5f && zeroBlend.Y == 0f,
+            $"blend=({blend.X},{blend.Y}) zero=({zeroBlend.X},{zeroBlend.Y})");
+
+        // 8) Weightmap-Kanal -> Byte-Offset (BGRA: R=2, G=1, B=0, A=3)
+        Check("LandscapeLayerPlanner Kanal-Mapping BGRA/RGBA",
+            LandscapeLayerPlanner.ChannelByteOffset(0, true) == 2
+            && LandscapeLayerPlanner.ChannelByteOffset(1, true) == 1
+            && LandscapeLayerPlanner.ChannelByteOffset(2, true) == 0
+            && LandscapeLayerPlanner.ChannelByteOffset(3, true) == 3
+            && LandscapeLayerPlanner.ChannelByteOffset(0, false) == 0
+            && LandscapeLayerPlanner.ChannelByteOffset(3, false) == 3);
     }
 
     private static void SelectionIndexMapperChecks()
@@ -3469,6 +3583,98 @@ internal static class Program
             $"got=({nx},{ny},{nz},{nw})");
     }
 
+    private static MapObject TransformObject(string name, float x, float y, float z,
+        float qx = 0f, float qy = 0f, float qz = 0f, float qw = 1f,
+        float sx = 1f, float sy = 1f, float sz = 1f, string owner = "")
+        => new()
+        {
+            Name = name, Owner = owner, HasTransform = true,
+            X = x, Y = y, Z = z, QX = qx, QY = qy, QZ = qz, QW = qw, SX = sx, SY = sy, SZ = sz,
+        };
+
+    private static bool Near(float a, float b, float eps = 1e-3f) => MathF.Abs(a - b) <= eps;
+
+    private static void MapDisplayTransformChecks()
+    {
+        Console.WriteLine("MapDisplayTransform (owner-relative display composition):");
+
+        // 1) reine Owner-Translation
+        var owner = TransformObject("prefab", 1000f, 2000f, 300f);
+        var child = TransformObject("crate", 100f, 50f, 10f, owner: "prefab");
+        var lookup = MapDisplayTransform.BuildLookup(new[] { owner, child });
+        var moved = MapDisplayTransform.Resolve(child, lookup);
+        Check("MapDisplayTransform owner translation composes",
+            Near(moved.X, 1100f) && Near(moved.Y, 2050f) && Near(moved.Z, 310f)
+            && Near(moved.SX, 1f) && Near(moved.QW, 1f),
+            $"got=({moved.X},{moved.Y},{moved.Z})");
+
+        // 2) Owner-Rotation 90 Grad um Z (Yaw)
+        var h = MathF.PI / 4f;
+        var rotOwner = TransformObject("rot", 1000f, 2000f, 0f, qz: MathF.Sin(h), qw: MathF.Cos(h));
+        var rotChild = TransformObject("crate", 100f, 0f, 0f, owner: "rot");
+        var rotLookup = MapDisplayTransform.BuildLookup(new[] { rotOwner, rotChild });
+        var rotated = MapDisplayTransform.Resolve(rotChild, rotLookup);
+        Check("MapDisplayTransform owner rotation 90deg composes",
+            Near(rotated.X, 1000f) && Near(rotated.Y, 2100f) && Near(rotated.Z, 0f),
+            $"got=({rotated.X},{rotated.Y},{rotated.Z})");
+
+        // 3) Owner-Skalierung
+        var scaleOwner = TransformObject("scaled", 10f, 20f, 30f, sx: 2f, sy: 3f, sz: 4f);
+        var scaleChild = TransformObject("crate", 100f, 100f, 100f, owner: "scaled");
+        var scaleLookup = MapDisplayTransform.BuildLookup(new[] { scaleOwner, scaleChild });
+        var scaled = MapDisplayTransform.Resolve(scaleChild, scaleLookup);
+        Check("MapDisplayTransform owner scale composes",
+            Near(scaled.X, 210f) && Near(scaled.Y, 320f) && Near(scaled.Z, 430f)
+            && Near(scaled.SX, 2f) && Near(scaled.SY, 3f) && Near(scaled.SZ, 4f),
+            $"got=({scaled.X},{scaled.Y},{scaled.Z}) s=({scaled.SX},{scaled.SY},{scaled.SZ})");
+
+        // 4) fehlender Owner -> unveraenderte Anzeige
+        var orphan = TransformObject("orphan", 100f, 50f, 10f, owner: "does_not_exist");
+        var orphanLookup = MapDisplayTransform.BuildLookup(new[] { orphan });
+        var orphanResolved = MapDisplayTransform.Resolve(orphan, orphanLookup);
+        Check("MapDisplayTransform missing owner leaves display unchanged",
+            orphanResolved == MapDisplayTransform.From(orphan),
+            $"got=({orphanResolved.X},{orphanResolved.Y},{orphanResolved.Z})");
+
+        // 5) Self-Owner-Guard
+        var self = TransformObject("self", 42f, 43f, 44f);
+        self.Owner = "self";
+        var selfLookup = MapDisplayTransform.BuildLookup(new[] { self });
+        var selfResolved = MapDisplayTransform.Resolve(self, selfLookup);
+        Check("MapDisplayTransform self-owner guard keeps own transform",
+            selfResolved == MapDisplayTransform.From(self),
+            $"got=({selfResolved.X},{selfResolved.Y},{selfResolved.Z})");
+
+        // 6) Zyklus-Guard A -> B -> A
+        var a = TransformObject("a", 100f, 0f, 0f, owner: "b");
+        var b = TransformObject("b", 0f, 200f, 0f, owner: "a");
+        var cycleLookup = MapDisplayTransform.BuildLookup(new[] { a, b });
+        var cycleResolved = MapDisplayTransform.Resolve(a, cycleLookup);
+        Check("MapDisplayTransform owner cycle guard keeps own transform",
+            cycleResolved == MapDisplayTransform.From(a)
+            && float.IsFinite(cycleResolved.X) && float.IsFinite(cycleResolved.Y),
+            $"got=({cycleResolved.X},{cycleResolved.Y})");
+
+        // 7) Kette Grosseltern -> Eltern -> Kind
+        var grand = TransformObject("grand", 100f, 200f, 0f);
+        var mid = TransformObject("mid", 10f, 0f, 0f, owner: "grand");
+        var leaf = TransformObject("leaf", 5f, 0f, 0f, owner: "mid");
+        var chainLookup = MapDisplayTransform.BuildLookup(new[] { grand, mid, leaf });
+        var chainResolved = MapDisplayTransform.Resolve(leaf, chainLookup);
+        Check("MapDisplayTransform owner chain composes all ancestors",
+            Near(chainResolved.X, 115f) && Near(chainResolved.Y, 200f),
+            $"got=({chainResolved.X},{chainResolved.Y})");
+
+        // 8) ungueltiger Owner (NaN) -> unveraenderte Anzeige, kein NaN
+        var badOwner = TransformObject("bad", float.NaN, 0f, 0f);
+        var badChild = TransformObject("crate", 7f, 8f, 9f, owner: "bad");
+        var badLookup = MapDisplayTransform.BuildLookup(new[] { badOwner, badChild });
+        var badResolved = MapDisplayTransform.Resolve(badChild, badLookup);
+        Check("MapDisplayTransform non-finite owner falls back to own transform",
+            badResolved == MapDisplayTransform.From(badChild) && float.IsFinite(badResolved.X),
+            $"got=({badResolved.X},{badResolved.Y},{badResolved.Z})");
+    }
+
     private static void TileWorldProjectorChecks()
     {
         Console.WriteLine("TileWorldProjector (pure semantics):");
@@ -3779,6 +3985,20 @@ internal static class Program
             && float.IsNaN(nanPlan.Objects[0].WorldX)
             && float.IsPositiveInfinity(nanPlan.Objects[0].WorldY),
             $"world=({nanPlan.Objects.FirstOrDefault()?.WorldX},{nanPlan.Objects.FirstOrDefault()?.WorldY}) local=({nanObj.X},{nanObj.Y})");
+
+        // Owner-relative actors: the composite projects the COMPOSED tile-local position, then
+        // adds the tile offset - the stored local values stay untouched.
+        var ownerObj = new MapObject { Name = "Prefab", X = 1000, Y = 500, HasTransform = true, QW = 1, SX = 1, SY = 1, SZ = 1 };
+        var childObj = new MapObject { Name = "Crate", Owner = "Prefab", X = 10, Y = 20, HasTransform = true, QW = 1, SX = 1, SY = 1, SZ = 1 };
+        var ownerRegion = new RegionMapPlan("r", "R", new List<RegionTileRef> { new("/maps/O.umap", "O", 0, 0, false) }, new List<string>());
+        var ownerPlan = RegionCompositePlanner.Build(ownerRegion,
+            new List<(string TilePath, MapModel Model)> { ("/maps/O.umap", Model("/maps/O.umap", true, 100, 200, ownerObj, childObj)) },
+            null);
+        Check("RegionCompositePlanner owner-relative child -> composed tile-local + tile offset, local unchanged",
+            ownerPlan.Objects.Count == 2
+            && ownerPlan.Objects[1].WorldX == 1110f && ownerPlan.Objects[1].WorldY == 720f
+            && childObj.X == 10f && childObj.Y == 20f,
+            $"world=({ownerPlan.Objects.ElementAtOrDefault(1)?.WorldX},{ownerPlan.Objects.ElementAtOrDefault(1)?.WorldY}) local=({childObj.X},{childObj.Y})");
     }
     private static void RegionEditRouterChecks()
     {

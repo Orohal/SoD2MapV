@@ -111,10 +111,10 @@ jobs:
           $passed = [int]$match.Groups[1].Value
           $failed = [int]$match.Groups[2].Value
           # Minimum, not an exact count: further characterization checks are being added.
-          if ($failed -ne 0 -or $passed -lt 372) {
-            throw "Characterization: $passed bestanden, $failed fehlgeschlagen (erwartet: >= 372 bestanden, 0 fehlgeschlagen)."
+          if ($failed -ne 0 -or $passed -lt 391) {
+            throw "Characterization: $passed bestanden, $failed fehlgeschlagen (erwartet: >= 391 bestanden, 0 fehlgeschlagen)."
           }
-          Write-Host "Characterization OK: $passed bestanden, 0 fehlgeschlagen (>= 372)."
+          Write-Host "Characterization OK: $passed bestanden, 0 fehlgeschlagen (>= 391)."
 
       - name: Assert extracted services are WinForms-free
         shell: pwsh
@@ -153,7 +153,9 @@ jobs:
             'CameraMoveMapper',
             'ShortcutResolver',
             'ScenePickResolver',
-            'PickIdCodec'
+            'PickIdCodec',
+            'LandscapeLayerPlanner',
+            'MapDisplayTransform'
           )
           $hits = @()
           foreach ($name in $services) {

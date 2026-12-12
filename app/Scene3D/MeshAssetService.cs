@@ -20,7 +20,6 @@ using CUE4Parse.UE4.Objects.UObject;
 using CUE4Parse.UE4.Pak.Objects;
 using CUE4Parse.UE4.Readers;
 using OpenTK.Mathematics;
-using Vector4 = System.Numerics.Vector4;
 using Quaternion = OpenTK.Mathematics.Quaternion;
 
 namespace SoD2MapViewer;
@@ -241,7 +240,8 @@ public sealed class MeshAssetService : IDisposable
         catch { }
 
         var nodes = new List<RenderSceneNode>();
-        RenderMeshAsset? generatedMesh = null;
+        var generatedMeshes = new List<RenderMeshAsset>();
+        var materialResolver = new LandscapeMaterialResolver(provider);
         var seen = new HashSet<int>();
         foreach (var pointer in pointers)
         {
@@ -255,12 +255,16 @@ public sealed class MeshAssetService : IDisposable
                 if (scene is ULandscapeComponent landscape)
                 {
                     var key = $"landscape:{mapPath}:{owner.ExportIndex}:{scene.Name}";
-                    generatedMesh = MeshConversion.FromLandscapeComponent(key, landscape);
-                    foreach (var material in generatedMesh.Materials)
+                    var part = MeshConversion.FromLandscapeComponent(key, landscape, out var layerPlan);
+                    var material = materialResolver.Resolve(landscape, actor, layerPlan);
+                    if (material is not null)
                     {
-                        material.BaseColor = new Vector4(0.30f, 0.33f, 0.37f, 1f);
-                        material.BaseTexture = null;
+                        part.Materials[0] = material;
+                        part.ApproxBytes += material.LayerTextures.Sum(t => t?.ApproxBytes ?? 0);
                     }
+                    // One mesh per component: the node carries the component's own transform
+                    // (translation in quad units + scale), exactly like the pre-merge path.
+                    generatedMeshes.Add(part);
                     nodes.Add(new RenderSceneNode(key, local));
                 }
                 else if (scene is UStaticMeshComponent staticMesh)
@@ -283,7 +287,13 @@ public sealed class MeshAssetService : IDisposable
                 // One unsupported component must not discard the rest of the actor.
             }
         }
-        return new RenderSceneAsset { Owner = owner, Nodes = nodes.ToArray(), GeneratedMesh = generatedMesh };
+
+        return new RenderSceneAsset
+        {
+            Owner = owner,
+            Nodes = nodes.ToArray(),
+            GeneratedMeshes = generatedMeshes.ToArray(),
+        };
     }
 
     private static FTransform GetActorRelativeTransform(USceneComponent component, USceneComponent? root)
