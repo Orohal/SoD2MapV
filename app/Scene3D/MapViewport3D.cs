@@ -926,7 +926,13 @@ public sealed class MapViewport3D : GLControl
             var owner = inst.Owner;
             var node = scene.Nodes[inst.NodeIndex];
             var root = BuildModel(DisplayOf(owner));
-            var model = root * node.LocalModel;   // Row-Vector: local zuerst, dann Owner-World
+            // Row-vector convention: p * (local * root) applies the component-local
+            // transform first and the owner (actor) transform second. The other order
+            // (root * local) would apply the owner first, which drops the component
+            // translation scaling: landscape spline meshes carry their segment placement
+            // in the component-local transform (scale 1/200, position in cm) and ended up
+            // unscaled at the tile origin, buried under the terrain.
+            var model = node.LocalModel * root;
             AddInstance(inst.MeshPath, model, _controller.Selection.Contains(owner), owner);
             if (pickedOwners.Add(owner))
                 _pickPoints.Add((owner, ToRender(owner)));

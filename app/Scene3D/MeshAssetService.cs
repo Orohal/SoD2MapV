@@ -11,6 +11,7 @@ using CUE4Parse.UE4.Assets.Exports;
 using CUE4Parse.UE4.Assets.Exports.Actor;
 using CUE4Parse.UE4.Assets.Exports.Component;
 using CUE4Parse.UE4.Assets.Exports.Component.Landscape;
+using CUE4Parse.UE4.Assets.Exports.Component.SplineMesh;
 using CUE4Parse.UE4.Assets.Exports.Component.StaticMesh;
 using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
@@ -231,6 +232,24 @@ public sealed class MeshAssetService : IDisposable
                     Add(staticMesh.Component);
         }
 
+        // Roads/guardrails are cooked spline mesh components owned by the landscape splines
+        // component (a child of the landscape actor), not by the actor's InstanceComponents.
+        foreach (var pointer in pointers.ToArray())
+        {
+            if (pointer is null || pointer.IsNull) continue;
+            try
+            {
+                if (pointer.Load() is ULandscapeSplinesComponent splines)
+                    foreach (var meshPointer in splines.GetOrDefault<FPackageIndex?[]>(
+                                 "CookedForeignMeshComponents", Array.Empty<FPackageIndex?>()))
+                        Add(meshPointer);
+            }
+            catch
+            {
+                // Unreadable splines component: the terrain part of the actor still renders.
+            }
+        }
+
         USceneComponent? rootScene = null;
         try
         {
@@ -264,6 +283,17 @@ public sealed class MeshAssetService : IDisposable
                     }
                     // One mesh per component: the node carries the component's own transform
                     // (translation in quad units + scale), exactly like the pre-merge path.
+                    generatedMeshes.Add(part);
+                    nodes.Add(new RenderSceneNode(key, local));
+                }
+                else if (scene is USplineMeshComponent splineMesh)
+                {
+                    var mesh = splineMesh.GetStaticMesh();
+                    if (mesh is null || mesh.IsNull) continue;
+                    // Spline segments are deformed per component (the base mesh alone would
+                    // lose the spline direction), so they are generated meshes like terrain.
+                    var key = $"spline:{mapPath}:{owner.ExportIndex}:{scene.Name}";
+                    var part = MeshConversion.FromSplineMeshComponent(key, splineMesh);
                     generatedMeshes.Add(part);
                     nodes.Add(new RenderSceneNode(key, local));
                 }

@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using CUE4Parse.UE4.Assets.Exports.Component.Landscape;
+using CUE4Parse.UE4.Assets.Exports.Component.SplineMesh;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 using CUE4Parse.UE4.Assets.Exports.Texture;
 using CUE4Parse.UE4.Objects.Core.Math;
@@ -87,6 +88,59 @@ public static class MeshConversion
 
         return Build(key, vertices, indices, sections, screenSize, materialCount);
     }
+
+    /// <summary>
+    /// Static-mesh geometry of a landscape spline (road/guardrail) segment, deformed along
+    /// the spline like the game's spline mesh vertex shader: the vertex's forward-axis
+    /// coordinate selects the spline slice, the remaining cross-section offset is applied
+    /// in that slice's frame. Materials/UVs come from the base mesh unchanged.
+    /// </summary>
+    public static RenderMeshAsset FromSplineMeshComponent(string key, USplineMeshComponent component)
+    {
+        var meshIndex = component.GetStaticMesh();
+        if (meshIndex is null || meshIndex.IsNull)
+            throw new InvalidOperationException("spline mesh component has no static mesh");
+        var mesh = meshIndex.Load<UStaticMesh>()
+                   ?? throw new InvalidOperationException("spline mesh asset not found");
+
+        var source = FromStaticMesh(key, mesh);
+        var lod = source.Lods[0];
+        var deformed = new RenderVertex[lod.Vertices.Length];
+        for (var i = 0; i < deformed.Length; i++)
+        {
+            var vertex = lod.Vertices[i];
+            var local = ToUe(vertex.Position);
+            var slice = component.CalcSliceTransform(SplineAxisValue(local, component.ForwardAxis));
+            var position = slice.TransformPosition(SplineSliceOffset(local, component.ForwardAxis));
+            var normal = slice.TransformVector(ToUeNormal(vertex.Normal));
+            var tangent = slice.TransformVector(
+                ToUeNormal(new Vector3(vertex.Tangent.X, vertex.Tangent.Y, vertex.Tangent.Z)));
+            deformed[i] = vertex with
+            {
+                Position = ToRender(position.X, position.Y, position.Z),
+                Normal = NormalizeRenderNormal(normal.X, normal.Y, normal.Z),
+                Tangent = new Vector4(ToRenderNormal(tangent.X, tangent.Y, tangent.Z), vertex.Tangent.W),
+            };
+        }
+        return Build(key, deformed, lod.Indices, lod.Sections, lod.ScreenSize, source.Materials.Length);
+    }
+
+    /// <summary>Forward-axis coordinate of a local vertex: its distance along the spline slice.</summary>
+    public static float SplineAxisValue(FVector local, ESplineMeshAxis forwardAxis) => forwardAxis switch
+    {
+        ESplineMeshAxis.Y => local.Y,
+        ESplineMeshAxis.Z => local.Z,
+        _ => local.X,
+    };
+
+    /// <summary>Cross-section offset of a local vertex: the forward-axis component is removed
+    /// because the slice transform already places the vertex on the spline.</summary>
+    public static FVector SplineSliceOffset(FVector local, ESplineMeshAxis forwardAxis) => forwardAxis switch
+    {
+        ESplineMeshAxis.Y => new FVector(local.X, 0f, local.Z),
+        ESplineMeshAxis.Z => new FVector(local.X, local.Y, 0f),
+        _ => new FVector(0f, local.Y, local.Z),
+    };
 
     public static RenderMeshAsset FromLandscapeComponent(string key, ULandscapeComponent component,
         out LandscapeLayerPlan layerPlan)
@@ -477,6 +531,12 @@ public static class MeshConversion
     private static Vector3 ToRender(float x, float y, float z) => new(x * 0.01f, z * 0.01f, -y * 0.01f);
 
     private static Vector3 ToRenderNormal(float x, float y, float z) => new(x, z, -y);
+
+    /// <summary>Inverse of <see cref="ToRender"/>: render space (m, Y-up) back to UE space (cm, Z-up).</summary>
+    private static FVector ToUe(Vector3 render) => new(render.X * 100f, -render.Z * 100f, render.Y * 100f);
+
+    /// <summary>Inverse of <see cref="ToRenderNormal"/>.</summary>
+    private static FVector ToUeNormal(Vector3 renderNormal) => new(renderNormal.X, -renderNormal.Z, renderNormal.Y);
 
     private static Vector3 NormalizeRenderNormal(float x, float y, float z)
     {
