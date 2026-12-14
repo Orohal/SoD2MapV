@@ -105,7 +105,9 @@ public static class MapDisplayTransform
         var ps = new Vector3(parent.SX, parent.SY, parent.SZ);
         var cs = new Vector3(child.SX, child.SY, child.SZ);
 
-        var local = Vector3.Transform(new Vector3(child.X, child.Y, child.Z), pr) * ps;
+        // UE FTransform product: the parent's scale is applied to the child translation
+        // BEFORE the parent rotation (ComponentToWorld = Parent * Child).
+        var local = Vector3.Transform(new Vector3(child.X, child.Y, child.Z) * ps, pr);
         var pos = local + new Vector3(parent.X, parent.Y, parent.Z);
         var rot = Quaternion.Normalize(pr * cr);
         var scale = ps * cs;

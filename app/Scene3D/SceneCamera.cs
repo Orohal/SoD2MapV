@@ -78,7 +78,7 @@ public sealed class SceneCamera
     public float WorldPerPixel(int viewportHeight) =>
         2f * Distance * MathF.Tan(Fov * 0.5f) / Math.Max(1, viewportHeight);
 
-    public void Fit(IReadOnlyList<Vector3> points, float aspect)
+    public void Fit(IReadOnlyList<Vector3> points)
     {
         var finite = new List<Vector3>(points.Count);
         foreach (var p in points)
@@ -108,7 +108,6 @@ public sealed class SceneCamera
             }
         }
         FitBounds(min, max);
-        _ = aspect;
     }
 
     public void SetView(Vector3 target, float distance)

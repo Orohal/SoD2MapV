@@ -358,12 +358,15 @@ public sealed class OpenTkSceneRenderer : IDisposable
         if (!_initialized) return;
         if (_assets.Remove(asset.Key, out var old))
         {
-            old.Dispose();
+            // Accounting first: a throwing Dispose must not leave the old asset counted
+            // while it is already gone from the dictionary.
             _assetOrder.Remove(asset.Key);
             _gpuBytes -= old.ApproxGpuBytes;
+            old.Dispose();
         }
         GpuMeshAsset? gpu = null;
         var acquiredTextures = new List<string>();
+        var committed = false;
         try
         {
         var lod = asset.Lods.FirstOrDefault() ?? throw new InvalidOperationException("mesh has no LOD");
@@ -443,19 +446,30 @@ public sealed class OpenTkSceneRenderer : IDisposable
             var oldest = _assetOrder[0];
             _assetOrder.RemoveAt(0);
             if (!_assets.Remove(oldest, out var evicted)) continue;
-            evicted.Dispose();
             _gpuBytes -= evicted.ApproxGpuBytes;
+            evicted.Dispose();
             AssetEvicted?.Invoke(oldest);
         }
         _assets[asset.Key] = gpu;
         _assetOrder.Add(asset.Key);
         _gpuBytes += gpu.ApproxGpuBytes;
+        committed = true;
         }
         catch
         {
             // The previous asset was already removed above; clean up the partial upload
             // so the caller's RemoveAsset(key) fallback cannot leak these GL objects.
             ReleaseTextures(acquiredTextures);
+            // If the failure happened after the dictionary insert but before the byte
+            // accounting completed, the asset must not stay registered: the caller's
+            // RemoveAsset(key) would otherwise dispose it twice and subtract uncounted bytes.
+            if (!committed && gpu is not null
+                && _assets.TryGetValue(asset.Key, out var partial)
+                && ReferenceEquals(partial, gpu))
+            {
+                _assets.Remove(asset.Key);
+                _assetOrder.Remove(asset.Key);
+            }
             gpu?.Dispose();
             throw;
         }
@@ -823,9 +837,32 @@ public sealed class OpenTkSceneRenderer : IDisposable
         return data;
     }
 
+    /// <summary>Largest accepted texture edge; bigger textures are rejected, not uploaded.</summary>
+    private const int MaxTextureDimension = 4096;
+
     private static int UploadTexture(RenderTextureAsset? texture)
     {
         if (texture is null || texture.Rgba.Length == 0) return 0;
+        var label = string.IsNullOrEmpty(texture.Key)
+            ? $"{texture.Width}x{texture.Height}"
+            : texture.Key;
+        if (texture.Width <= 0 || texture.Height <= 0
+            || texture.Width > MaxTextureDimension || texture.Height > MaxTextureDimension)
+        {
+            AppLog.Warn($"OpenTkSceneRenderer.UploadTexture {label}",
+                new ArgumentOutOfRangeException(nameof(texture),
+                    $"texture size {texture.Width}x{texture.Height} exceeds {MaxTextureDimension}"));
+            return 0;
+        }
+        // long multiplication: width*height*4 must not overflow before the data check.
+        var requiredBytes = (long)texture.Width * texture.Height * 4;
+        if (requiredBytes > texture.Rgba.Length)
+        {
+            AppLog.Warn($"OpenTkSceneRenderer.UploadTexture {label}",
+                new InvalidOperationException(
+                    $"texture data too small: {texture.Rgba.Length} bytes < {requiredBytes} (width*height*4)"));
+            return 0;
+        }
         var id = GL.GenTexture();
         GL.BindTexture(TextureTarget.Texture2D, id);
         var handle = System.Runtime.InteropServices.GCHandle.Alloc(texture.Rgba, System.Runtime.InteropServices.GCHandleType.Pinned);

@@ -3663,13 +3663,15 @@ internal static class Program
             Near(rotated.X, 1000f) && Near(rotated.Y, 2100f) && Near(rotated.Z, 0f),
             $"got=({rotated.X},{rotated.Y},{rotated.Z})");
 
-        // 3) Owner-Skalierung
-        var scaleOwner = TransformObject("scaled", 10f, 20f, 30f, sx: 2f, sy: 3f, sz: 4f);
+        // 3) Owner-Rotation 90° um Z + Skalierung: UE wendet Scale VOR Rotation an.
+        //    childPos * ps = (200,300,400); R90z -> (-300,200,400); + (10,20,30) = (-290,220,430).
+        var scaleOwner = TransformObject("scaled", 10f, 20f, 30f,
+            qz: MathF.Sin(h), qw: MathF.Cos(h), sx: 2f, sy: 3f, sz: 4f);
         var scaleChild = TransformObject("crate", 100f, 100f, 100f, owner: "scaled");
         var scaleLookup = MapDisplayTransform.BuildLookup(new[] { scaleOwner, scaleChild });
         var scaled = MapDisplayTransform.Resolve(scaleChild, scaleLookup);
-        Check("MapDisplayTransform owner scale composes",
-            Near(scaled.X, 210f) && Near(scaled.Y, 320f) && Near(scaled.Z, 430f)
+        Check("MapDisplayTransform owner rotation+scale composes (scale before rotation)",
+            Near(scaled.X, -290f) && Near(scaled.Y, 220f) && Near(scaled.Z, 430f)
             && Near(scaled.SX, 2f) && Near(scaled.SY, 3f) && Near(scaled.SZ, 4f),
             $"got=({scaled.X},{scaled.Y},{scaled.Z}) s=({scaled.SX},{scaled.SY},{scaled.SZ})");
 

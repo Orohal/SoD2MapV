@@ -31,8 +31,12 @@ public static class Lz4Linked
     {
         var blocks = entry.CompressionBlocks ?? throw new InvalidDataException("entry has no compression blocks");
         var pakPath = (entry.Vfs as PakFileReader)?.Path ?? throw new InvalidOperationException("entry has no pak reader");
-        var blockSize = (int)entry.CompressionBlockSize;
-        if (blockSize <= 0) throw new InvalidDataException($"invalid compression block size {blockSize}");
+        // Validate before the cast/allocation: a block size above the buffer cap (or one
+        // that would wrap in the int cast) must not allocate the rolling dictionary.
+        var rawBlockSize = (long)entry.CompressionBlockSize;
+        if (rawBlockSize <= 0 || rawBlockSize > MaxDecompressedBytes)
+            throw new InvalidDataException($"invalid compression block size {rawBlockSize}");
+        var blockSize = (int)rawBlockSize;
         if (entry.UncompressedSize <= 0 || entry.UncompressedSize > MaxDecompressedBytes)
             throw new InvalidDataException($"implausible uncompressed size {entry.UncompressedSize}");
 

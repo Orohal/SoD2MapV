@@ -155,7 +155,9 @@ jobs:
             'ScenePickResolver',
             'PickIdCodec',
             'LandscapeLayerPlanner',
-            'MapDisplayTransform'
+            'MapDisplayTransform',
+            'TextureMipSource',
+            'MeshConversion'
           )
           $hits = @()
           foreach ($name in $services) {

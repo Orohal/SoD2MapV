@@ -43,7 +43,8 @@ public sealed class MeshAssetService : IDisposable
     private readonly object _stateLock = new();
     private readonly CancellationTokenSource _shutdown = new();
     private readonly Thread _worker;
-    private DefaultFileProvider? _provider;
+    // Written on the UI thread (SetProvider) and read by the worker thread.
+    private volatile DefaultFileProvider? _provider;
     private int _generation;
     private long _cacheBytes;
     private volatile bool _disposed;
@@ -334,6 +335,11 @@ public sealed class MeshAssetService : IDisposable
         var guard = 0;
         while (parent is not null && guard++ < 64 && !ReferenceEquals(parent, root))
         {
+            // Deliberately result * parent, not the UE FTransform order parent * result:
+            // the result is consumed as a row-vector OpenTK matrix (local * root in
+            // MapViewport3D), where this order applies the component first and the
+            // ancestor chain afterwards. Flipping it moved basalt_x5_y4 spline roads
+            // from the tile (x -4.5..513, y 143..199, z -506..-11 m) to ~100 km extents.
             result = result * parent.GetRelativeTransform();
             parent = parent.GetAttachParent();
         }

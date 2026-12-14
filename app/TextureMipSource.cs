@@ -104,8 +104,10 @@ public static class TextureMipSource
             if (!provider.TryGetGameFile(path, out var file)) continue;
 
             // 1) Fast path: the pak reader returns exactly the requested mip window when it
-            // can decode the compression blocks in isolation.
-            if (file.TryCreateReader(out var reader, header))
+            // can decode the compression blocks in isolation. The header range must still
+            // lie inside the file; an invalid range falls through to the linked fallback.
+            if (IsRangeValid(header.OffsetInFile, size, file.Size)
+                && file.TryCreateReader(out var reader, header))
             {
                 using (reader)
                 {

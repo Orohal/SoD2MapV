@@ -146,7 +146,6 @@ public sealed class MapViewport3D : GLControl
 
     public void FitAll()
     {
-        var aspect = Math.Max(1, Width) / (float)Math.Max(1, Height);
         var points = new List<Vector3>();
         void AddBounds(Vector3 min, Vector3 max)
         {
@@ -160,7 +159,7 @@ public sealed class MapViewport3D : GLControl
             if (_renderer.TryGetWorldBounds(instance.AssetKey, instance.Model, out var min, out var max))
                 AddBounds(min, max);
         if (points.Count == 0) points.AddRange(_pickPoints.Select(p => p.Position));
-        if (points.Count > 0) _camera.Fit(points, aspect);
+        if (points.Count > 0) _camera.Fit(points);
         Invalidate();
     }
 
@@ -188,7 +187,7 @@ public sealed class MapViewport3D : GLControl
             FitAll();
             return;
         }
-        _camera.Fit(points, Math.Max(1, Width) / (float)Math.Max(1, Height));
+        _camera.Fit(points);
         Invalidate();
     }
 
@@ -645,8 +644,9 @@ public sealed class MapViewport3D : GLControl
                     StatusChanged?.Invoke($"3D assets loaded: {_loadedAssetCount}; mesh instances={_instances.Count}; fallback={_fallbackMarkers.Count}");
                     Invalidate();
                 }
-                catch
+                catch (Exception ex)
                 {
+                    AppLog.Warn($"MapViewport3D.OnAssetReady {asset.Key}", ex);
                     _renderer.RemoveAsset(asset.Key);
                     RebuildScene();
                 }
@@ -681,6 +681,7 @@ public sealed class MapViewport3D : GLControl
             try { _renderer.UploadAsset(generated); }
             catch (Exception ex)
             {
+                AppLog.Warn($"MapViewport3D.ApplySceneAsset {generated.Key}", ex);
                 _renderer.RemoveAsset(generated.Key);
                 StatusChanged?.Invoke($"3D generated mesh upload failed: {generated.Key}: {ex.Message}");
             }
