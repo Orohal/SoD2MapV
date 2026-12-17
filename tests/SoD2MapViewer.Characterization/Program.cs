@@ -1986,6 +1986,71 @@ internal static class Program
             && landscapeBudget.TotalOwners == 14,
             $"req={landscapeBudget.OwnersToRequest.Count} first={(landscapeBudget.OwnersToRequest.Count > 0 ? landscapeBudget.OwnersToRequest[0].Owner.Name : "<none>")} totalOwners={landscapeBudget.TotalOwners}");
 
+        // 2e) Landscape-Cap: 8 Landscapes -> nur die 6 nächsten werden angefragt (Region-Modus)
+        var manyLandscapes = Enumerable.Range(0, 8)
+            .Select(i => Mk($"Landscape{i}", "LandscapeStreamingProxy", x: (i + 1) * 100f, exportIndex: i))
+            .ToArray();
+        var landscapeCap = SceneExpansionPlanner.Build(
+            SceneBuildMode.WholeMap,
+            manyLandscapes,
+            Array.Empty<MapObject>(),
+            _ => null,
+            _ => false,
+            (0, 0, 0));
+        Check("SceneExpansion Landscape-Cap: 8 Landscapes -> 6 nächste Requests",
+            SceneExpansionPlanner.MaxLandscapeOwnersPerRebuild == 6
+            && landscapeCap.OwnersToRequest.Count == 6
+            && landscapeCap.OwnersToRequest.All(r => r.Owner.Name != "Landscape6" && r.Owner.Name != "Landscape7")
+            && ReferenceEquals(landscapeCap.OwnersToRequest[0].Owner, manyLandscapes[0])
+            && landscapeCap.TotalOwners == 8,
+            $"req={landscapeCap.OwnersToRequest.Count} first={(landscapeCap.OwnersToRequest.Count > 0 ? landscapeCap.OwnersToRequest[0].Owner.Name : "<none>")} totalOwners={landscapeCap.TotalOwners}");
+
+        // 2f) Landscape-Cap verbraucht kein Prefab-Budget: 6 Landscapes + 20 Prefabs -> 6 + 12
+        var capPrefabs = Enumerable.Range(0, 20)
+            .Select(i => Mk($"CapPrefab{i}", "PrefabActor_C", x: 100000 + i, exportIndex: 100 + i))
+            .ToArray();
+        var landscapeCapWithPrefabs = SceneExpansionPlanner.Build(
+            SceneBuildMode.WholeMap,
+            manyLandscapes.Concat(capPrefabs).ToArray(),
+            Array.Empty<MapObject>(),
+            _ => null,
+            _ => false,
+            (0, 0, 0));
+        Check("SceneExpansion Landscape-Cap lässt Prefab-Budget unberührt (6 + 12)",
+            landscapeCapWithPrefabs.OwnersToRequest.Count(r => r.Owner.ClassName == "LandscapeStreamingProxy") == 6
+            && landscapeCapWithPrefabs.OwnersToRequest.Count(r => r.Owner.ClassName == "PrefabActor_C") == 12
+            && landscapeCapWithPrefabs.OwnersToRequest.Count == 18,
+            $"landscapes={landscapeCapWithPrefabs.OwnersToRequest.Count(r => r.Owner.ClassName == "LandscapeStreamingProxy")} prefabs={landscapeCapWithPrefabs.OwnersToRequest.Count(r => r.Owner.ClassName == "PrefabActor_C")} req={landscapeCapWithPrefabs.OwnersToRequest.Count}");
+
+        // 2g) Gecachte Landscapes jenseits des Caps liefern keine Instanzen mehr
+        var landscapeCapCached = SceneExpansionPlanner.Build(
+            SceneBuildMode.WholeMap,
+            manyLandscapes,
+            Array.Empty<MapObject>(),
+            _ => new[] { new SceneNodeInfo("/Game/Landscape.L") },
+            _ => true,
+            (0, 0, 0));
+        Check("SceneExpansion Landscape-Cap: gecachte Landscapes jenseits Cap ohne Instanzen",
+            landscapeCapCached.Instances.Count == 6 && landscapeCapCached.OwnersToRequest.Count == 0
+            && landscapeCapCached.Instances.All(i => i.Owner.Name != "Landscape6" && i.Owner.Name != "Landscape7"),
+            $"inst={landscapeCapCached.Instances.Count} req={landscapeCapCached.OwnersToRequest.Count}");
+
+        // 2h) Editor-Gizmo (LandscapeGizmoActiveActor) verbraucht keinen Landscape-Slot
+        var gizmo = Mk("Gizmo", "LandscapeGizmoActiveActor", x: 1f, exportIndex: 200);
+        var gizmoPlan = SceneExpansionPlanner.Build(
+            SceneBuildMode.WholeMap,
+            new[] { gizmo }.Concat(manyLandscapes).ToArray(),
+            Array.Empty<MapObject>(),
+            _ => null,
+            _ => false,
+            (0, 0, 0));
+        Check("SceneExpansion Landscape-Gizmo zählt nicht gegen Cap",
+            SceneExpansionPlanner.IsEditorLandscapeHelper(gizmo)
+            && !SceneExpansionPlanner.IsEditorLandscapeHelper(manyLandscapes[0])
+            && gizmoPlan.OwnersToRequest.Count == 6
+            && gizmoPlan.OwnersToRequest.All(r => r.Owner.Name != "Gizmo"),
+            $"helper={SceneExpansionPlanner.IsEditorLandscapeHelper(gizmo)} req={gizmoPlan.OwnersToRequest.Count} first={(gizmoPlan.OwnersToRequest.Count > 0 ? gizmoPlan.OwnersToRequest[0].Owner.Name : "<none>")}");
+
         // 3) WholeMap, kein gecachter Scene -> OwnersToRequest enthält Owner
         var noCache = SceneExpansionPlanner.Build(
             SceneBuildMode.WholeMap,

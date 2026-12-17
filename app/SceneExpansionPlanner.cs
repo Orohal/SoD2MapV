@@ -17,6 +17,11 @@ public static class SceneExpansionPlanner
 {
     public const int MaxOwnersPerRebuild = 12;
     public const int MaxNodesPerRebuild = 256;
+    // Landscape owners are budget-exempt (terrain must always be found), but a whole region
+    // has one landscape actor per tile. Requesting all of them at once queues hundreds of
+    // heavy scene extractions whose terrain/spline GPU uploads freeze the UI, so only the
+    // nearest N landscapes (the sort puts the closest first) are considered per rebuild.
+    public const int MaxLandscapeOwnersPerRebuild = 6;
 
     public static bool IsExpandable(MapObject o)
     {
@@ -33,6 +38,13 @@ public static class SceneExpansionPlanner
     {
         return o.ClassName.Contains("Landscape", StringComparison.OrdinalIgnoreCase)
             || o.ComponentClass.Contains("Landscape", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Editor-only landscape helper actors (LandscapeGizmoActiveActor) carry no
+    /// renderable components; they must not consume a landscape slot or a scene request.</summary>
+    public static bool IsEditorLandscapeHelper(MapObject o)
+    {
+        return o.ClassName.Contains("LandscapeGizmo", StringComparison.OrdinalIgnoreCase);
     }
 
     public static SceneExpansionPlan Build(
@@ -92,13 +104,21 @@ public static class SceneExpansionPlanner
         int pendingNodes = 0;
         int totalNodes = 0;
         int ownerCount = 0;
+        int landscapeCount = 0;
 
         // Landscape owners are processed first (sort order) and do not consume the owner
-        // budget; the node cap still applies globally.
+        // budget; the landscape cap and the node cap still apply. Capped landscapes are
+        // skipped (not a break) so the non-landscape owners after them are still processed.
         for (int i = 0; i < candidates.Count; i++)
         {
             var owner = candidates[i];
-            if (!IsLandscape(owner))
+            if (IsLandscape(owner))
+            {
+                if (IsEditorLandscapeHelper(owner)) continue;
+                if (landscapeCount >= MaxLandscapeOwnersPerRebuild) continue;
+                landscapeCount++;
+            }
+            else
             {
                 if (ownerCount >= MaxOwnersPerRebuild) break;
                 ownerCount++;

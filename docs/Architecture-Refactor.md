@@ -39,7 +39,7 @@ Jede Service-Klasse hat eine eigene Datei `app/<Name>.cs`. Die rein
 internen Mapper/Planner (`SessionCaptureMapper`, `SessionRestoreMapper`,
 `SessionRestorePlanner`) sind weitere Einheiten in denselben Dateien.
 
-## Golden-Test-Mapping — 401 Characterization-Checks
+## Golden-Test-Mapping — 405 Characterization-Checks
 
 `tests/SoD2MapViewer.Characterization` prüft die **12 bestehenden Goldens** und
 die extrahierten Service-Semantiken (inkl. der 9 neuen `SelectionIndexMapper`-
@@ -86,7 +86,7 @@ Checks):
 | ScenePickResolver | 9 | nächster Screen-Treffer, Tie-Break nach Tiefe (kleineres ClipW), behind-camera/invalid ignoriert, außerhalb Radius null, null-Objekt ignoriert, leer null, Welt-Distanz-Schranke (fern verworfen, nah erlaubt, exakter Ursprung immer erlaubt) |
 | PickIdCodec | 3 | 1-basierte Pick-ID Round-Trip ohne Versatz (Regression Off-by-one), Byte-Grenzen/24-Bit-Max, 0 bleibt Hintergrund |
 | Player3DMarkerPlanner | 7 | World->Render (ToRender-Konvention), Tile-Offset, null-Koordinaten -> null, Size/Default, Determinismus, NaN/Infinity pass-through |
-| SceneExpansionPlanner | 17 | VisibleOnly ohne Auswahl leer (ohne Landscape); VisibleOnly+selektierter expandierbarer Prefab expandiert; nicht-expandierbar leer; IsExpandable (Prefab/Instanced/Foliage), uncached Request, cached+ready Instances, assetReady=false pending, Owner/Node-Budget, Selektions-/Distanz-Priorität, Determinismus+Tie-Breaker, Deleted/!HasTransform/NaN gefiltert, Landscape-Actor expandierbar (ClassName, leerer MeshPath) + WholeMap-Owner-Request, Landscape immer Kandidat (VisibleOnly ohne Auswahl, cached+ready und uncached), Landscape zuerst + ohne Owner-Budget (13 nähere Prefabs -> 12 + Landscape) |
+| SceneExpansionPlanner | 21 | VisibleOnly ohne Auswahl leer (ohne Landscape); VisibleOnly+selektierter expandierbarer Prefab expandiert; nicht-expandierbar leer; IsExpandable (Prefab/Instanced/Foliage), uncached Request, cached+ready Instances, assetReady=false pending, Owner/Node-Budget, Selektions-/Distanz-Priorität, Determinismus+Tie-Breaker, Deleted/!HasTransform/NaN gefiltert, Landscape-Actor expandierbar (ClassName, leerer MeshPath) + WholeMap-Owner-Request, Landscape immer Kandidat (VisibleOnly ohne Auswahl, cached+ready und uncached), Landscape zuerst + ohne Owner-Budget (13 nähere Prefabs -> 12 + Landscape), Landscape-Cap (8 -> 6 nächste, Prefab-Budget unberührt, gecachte jenseits Cap ohne Instanzen) |
 | LandscapeLayerPlanner | 8 | Top-4 bei 6 Layern + Normalisierung (Summe 1), deterministischer Tie-Break nach Allokationsreihenfolge, fehlende Weightmap -> erster Layer dominant, NaN/Inf/negativ -> 0, Token-Matching (grass/dirt/rock/exposed/hill/gravel/scrub/water), Textur-Fallback PM_Diffuse/Diffuse/erste, Vertex-Blend normalisiert + Guard, BGRA/RGBA-Kanal-Mapping |
 | MeshCachePolicyPlanner | 6 | Fit ohne Eviction, LRU-Eviction (oldest first), incoming>max reject, Tie-Breaker Ordinal Key, ungültige max/incoming defensiv, leere Entries deterministisch || SelectionIndexMapper | 9 | `FromObjects`: Reihenfolge, Referenzidentität, leere Auswahl, Primary; `FromGrid`: Zeilen, CurrentRow, Fallback, Grenzen |
 | SaveCandidateSelector | 4 | 0 Saves öffnet trotzdem den Picker, 1 Save direkt, n per Delegate, Abbruch ohne Status |
@@ -120,7 +120,7 @@ Checks):
 | CanvasSpatialIndex | 6 | Build/Query (3 Punkte + Rect), leeres Rect, Dedup gleicher Punkt/anderer Index, Clear leert Count+Query, cellSize<=0 defensiv kein Crash/korrekte Counts |
 | MeshTransformGuard | 6 | GuardScale (Clamp Extremwerte, NaN->1, Infinity->1, pass-through in-range), GuardQuaternion (Normalisierung, degeneriert->Identity, non-finite->Identity) |
 | MapDisplayTransform | 8 | Owner-Translation, Owner-Rotation 90°, Owner-Skalierung, fehlender Owner -> unverändert, Self-Owner-Guard, Owner-Zyklus-Guard, Ancestor-Kette, NaN-Owner -> Fallback ohne NaN |
-Summe dieser Baseline: 12 + 389 = **401**. Das Gate prüft `>= 401` als Minimum -
+Summe dieser Baseline: 12 + 393 = **405**. Das Gate prüft `>= 401` als Minimum -
 Der 3D-Nudge im Viewport (WASD/Z, nur bei fokussiertem 3D-Viewport, Weltachsen, Shift=10 cm / normal 100 cm, Shift+Z nach unten) ist damit golden-getestet.
 die Zahl ist bewusst kein Exact-Match, damit neue Checks den Gate nicht brechen.
 `PakExportPaths.Resolve` ist nicht direkt charakterisiert (benötigt echten

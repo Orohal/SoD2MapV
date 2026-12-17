@@ -56,7 +56,22 @@ public sealed partial class MainForm
         _regionDisplay = null;
         _regionModels.Clear();
         _canvas.SetDisplayPositions(null);
+        SyncRegionWorldOffset();
         if (_controller != null && _canvas != null) _canvas.EditingEnabled = _controller.EditingEnabled;
+    }
+
+    /// <summary>
+    /// Region composite positions are already world coordinates (the tile offset is applied by
+    /// RegionCompositePlanner), so the single-tile world offset must be zero while the composite
+    /// is shown - otherwise background, site boxes and the player marker are shifted by the
+    /// offset of the last loaded tile. In single-tile mode the loaded tile's offset applies again.
+    /// </summary>
+    private void SyncRegionWorldOffset()
+    {
+        var regionShown = _regionMode && _regionDisplay != null;
+        var useTileOffset = !regionShown && _map is { HasWorldTileOffset: true };
+        _canvas.MapWorldOffsetX = useTileOffset ? _map!.WorldTileOffsetX : 0;
+        _canvas.MapWorldOffsetY = useTileOffset ? _map!.WorldTileOffsetY : 0;
     }
 
     private async Task WholeRegionToggledAsync()
@@ -151,6 +166,7 @@ public sealed partial class MainForm
                 _visible = usable.Select(v => v.Object).ToList();
                 gridStatus = BindVisible(_visible, RegionGridCapPlanner.DefaultLimit);
                 _canvas.SetDisplayPositions(usable.Select(v => (v.WorldX, v.WorldY)).ToList());
+                SyncRegionWorldOffset();
                 _canvas.Fit();
                 _canvas.EditingEnabled = false; // composite is routed overview; no cross-tile patching
                 _regionDisplay = display;
@@ -304,6 +320,7 @@ public sealed partial class MainForm
         foreach (var o in _visible)
             pos.Add(posByObj.TryGetValue(o, out var p) ? p : (o.X, o.Y));
         _canvas.SetDisplayPositions(pos);
+        SyncRegionWorldOffset();
         _canvas.Fit();
         _canvas.EditingEnabled = false;
     }

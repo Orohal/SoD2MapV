@@ -69,12 +69,14 @@ public sealed class MeshAssetService : IDisposable
 
     public void SetProvider(DefaultFileProvider provider) => _provider = provider;
 
-    public void RequestAsset(string meshPath)
+    /// <summary>Queues a mesh extraction. Returns false when already cached or queued.</summary>
+    public bool RequestAsset(string meshPath)
     {
-        if (_disposed || string.IsNullOrWhiteSpace(meshPath)) return;
+        if (_disposed || string.IsNullOrWhiteSpace(meshPath)) return false;
         var key = meshPath.Trim();
-        if (_cache.ContainsKey(key) || !_requested.TryAdd(key, 0)) return;
+        if (_cache.ContainsKey(key) || !_requested.TryAdd(key, 0)) return false;
         _queue.Add(new AssetRequest(key, key, Volatile.Read(ref _generation)));
+        return true;
     }
 
     public bool TryGetCached(string key, out RenderMeshAsset asset)

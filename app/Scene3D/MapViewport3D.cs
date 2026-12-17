@@ -35,6 +35,21 @@ public sealed class MapViewport3D : GLControl
     private int _nextPickId;
     private readonly HashSet<string> _requestedAssets = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<MapObject> _sceneRequested = new(ReferenceEqualityComparer.Instance);
+    // A region composite has tens of thousands of objects; a rebuild scans all of them.
+    // Event-driven rebuilds are therefore coalesced: the low-priority timer only fires
+    // when the message queue is empty, i.e. after the ready-callback backlog drained.
+    private readonly System.Windows.Forms.Timer _rebuildTimer = new() { Interval = 250 };
+    private bool _assetStatusPending;
+    // Assets requested but not yet uploaded. A region can own thousands of unique mesh
+    // paths; requesting all of them at once floods the UI message queue with ready
+    // callbacks and starves input (the app stops responding). Requests are issued in
+    // waves: the next rebuild tops the window up as ready callbacks drain it.
+    private readonly HashSet<string> _pendingAssets = new(StringComparer.OrdinalIgnoreCase);
+    private const int MaxInFlightAssets = 64;
+    // Paths from expanded scene nodes are queued here and drained with the same window.
+    private readonly Queue<string> _deferredAssetRequests = new();
+    // Region mode would otherwise draw a fallback cube for every not-yet-loaded mesh.
+    private const int MaxFallbackMarkers = 2000;
     private readonly Dictionary<MapObject, RenderSceneAsset> _sceneAssets = new(ReferenceEqualityComparer.Instance);
     private IReadOnlyDictionary<string, MapObject> _ownerLookup = new Dictionary<string, MapObject>(StringComparer.Ordinal);
     private MapModel? _ownerLookupModel;
@@ -86,6 +101,15 @@ public sealed class MapViewport3D : GLControl
         _assetService.AssetFailed += OnAssetFailed;
         _assetService.CacheReset += OnAssetCacheReset;
         _renderer.AssetEvicted += OnAssetEvicted;
+        _rebuildTimer.Tick += (_, _) =>
+        {
+            _rebuildTimer.Stop();
+            if (IsDisposed) return;
+            RebuildScene();
+            if (!_assetStatusPending) return;
+            _assetStatusPending = false;
+            StatusChanged?.Invoke($"3D assets loaded: {_loadedAssetCount}; mesh instances={_instances.Count}; fallback={_fallbackMarkers.Count}");
+        };
     }
 
     public void ResetForMap(DefaultFileProvider provider)
@@ -93,6 +117,8 @@ public sealed class MapViewport3D : GLControl
         _assetService.SetProvider(provider);
         _assetService.Reset();
         _requestedAssets.Clear();
+        _pendingAssets.Clear();
+        _deferredAssetRequests.Clear();
         _sceneRequested.Clear();
         _sceneAssets.Clear();
         _loadedAssetCount = 0;
@@ -627,10 +653,13 @@ public sealed class MapViewport3D : GLControl
         {
             BeginInvoke((Action)(() =>
             {
+                // The ready callback is the backlog itself: free the in-flight slot when it
+                // runs so the next rebuild can top the request window up.
+                _pendingAssets.Remove(asset.Key);
                 if (IsDisposed || !_glReady || asset.Generation != _assetService.Generation) return;
                 if (!asset.IsSolid)
                 {
-                    RebuildScene();
+                    ScheduleRebuild();
                     return;
                 }
                 try
@@ -638,15 +667,15 @@ public sealed class MapViewport3D : GLControl
                     MakeCurrent();
                     _renderer.UploadAsset(asset);
                     _loadedAssetCount++;
-                    RebuildScene();
-                    StatusChanged?.Invoke($"3D assets loaded: {_loadedAssetCount}; mesh instances={_instances.Count}; fallback={_fallbackMarkers.Count}");
+                    _assetStatusPending = true;
+                    ScheduleRebuild();
                     Invalidate();
                 }
                 catch (Exception ex)
                 {
                     AppLog.Warn($"MapViewport3D.OnAssetReady {asset.Key}", ex);
                     _renderer.RemoveAsset(asset.Key);
-                    RebuildScene();
+                    ScheduleRebuild();
                 }
             }));
         }
@@ -689,13 +718,18 @@ public sealed class MapViewport3D : GLControl
             // Requesting a generated mesh as a static mesh asset would only produce a
             // "not found" failure.
             if (generatedKeys.Contains(node.MeshPath)) continue;
-            RequestAsset(node.MeshPath);
+            if (_requestedAssets.Contains(node.MeshPath)) continue;
+            // Drained by the next rebuild within the in-flight window, so one expanded
+            // scene cannot flood the message queue on its own.
+            _deferredAssetRequests.Enqueue(node.MeshPath);
         }
-        RebuildScene();
+        ScheduleRebuild();
         StatusChanged?.Invoke($"3D scene nodes loaded: {scene.Nodes.Length} ({scene.Owner.Name})");
     }
 
-    private void OnAssetEvicted(string key) => RebuildScene();
+    // Evictions happen in bursts inside UploadAsset; a synchronous rebuild per evicted key
+    // would nest O(scene) work inside the upload. Coalescing keeps that bounded.
+    private void OnAssetEvicted(string key) => ScheduleRebuild();
 
     private void OnAssetCacheReset()
     {
@@ -878,8 +912,26 @@ public sealed class MapViewport3D : GLControl
             Math.Max(1, ClientSize.Height), SceneCamera.TanHalfFov, 3f);
     }
 
+    /// <summary>
+    /// Coalesces event-driven rebuilds (asset/scene ready, GPU eviction) onto a
+    /// low-priority timer. It fires only when the posted-message backlog drained, so a
+    /// rebuild can never starve input; in region mode a rebuild per event would.
+    /// </summary>
+    private void ScheduleRebuild()
+    {
+        if (IsDisposed) return;
+        if (!IsHandleCreated)
+        {
+            RebuildScene();
+            return;
+        }
+        if (!_rebuildTimer.Enabled) _rebuildTimer.Start();
+    }
+
     private void RebuildScene()
     {
+        // A synchronous rebuild supersedes any pending timer rebuild.
+        _rebuildTimer.Stop();
         _fallbackMarkers.Clear();
         _selectedMarkers.Clear();
         _instances.Clear();
@@ -897,6 +949,9 @@ public sealed class MapViewport3D : GLControl
                 : _renderer.HasAsset(p) ? MeshAssetState.Solid : MeshAssetState.Unknown,
             policy);
         _lastPlan = plan;
+        // Retry node meshes of expanded scenes first; both paths share the in-flight window.
+        while (_pendingAssets.Count < MaxInFlightAssets && _deferredAssetRequests.Count > 0)
+            RequestAsset(_deferredAssetRequests.Dequeue());
         foreach (var c in plan.Candidates)
         {
             var o = c.Object;
@@ -911,8 +966,9 @@ public sealed class MapViewport3D : GLControl
                 AddInstance(c.MeshPath, BuildModel(display), c.Selected, o);
                 continue;
             }
-            RequestAsset(c.MeshPath);
-            if (plan.Policy.IncludeFallbackMarkers)
+            if (_pendingAssets.Count < MaxInFlightAssets)
+                RequestAsset(c.MeshPath);
+            if (plan.Policy.IncludeFallbackMarkers && _fallbackMarkers.Count < MaxFallbackMarkers)
                 _fallbackMarkers.Add(marker);
         }
 
@@ -1029,10 +1085,19 @@ public sealed class MapViewport3D : GLControl
         _assetService.RequestScene(owner, model.Path);
     }
 
-    private void RequestAsset(string path)
+    /// <summary>
+    /// Requests a mesh once. Returns true when the request was newly queued (it then counts
+    /// against the in-flight window until its ready callback runs). Paths the service
+    /// already holds (cache/queue) are not requested again.
+    /// </summary>
+    private bool RequestAsset(string path)
     {
-        if (!_requestedAssets.Add(path)) return;
-        _assetService.RequestAsset(path);
+        if (string.IsNullOrWhiteSpace(path) || _requestedAssets.Contains(path)) return false;
+        if (_pendingAssets.Count >= MaxInFlightAssets) return false;
+        if (!_assetService.RequestAsset(path)) return false;
+        _requestedAssets.Add(path);
+        _pendingAssets.Add(path);
+        return true;
     }
 
     private static Matrix4 BuildModel(in DisplayTransform t)
@@ -1092,6 +1157,7 @@ public sealed class MapViewport3D : GLControl
             _assetService.AssetFailed -= OnAssetFailed;
             _assetService.CacheReset -= OnAssetCacheReset;
             _renderer.AssetEvicted -= OnAssetEvicted;
+            _rebuildTimer.Dispose();
             _assetService.Dispose();
             try
             {
@@ -1112,6 +1178,8 @@ public sealed class MapViewport3D : GLControl
         {
             BeginInvoke((Action)(() =>
             {
+                // A failed asset never sends a ready callback; free its in-flight slot.
+                _pendingAssets.Remove(key);
                 if (!IsDisposed)
                     StatusChanged?.Invoke($"3D asset failed: {Path.GetFileName(key)}: {error}");
             }));
