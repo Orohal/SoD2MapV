@@ -167,6 +167,12 @@ namespace SoD2MapViewer;
         /// <summary>Fired when the whole selection is deleted (list of indices). Editing only.</summary>
         public event Action<IReadOnlyList<int>>? ObjectsDeleted;
 
+        /// <summary>Model lifecycle (undoable): duplicate the given indices.</summary>
+        public event Action<IReadOnlyList<int>>? DuplicateRequested;
+
+        /// <summary>Model lifecycle (undoable): remove the given indices from the model.</summary>
+        public event Action<IReadOnlyList<int>>? RemoveRequested;
+
         /// <summary>When true, dragging an object edits it instead of panning the view.</summary>
         public bool EditingEnabled;
 
@@ -780,15 +786,17 @@ namespace SoD2MapViewer;
         var dot = ClampF(0.2f * _zoom, 5f, 16f);
         using var dotOutline = new Pen(Color.FromArgb(200, 8, 10, 14), 1f); // dark rim so dots pop on any background
         IEnumerable<int> candidateIndices;
-        if (_spatialIndex is not null && _displayPositions is null)
+        if (_spatialIndex is not null)
         {
-            // visible world rect from screen corners
+            // visible world rect from screen corners; margin covers the largest dot
+            // (half size + outline) in world units at the current zoom.
+            var margin = (dot * 2f + 40f) / MathF.Max(_zoom, 1e-6f);
             var tl = ScreenToWorld(0, 0);
             var br = ScreenToWorld(Width, Height);
-            var minX = MathF.Min(tl.X, br.X) - 1000f; // margin
-            var maxX = MathF.Max(tl.X, br.X) + 1000f;
-            var minY = MathF.Min(tl.Y, br.Y) - 1000f;
-            var maxY = MathF.Max(tl.Y, br.Y) + 1000f;
+            var minX = MathF.Min(tl.X, br.X) - margin;
+            var maxX = MathF.Max(tl.X, br.X) + margin;
+            var minY = MathF.Min(tl.Y, br.Y) - margin;
+            var maxY = MathF.Max(tl.Y, br.Y) + margin;
             candidateIndices = _spatialIndex.Query(minX, maxX, minY, maxY);
         }
         else
@@ -1088,6 +1096,10 @@ namespace SoD2MapViewer;
                 ? string.Format(L10n.T("canvas.deleteSelection", "Auswahl löschen ({0}, Entf)"), Selection.Count)
                 : L10n.T("canvas.deleteObject", "Objekt löschen (Entf)"),
                 null, (s, ev) => DeleteSelection());
+            var targetIndices = Selection.Contains(_hover) ? Selection.ToList() : new List<int> { _hover };
+            cm.Items.Add("-");
+            cm.Items.Add(L10n.T("canvas.duplicate", "Duplizieren"), null, (s, ev) => DuplicateRequested?.Invoke(targetIndices));
+            cm.Items.Add(L10n.T("canvas.removeFromModel", "Aus Modell entfernen"), null, (s, ev) => RemoveRequested?.Invoke(targetIndices));
             cm.Show(this, e.Location);
         }
     }
@@ -1104,8 +1116,21 @@ namespace SoD2MapViewer;
     {
         int best = -1;
         float bd = 14 * 14;
-        for (int i = 0; i < Objects.Count; i++)
+        // Narrow the scan to the pick rect via the spatial index (same cell grid as paint).
+        IEnumerable<int> candidates;
+        if (_spatialIndex is not null)
         {
+            var w = ScreenToWorld(p.X, p.Y);
+            var r = 14f / MathF.Max(_zoom, 1e-6f);
+            candidates = _spatialIndex.Query(w.X - r, w.X + r, w.Y - r, w.Y + r);
+        }
+        else
+        {
+            candidates = Enumerable.Range(0, Objects.Count);
+        }
+        foreach (var i in candidates)
+        {
+            if (i < 0 || i >= Objects.Count) continue;
             var o = Objects[i];
             if (!o.HasTransform) continue;
             var pos = PosOf(i);

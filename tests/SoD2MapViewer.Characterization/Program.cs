@@ -692,6 +692,7 @@ internal static class Program
     {
         Console.WriteLine("Remaining extracted services (pure semantics):");
         MapTreeGroupingChecks();
+        MapPathCatalogChecks();
         SessionMapperChecks();
         SessionLayoutChecks();
         SelectionNameCollectorChecks();
@@ -727,6 +728,35 @@ internal static class Program
             filtered.Count == 1 && filtered[0].Key == "drucker-county"
             && filtered[0].Maps.Single() == paths[2] && noMatch.Count == 0,
             $"filtered={string.Join(",", filtered.Select(g => g.Key))} noMatch={noMatch.Count}");
+    }
+
+    private static void MapPathCatalogChecks()
+    {
+        var dupes = new[]
+        {
+            "StateOfDecay2/Content/maps/b/b_x3_y3.umap",
+            "StateOfDecay2/Content/maps/b/b_x3_y3.umap",
+            "StateOfDecay2/Content/maps/A/a_x1_y1.UMAP",
+            "StateOfDecay2/Content/maps/a/a_x1_y1.umap", // same entry, other casing
+            "StateOfDecay2/Content/maps/b/b_x3_y3_LOD/b_x3_y3_LOD1.umap", // distinct: kept
+        };
+        var catalog = MapPathCatalog.Collect(dupes);
+        Check("MapPathCatalog: exact/case-insensitive duplicates collapse, distinct LOD kept, sorted",
+            catalog.Count == 3
+            && catalog[0] == "StateOfDecay2/Content/maps/A/a_x1_y1.UMAP"
+            && catalog[1] == "StateOfDecay2/Content/maps/b/b_x3_y3.umap"
+            && catalog[2] == "StateOfDecay2/Content/maps/b/b_x3_y3_LOD/b_x3_y3_LOD1.umap",
+            $"count={catalog.Count} [{string.Join(" | ", catalog)}]");
+
+        var mixed = new string?[] { null, "", "readme.txt", "maps/x.umap", null };
+        var filtered = MapPathCatalog.Collect(mixed!);
+        Check("MapPathCatalog: null/empty/non-umap keys ignored",
+            filtered.Count == 1 && filtered[0] == "maps/x.umap",
+            $"count={filtered.Count}");
+
+        Check("MapPathCatalog: empty input yields empty catalog",
+            MapPathCatalog.Collect(Array.Empty<string>()).Count == 0,
+            "expected 0");
     }
 
     private static void SessionLayoutChecks()

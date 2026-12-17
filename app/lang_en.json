@@ -3,6 +3,8 @@
   "canvas.copyCm": "Copy position (cm)",
   "canvas.copyM": "Copy position (m)",
   "canvas.deleteObject": "Delete object (Del)",
+"canvas.duplicate": "Duplicate",
+"canvas.removeFromModel": "Remove from model",
   "canvas.deleteSelection": "Delete selection ({0}, Del)",
   "canvas.hud": "Zoom {0:0.000}   Center [{1:0.#} / {2:0.#}] m   Mode {3}   Selection {4}   hover: {5}",
   "canvas.modeMove": "Mode: Move (M)",

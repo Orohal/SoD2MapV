@@ -139,6 +139,8 @@ public sealed partial class MainForm
         _canvas.ObjectScaled += CanvasObjectScaled;
         _canvas.ObjectDeleted += CanvasObjectDeleted;
         _canvas.ObjectsDeleted += CanvasObjectsDeleted;
+        _canvas.DuplicateRequested += CanvasDuplicateRequested;
+        _canvas.RemoveRequested += CanvasRemoveRequested;
 
         _controller.SelectionChanged += ControllerSelectionChanged;
         _controller.History += (kind, detail) => AddHistory(kind, detail);

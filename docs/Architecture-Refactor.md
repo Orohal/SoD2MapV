@@ -25,7 +25,7 @@ ihrem DTO.
 | **Domäne / Kartenlogik** (7) | `PlayerMapLocator`, `ObjectFilterQuery`, `FavoritesService`, `MapTreeGrouping`, `UmapEditPatchService`, `EditHistoryService`, `SelectionNameCollector` | Spieler→Kachel-Zuordnung, Filter/Favoriten, Baum-Gruppierung, Edit-Patch, History, Auswahlnamen |
 | **Session** (4) | `SessionCapture`, `SessionCaptureMapper`, `SessionRestore` (+ `SessionRestoreMapper`), `SessionRestorePlan` (+ `SessionRestorePlanner`) | Persistenz-Abbildung und Start-Restore als DTOs statt Control-Zugriff |
 | **Export / Patch** (10) | `CookedTagsPatchService`, `TgcPatchService`, `SitesUmapPatchService`, `SitePakEntryBuilder`, `PakExportPaths`, `ExportSummaryBuilder`, `ExportIssueReporter`, `ExportSaveSpec`, `ExportStatusBuilder`, `ExportOrchestrator` | Cooked-Tags/tgc/Sites-Patches, PAK-Einträge/-Pfade, Export-Status/Summary/Spec, Orchestrierung mit injizierten Ports |
-| **Lade-Steuerung** (2) | `MapLoadCoordinator`, `MapLoadSafetyPlanner` | CTS/Sequenz-Guard, Stale/Cancel/Exception/Disposed, UI-Re-Enable; defensive RootComponent-/Index-Guards für den Map-Parse |
+| **Lade-Steuerung** (3) | `MapLoadCoordinator`, `MapLoadSafetyPlanner`, `MapPathCatalog` | CTS/Sequenz-Guard, Stale/Cancel/Exception/Disposed, UI-Re-Enable; defensive RootComponent-/Index-Guards für den Map-Parse; deduplizierter, sortierter `.umap`-Katalog aus Provider-Keys |
 | **SetMap-View** (7) | `SiteEntryBuilder`, `RegionSitesPlanner`, `SetMapSitesPlanner`, `SetMapViewPlanner`, `MapStatusBuilder`, `LegendBuilder`, `MapDisplayHelpers` | Site-/Regions-Einträge, Region-/SetMap-Sites-Plan, Background/Status/Pending-Plan, Statuszeile, Legende, Kompass/Tile/Site-Labels |
 | **UI-State** (10) | `EventLogBuffer`, `SelectionRestoreResolver`, `HeightEditPlanner`, `SelectionIndexMapper`, `EditStatusFormatter`, `NudgeMapper`, `CameraMoveMapper`, `ShortcutResolver`, `StatusSeverityPlanner`, `TreeViewExpansionPlanner` | Status-Ringpuffer, Auswahl-Restore-Matches, Höhen-Änderungsplan, Auswahl-Indizes/Primary, Edit-Aktions-Statuszeilen, 3D-Nudge-Tasten (WASD/Z) -> Weltachsen-Delta, 3D-Kamera-Tasten (Alt+WASD/Z/Y) -> Kamera-Delta (rein), Shortcut-Scope-Matrix (Text-Input/3D-Viewport/Modifier) -> Aktions-DTO (rein), Severity->Farbe für Statuslabel (Info/Warn/Error, rein) |
 | **Accessibility/Policy** (1) | `AccessibilityPolicyPlanner` | Reine A11y-Label-Policy (Normalize/ForControl/ForToggle/ForFavorite) — WinForms-frei, deterministisch |
@@ -39,7 +39,7 @@ Jede Service-Klasse hat eine eigene Datei `app/<Name>.cs`. Die rein
 internen Mapper/Planner (`SessionCaptureMapper`, `SessionRestoreMapper`,
 `SessionRestorePlanner`) sind weitere Einheiten in denselben Dateien.
 
-## Golden-Test-Mapping — 398 Characterization-Checks
+## Golden-Test-Mapping — 401 Characterization-Checks
 
 `tests/SoD2MapViewer.Characterization` prüft die **12 bestehenden Goldens** und
 die extrahierten Service-Semantiken (inkl. der 9 neuen `SelectionIndexMapper`-
@@ -65,6 +65,7 @@ Checks):
 | MapStatusBuilder | 3 | ohne BG, mit BG/WorldRect, BG ohne Tile-Offset |
 | LegendBuilder | 2 | Gruppierung absteigend, leere Eingabe |
 | MapTreeGrouping | 2 | Region-Reihenfolge, Other-Fallback, Filter |
+| MapPathCatalog | 3 | exakte/case-insensitive Duplikate kollabiert (LOD bleibt), null/leer/nicht-.umap ignoriert, leerer Input |
 | SessionCapture / SessionRestore | 4 | Null-Listen, frische Listen (keine Aliase), LastPlayerSavePath Roundtrip gesetzt/null |
 | SelectionNameCollector | 1 | Duplikate/Reihenfolge, Newline-Text |
 | ExportIssueReporter | 1 | >8 Warnungen, >12 Failures, Statuszeile |
@@ -119,7 +120,7 @@ Checks):
 | CanvasSpatialIndex | 6 | Build/Query (3 Punkte + Rect), leeres Rect, Dedup gleicher Punkt/anderer Index, Clear leert Count+Query, cellSize<=0 defensiv kein Crash/korrekte Counts |
 | MeshTransformGuard | 6 | GuardScale (Clamp Extremwerte, NaN->1, Infinity->1, pass-through in-range), GuardQuaternion (Normalisierung, degeneriert->Identity, non-finite->Identity) |
 | MapDisplayTransform | 8 | Owner-Translation, Owner-Rotation 90°, Owner-Skalierung, fehlender Owner -> unverändert, Self-Owner-Guard, Owner-Zyklus-Guard, Ancestor-Kette, NaN-Owner -> Fallback ohne NaN |
-Summe dieser Baseline: 12 + 386 = **398**. Das Gate prüft `>= 398` als Minimum -
+Summe dieser Baseline: 12 + 389 = **401**. Das Gate prüft `>= 401` als Minimum -
 Der 3D-Nudge im Viewport (WASD/Z, nur bei fokussiertem 3D-Viewport, Weltachsen, Shift=10 cm / normal 100 cm, Shift+Z nach unten) ist damit golden-getestet.
 die Zahl ist bewusst kein Exact-Match, damit neue Checks den Gate nicht brechen.
 `PakExportPaths.Resolve` ist nicht direkt charakterisiert (benötigt echten

@@ -62,12 +62,7 @@ public sealed class MapLoader : IDisposable
                 result.TotalFiles = _provider.Files.Count;
 
                 MapPaths.Clear();
-                foreach (var key in _provider.Files.Keys)
-                {
-                    if (key.EndsWith(".umap", StringComparison.OrdinalIgnoreCase))
-                        MapPaths.Add(key);
-                }
-                MapPaths.Sort(StringComparer.OrdinalIgnoreCase);
+                MapPaths.AddRange(MapPathCatalog.Collect(_provider.Files.Keys));
                 result.MapCount = MapPaths.Count;
 
                 if (_provider is AbstractVfsFileProvider vfs && vfs.UnloadedVfs.Count > 0)
