@@ -1064,6 +1064,7 @@ internal static class Program
         MapLoadSafetyPlannerChecks();
         BackgroundFitPlannerChecks();
         BackgroundFitAnchorsChecks();
+        BgMapSourceFlipChecks();
         L10nKeyAuditChecks();
         L10nParityCheck();
         AppDataPathPlannerChecks();
@@ -1179,6 +1180,26 @@ internal static class Program
         Check("MapLoadSafetyPlanner: Import-Root -> null (auch rawIndex ungewöhnlich)",
             importRoot == null,
             $"reason={importRoot?.Reason}");
+    }
+
+    private static void BgMapSourceFlipChecks()
+    {
+        Console.WriteLine("BgMap.SourceFlipFor (bitmap orientation vs world corners):");
+        // bitmap col 0 = widget minX, row 0 = widget maxY; world Y is up on screen,
+        // so for positive scales row 0 belongs at the top -> no flip at all.
+        var identity = BgMaps.SourceFlipFor(-1000, -2000, 3000, 4000);
+        Check("BgMap.SourceFlipFor identity (positive scales): kein Flip",
+            identity == (false, false), $"got={identity}");
+        // negative Y scale: the widget max corner maps below the min corner, row 0 must flip
+        var negY = BgMaps.SourceFlipFor(-1000, 4000, 3000, -2000);
+        Check("BgMap.SourceFlipFor negative Y-Skala: nur Y-Flip",
+            negY == (false, true), $"got={negY}");
+        var negX = BgMaps.SourceFlipFor(3000, -2000, -1000, 4000);
+        Check("BgMap.SourceFlipFor negative X-Skala: nur X-Flip",
+            negX == (true, false), $"got={negX}");
+        var negXY = BgMaps.SourceFlipFor(3000, 4000, -1000, -2000);
+        Check("BgMap.SourceFlipFor negative X+Y-Skala: beide Flips",
+            negXY == (true, true), $"got={negXY}");
     }
 
     private static void BackgroundFitPlannerChecks()

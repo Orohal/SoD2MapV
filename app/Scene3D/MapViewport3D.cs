@@ -182,11 +182,9 @@ public sealed class MapViewport3D : GLControl
             if (_renderer.TryGetWorldBounds(o.MeshPath, actorModel, out var meshMin, out var meshMax))
                 AddBounds(meshMin, meshMax);
         }
-        if (points.Count == 0)
-        {
-            FitAll();
-            return;
-        }
+        // A non-empty selection without fit points (e.g. right after deleting the
+        // selected objects) must not zoom out to the whole map.
+        if (points.Count == 0) return;
         _camera.Fit(points);
         Invalidate();
     }
@@ -426,7 +424,7 @@ public sealed class MapViewport3D : GLControl
             if (hit is not null && ScenePickGuard.CanSelect(hit, _sceneMode, _controller.Visible))
             {
                 _controller.SetSelection(new[] { hit }, hit);
-                ShowPositionEditMenu(hit, e.Location);
+                ShowObjectContextMenu(hit, e.Location);
             }
         }
         _leftDown = false;
@@ -714,14 +712,51 @@ public sealed class MapViewport3D : GLControl
         catch (InvalidOperationException) { }
     }
 
-    private void ShowPositionEditMenu(MapObject obj, Point screenLocation)
+    private void ShowObjectContextMenu(MapObject obj, Point screenLocation)
     {
         var menu = new ContextMenuStrip { Renderer = UiTheme.MenuRenderer };
         var edit = new ToolStripMenuItem(L10n.T("viewport3d.editPosition", "Position bearbeiten..."));
         edit.Click += (_, _) => BeginInvoke(new Action(() => EditObjectPosition(obj)));
         menu.Items.Add(edit);
+
+        menu.Items.Add(new ToolStripSeparator());
+        var selection = _controller.Selection;
+        var deleteCount = selection.Contains(obj) ? selection.Count : 1;
+        var deleteLabel = deleteCount > 1
+            ? string.Format(L10n.T("viewport3d.deleteSelection", "Auswahl löschen ({0})"), deleteCount)
+            : L10n.T("viewport3d.delete", "Objekt löschen");
+        var delete = new ToolStripMenuItem(deleteLabel)
+        {
+            Enabled = _controller.EditingEnabled && !obj.Deleted,
+        };
+        delete.Click += (_, _) => BeginInvoke(new Action(() => DeletePickedObjects(obj)));
+        menu.Items.Add(delete);
+
         menu.Closed += (_, _) => BeginInvoke(new Action(() => { if (!menu.IsDisposed) menu.Dispose(); }));
         menu.Show(this, screenLocation);
+    }
+
+    /// <summary>
+    /// Marks the picked object (or the whole selection when it contains it) as deleted.
+    /// The selection is cleared afterwards so the viewport does not auto-fit to the
+    /// now-deleted objects (which used to zoom the camera out to the whole map).
+    /// </summary>
+    private void DeletePickedObjects(MapObject obj)
+    {
+        if (!_controller.EditingEnabled)
+        {
+            StatusChanged?.Invoke(L10n.T("viewport3d.editDisabled", "Bearbeitung ist deaktiviert (Bearbeiten-Checkbox)."));
+            return;
+        }
+        if (obj.Deleted) return;
+        var targets = _controller.Selection.Contains(obj)
+            ? _controller.Selection.ToList()
+            : new List<MapObject> { obj };
+        var result = _controller.CommitDelete(targets);
+        if (result.Count == 0) return;
+        _controller.ClearSelection();
+        StatusChanged?.Invoke(L10n.T("viewport3d.deleted", "Gelöscht: ") + result.Detail);
+        Invalidate();
     }
 
     private void EditObjectPosition(MapObject obj)

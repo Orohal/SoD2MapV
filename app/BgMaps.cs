@@ -25,8 +25,12 @@ public sealed record BgMap(
     Dictionary<string, List<(float X, float Y)>> Buffers,  // buffer name -> widget-space polyline/segment points
     float WidgetMinX, float WidgetMaxX, float WidgetMinY, float WidgetMaxY,
     Bitmap Bitmap, int Px, int Py,
-    /// <summary>World-space rect the bitmap maps to (cm). Derived from the widget bbox
-    /// via the calibration constants below — initial bbox-based estimate.</summary>
+    /// <summary>World-space corners (cm) of the bitmap extent, from the calibration constants.
+    /// (WorldX0, WorldY0) is the world position of the widget min corner, (WorldX1, WorldY1)
+    /// that of the widget max corner. Deliberately NOT normalized to min/max: with a negative
+    /// calibration scale the pairs are descending, and the paint code needs to know which
+    /// bitmap edge belongs to which world corner. Bitmap pixel (0,0) is at (WorldX0, WorldY1)
+    /// because column 0 = widget minX and row 0 = widget maxY (see Render/toPxX/toPxY).</summary>
     float WorldX0, float WorldY0, float WorldX1, float WorldY1);
 
 /// <summary>
@@ -326,14 +330,25 @@ public static class BgMaps
         const double marginPx = 12.0;
         var margin = marginPx / scale;
         var (wx0, wy0, wx1, wy1) = BgCalib.WorldRectFor(region.Key, minX - margin, maxX + margin, minY - margin, maxY + margin, assetName);
-        // bitmap Y is top-down but world Y is south-positive UE (larger y = south):
-        // top edge of the bitmap = northern edge = smaller world Y
-        var (rx0, ry0, rx1, ry1) = wx0 <= wx1
-            ? (wx0, Math.Min(wy0, wy1), wx1, Math.Max(wy0, wy1))
-            : (wx1, Math.Min(wy0, wy1), wx0, Math.Max(wy0, wy1));
+        // Keep the corners in widget order (min, max). The bitmap is NOT north-up in this
+        // widget space: toPxY puts widget maxY in row 0, so bitmap row 0 belongs to the
+        // widget max corner - see SourceFlipFor for how the paint code maps them.
         return new BgMap(region, buffers, (float)minX, (float)maxX, (float)minY, (float)maxY,
-            bmp, px, py, (float)rx0, (float)ry0, (float)rx1, (float)ry1);
+            bmp, px, py, (float)wx0, (float)wy0, (float)wx1, (float)wy1);
     }
+
+    /// <summary>
+    /// Source-rectangle flip for blitting the rendered bitmap into the world rect.
+    /// The bitmap has widget minX in column 0 and widget maxY in row 0 (see toPxX/toPxY),
+    /// while (x0, y0) is the world position of the widget min corner and (x1, y1) that of
+    /// the max corner. Column 0 belongs at world x0 (flip when x1 &lt; x0); row 0 belongs at
+    /// world y1. Screen Y is inverted relative to world Y, so row 0 sits at the top of the
+    /// destination rect exactly when y1 is the larger edge - hence flip when y1 &lt; y0
+    /// (the opposite test of the X axis, which is why the old p1.Y &lt; p0.Y check mirrored
+    /// every region).
+    /// </summary>
+    public static (bool FlipX, bool FlipY) SourceFlipFor(double x0, double y0, double x1, double y1)
+        => (x1 < x0, y1 < y0);
 
     /// <summary>Loads the first export of a Backgrounds asset (handles LZ4-linked paks).</summary>
     static UObject LoadBackgroundExport(DefaultFileProvider provider, string assetName)

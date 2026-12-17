@@ -39,7 +39,7 @@ Jede Service-Klasse hat eine eigene Datei `app/<Name>.cs`. Die rein
 internen Mapper/Planner (`SessionCaptureMapper`, `SessionRestoreMapper`,
 `SessionRestorePlanner`) sind weitere Einheiten in denselben Dateien.
 
-## Golden-Test-Mapping — 394 Characterization-Checks
+## Golden-Test-Mapping — 398 Characterization-Checks
 
 `tests/SoD2MapViewer.Characterization` prüft die **12 bestehenden Goldens** und
 die extrahierten Service-Semantiken (inkl. der 9 neuen `SelectionIndexMapper`-
@@ -108,6 +108,7 @@ Checks):
 | RegionStabilityPlanner | 7 | Publish-Guard (regionMode/cancelled/disposed/loadInProgress), NaN/Inf-View-Skip zaehlt + Status, null-Views defensiv, deterministisch |
 | BackgroundFitPlanner | 8 | DefaultMaskWidth-Konstante, Roundtrip identity/flipX/flipY/flipXY (Mode+Scale/Offset), leere Sites -> Sentinel ohne Throw, Determinismus, Existing-Start bleibt in Toleranz |
 | BackgroundFit-WeightedAnchors | 8 | Konstanten (Site/Actor-Weight), ExtraAnchors-konsistenter Fit, Sites-Dominanz bei abweichenden Extras, ScoreCalibration korrekt<verschoben und extrasensitiv, leere ExtraAnchors unverändert, Determinismus, null/leere Anker defensiv (+inf) |
+| BgMap.SourceFlipFor | 4 | Bitmap col0=Widget-minX/row0=Widget-maxY: kein Flip bei positiver Skala, Y-Flip nur bei negativer Y-Skala (Screen-Y ist invertiert zur Welt-Y), X/Y kombiniert |
 | AppDataPathPlanner | 5 | existing-local, migrate-from-base, new-local, beide vorhanden, null/leer defensiv |
 | AesKeyValidator | 2 | 64 Hex gültig, 63/65/ungültig/null/leer abgelehnt |
 | L10nKeyAudit | 7 | 6 Golden (vorhanden/fehlend-de/fehlend-en/unused/null+leer/deterministisch+sortiert) + 1 echter Datei-Paritäts-Check (`app/lang_de.json` + `app/lang_en.json` vs. `L10n.T`-Literale in `app/*.cs`; Missing = Fail, Unused = Info) |
@@ -118,7 +119,7 @@ Checks):
 | CanvasSpatialIndex | 6 | Build/Query (3 Punkte + Rect), leeres Rect, Dedup gleicher Punkt/anderer Index, Clear leert Count+Query, cellSize<=0 defensiv kein Crash/korrekte Counts |
 | MeshTransformGuard | 6 | GuardScale (Clamp Extremwerte, NaN->1, Infinity->1, pass-through in-range), GuardQuaternion (Normalisierung, degeneriert->Identity, non-finite->Identity) |
 | MapDisplayTransform | 8 | Owner-Translation, Owner-Rotation 90°, Owner-Skalierung, fehlender Owner -> unverändert, Self-Owner-Guard, Owner-Zyklus-Guard, Ancestor-Kette, NaN-Owner -> Fallback ohne NaN |
-Summe dieser Baseline: 12 + 382 = **394**. Das Gate prüft `>= 394` als Minimum -
+Summe dieser Baseline: 12 + 386 = **398**. Das Gate prüft `>= 398` als Minimum -
 Der 3D-Nudge im Viewport (WASD/Z, nur bei fokussiertem 3D-Viewport, Weltachsen, Shift=10 cm / normal 100 cm, Shift+Z nach unten) ist damit golden-getestet.
 die Zahl ist bewusst kein Exact-Match, damit neue Checks den Gate nicht brechen.
 `PakExportPaths.Resolve` ist nicht direkt charakterisiert (benötigt echten

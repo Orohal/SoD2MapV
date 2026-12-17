@@ -198,6 +198,9 @@
   "viewport3d.editPositionTitle": "Edit 3D position",
   "viewport3d.editDisabled": "Editing is disabled (enable the Edit checkbox).",
   "viewport3d.invalidPosition": "Invalid position (number expected).",
+"viewport3d.delete": "Delete object",
+"viewport3d.deleteSelection": "Delete selection ({0})",
+"viewport3d.deleted": "Deleted: ",
   "keys.editCheck3d": "3D checkbox",
   "region.loading": "Loading region …",
   "region.progress": "Region: {0}/{1} tiles loaded"

@@ -546,12 +546,16 @@ namespace SoD2MapViewer;
             var h = bottom - y;
             if (right < -50 || x > Width + 50 || bottom < -50 || y > Height + 50) return;
             if (w <= 0 || h <= 0) return;
-            // preserve bitmap orientation relative to world corners
+            // bitmap col 0 = widget minX, row 0 = widget maxY (BgMaps.Render); world corners
+            // are (wx0,wy0)=widget min and (wx1,wy1)=widget max. Flip only when the bitmap
+            // edge would land on the wrong world corner (screen Y is inverted vs world Y,
+            // so the Y test is the opposite of the X test - see BgMaps.SourceFlipFor).
             var srcW = bm.Bitmap.Width; var srcH = bm.Bitmap.Height;
             var dest = new RectangleF(x, y, w, h);
             var src = new RectangleF(0, 0, srcW, srcH);
-            if (p1.X < p0.X) { src.X = srcW; src.Width = -srcW; }
-            if (p1.Y < p0.Y) { src.Y = srcH; src.Height = -srcH; }
+            var (flipX, flipY) = BgMaps.SourceFlipFor(wx0, wy0, wx1, wy1);
+            if (flipX) { src.X = srcW; src.Width = -srcW; }
+            if (flipY) { src.Y = srcH; src.Height = -srcH; }
             var prevInterp = g.InterpolationMode;
             g.InterpolationMode = (MathF.Abs(w) > 3 * srcW || MathF.Abs(h) > 3 * srcH)
                 ? System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor
