@@ -15,7 +15,7 @@ public static class PakExportPaths
         string gamePath,
         string notInsideMessage = "map is not inside a pak")
     {
-        var pe = provider?[gamePath] as FPakEntry
+        var pe = (provider is null ? null : MapLoader.SelectPakEntry(provider, gamePath))
             ?? throw new InvalidOperationException(notInsideMessage);
         var mp = ((PakFileReader)pe.Vfs).MountPoint;
         var mountPoint = mp.StartsWith("../") ? mp : "../../../" + mp;

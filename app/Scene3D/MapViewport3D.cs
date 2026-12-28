@@ -999,6 +999,21 @@ public sealed class MapViewport3D : GLControl
             }
         }
         var focus = (_camera.Target.X * 100f, -_camera.Target.Z * 100f, _camera.Target.Y * 100f);
+        var modelObjects = _controller.Model?.Objects;
+        bool singleTile = modelObjects is not null && _controller.Visible.All(o => modelObjects.Contains(o));
+        var aspect = Math.Max(1, ClientSize.Width) / (float)Math.Max(1, ClientSize.Height);
+        var vp = _camera.ViewProjection(aspect);
+        Func<MapObject, bool> inFrustum = o =>
+        {
+            if (!o.HasTransform || !o.HasFiniteTransform || o.Deleted) return false;
+            var pos = ToRender(o);
+            var clip = SceneCamera.Project(pos, vp);
+            if (clip.W <= 1e-6f) return false;
+            var ndcX = clip.X / clip.W;
+            var ndcY = clip.Y / clip.W;
+            var ndcZ = clip.Z / clip.W;
+            return ndcX >= -1.25f && ndcX <= 1.25f && ndcY >= -1.25f && ndcY <= 1.25f && ndcZ >= -1.25f && ndcZ <= 1.25f;
+        };
         var expansion = SceneExpansionPlanner.Build(
             _sceneMode,
             planSource,
@@ -1007,7 +1022,9 @@ public sealed class MapViewport3D : GLControl
                 ? scene.Nodes.Select(n => new SceneNodeInfo(n.MeshPath)).ToArray()
                 : null,
             p => _renderer.HasAsset(p),
-            focus);
+            focus,
+            singleTile,
+            inFrustum);
         foreach (var req in expansion.OwnersToRequest) RequestScene(req.Owner);
         var pickedOwners = new HashSet<MapObject>(ReferenceEqualityComparer.Instance);
         foreach (var p in _pickPoints) pickedOwners.Add(p.Object);

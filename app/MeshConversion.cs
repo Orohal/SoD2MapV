@@ -207,7 +207,9 @@ public static class MeshConversion
         // cooked SoD2 tiles) is part of the placement: SectionBaseX/Y additionally carries the
         // landscape section offset and must not be used as the vertex position. The scene node
         // keeps the full component transform (see MeshAssetService.ExtractScene).
-        var relativeLocation = component.GetRelativeLocation();
+        // relativeLocation is carried by the scene node's component transform (MeshAssetService),
+        // NOT baked into the vertices — baking it here doubled the section offset and fragmented
+        // the terrain (components shifted by 2x, gaps between them).
         if (MathF.Abs(scale.X) < 1e-6f || MathF.Abs(scale.Y) < 1e-6f || MathF.Abs(scale.Z) < 1e-6f)
             throw new InvalidOperationException(
                 $"landscape component scale is degenerate ({scale.X}, {scale.Y}, {scale.Z})");
@@ -240,11 +242,11 @@ public static class MeshConversion
             var height = (ushort) ((texel.R << 8) + texel.G);
 
             var localZ = (height - 32768f) / 128f;
-            // Landscape-local space in quad units (component relative location + vertex).
-            // The actor transform is applied later by the scene instance matrix and the
-            // component transform by the scene node, so all components of one actor line up.
-            var position = new FVector(vertexX + relativeLocation.X, vertexY + relativeLocation.Y,
-                localZ + relativeLocation.Z);
+            // Landscape-local space in quad units (vertex only). The component's relative
+            // location (section offset) is applied by the scene node's component transform
+            // (MeshAssetService), not baked in here — baking it doubled the offset and
+            // fragmented the terrain. The actor transform is applied later by the instance matrix.
+            var position = new FVector(vertexX, vertexY, localZ);
 
             // Same math as the former LandscapeDataAccess.GetLocalTangentVectors.
             var normalX = 2f * texel.B / 255f - 1f;

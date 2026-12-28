@@ -693,6 +693,7 @@ internal static class Program
         Console.WriteLine("Remaining extracted services (pure semantics):");
         MapTreeGroupingChecks();
         MapPathCatalogChecks();
+        PakSelectionChecks();
         SessionMapperChecks();
         SessionLayoutChecks();
         SelectionNameCollectorChecks();
@@ -757,6 +758,45 @@ internal static class Program
         Check("MapPathCatalog: empty input yields empty catalog",
             MapPathCatalog.Collect(Array.Empty<string>()).Count == 0,
             "expected 0");
+    }
+
+    private static void PakSelectionChecks()
+    {
+        Console.WriteLine("PakSelection:");
+        var baseOnly = new[] { new PakCandidate("pakchunk004200-WindowsNoEditor.pak", 3) };
+        Check("single base candidate selected",
+            PakSelection.SelectBest(baseOnly)?.Name == "pakchunk004200-WindowsNoEditor.pak");
+
+        var patchWins = new[]
+        {
+            new PakCandidate("pakchunk004200-WindowsNoEditor.pak", 3),
+            new PakCandidate("pakchunk004200-WindowsNoEditor_P.pak", 103),
+        };
+        Check("patch _P wins over base by ReadOrder",
+            PakSelection.SelectBest(patchWins)?.Name == "pakchunk004200-WindowsNoEditor_P.pak");
+
+        var tie = new[]
+        {
+            new PakCandidate("pakchunk004200-WindowsNoEditor.pak", 5),
+            new PakCandidate("pakchunk004200-WindowsNoEditor_P.pak", 5),
+        };
+        Check("on ReadOrder tie, _P wins",
+            PakSelection.SelectBest(tie)?.Name == "pakchunk004200-WindowsNoEditor_P.pak");
+
+        var empty = Array.Empty<PakCandidate>();
+        Check("empty candidate list -> null",
+            PakSelection.SelectBest(empty) is null);
+
+        Check("null candidate list -> null",
+            PakSelection.SelectBest(null) is null);
+
+        var higherRoBase = new[]
+        {
+            new PakCandidate("pakchunk004200-WindowsNoEditor_P.pak", 3),
+            new PakCandidate("pakchunk004200-WindowsNoEditor.pak", 103),
+        };
+        Check("higher ReadOrder wins even if base",
+            PakSelection.SelectBest(higherRoBase)?.Name == "pakchunk004200-WindowsNoEditor.pak");
     }
 
     private static void SessionLayoutChecks()
@@ -2030,9 +2070,8 @@ internal static class Program
             _ => new[] { new SceneNodeInfo("/Game/Landscape.L") },
             _ => true,
             (0, 0, 0));
-        Check("SceneExpansion Landscape-Cap: gecachte Landscapes jenseits Cap ohne Instanzen",
-            landscapeCapCached.Instances.Count == 6 && landscapeCapCached.OwnersToRequest.Count == 0
-            && landscapeCapCached.Instances.All(i => i.Owner.Name != "Landscape6" && i.Owner.Name != "Landscape7"),
+        Check("SceneExpansion Landscape-Cap: gecachte Landscapes bleiben stabil (alle Instanzen, Cap nur neue Requests)",
+            landscapeCapCached.Instances.Count == 8 && landscapeCapCached.OwnersToRequest.Count == 0,
             $"inst={landscapeCapCached.Instances.Count} req={landscapeCapCached.OwnersToRequest.Count}");
 
         // 2h) Editor-Gizmo (LandscapeGizmoActiveActor) verbraucht keinen Landscape-Slot

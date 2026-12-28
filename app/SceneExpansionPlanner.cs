@@ -53,7 +53,9 @@ public static class SceneExpansionPlanner
         IReadOnlyCollection<MapObject> selected,
         Func<MapObject, IReadOnlyList<SceneNodeInfo>?> cachedScene,
         Func<string, bool> assetReady,
-        (float X, float Y, float Z) focusUe)
+        (float X, float Y, float Z) focusUe,
+        bool singleTile = false,
+        Func<MapObject, bool>? inFrustum = null)
     {
         // VisibleOnly without a selection stays empty, except for landscape: terrain is always
         // expanded, independent of selection, object-list filter and owner budget.
@@ -84,6 +86,14 @@ public static class SceneExpansionPlanner
             bool lb = IsLandscape(b);
             if (la != lb) return la ? -1 : 1;
 
+            // In region mode prefer landscapes visible in the camera frustum over pure distance.
+            if (la && lb && inFrustum is not null)
+            {
+                bool fa = inFrustum(a);
+                bool fb = inFrustum(b);
+                if (fa != fb) return fa ? -1 : 1;
+            }
+
             bool sa = selectedSet.Contains(a);
             bool sb = selectedSet.Contains(b);
             if (sa != sb) return sa ? -1 : 1;
@@ -104,19 +114,29 @@ public static class SceneExpansionPlanner
         int pendingNodes = 0;
         int totalNodes = 0;
         int ownerCount = 0;
-        int landscapeCount = 0;
+        int landscapeRequestCount = 0;
 
         // Landscape owners are processed first (sort order) and do not consume the owner
         // budget; the landscape cap and the node cap still apply. Capped landscapes are
         // skipped (not a break) so the non-landscape owners after them are still processed.
+        // Single-tile mode never caps (all landscapes of the loaded tile are base terrain).
+        // In region mode the cap limits only NEW scene requests; already-cached landscapes
+        // stay in the plan (stable terrain, no disappearing on focus change).
         for (int i = 0; i < candidates.Count; i++)
         {
             var owner = candidates[i];
             if (IsLandscape(owner))
             {
                 if (IsEditorLandscapeHelper(owner)) continue;
-                if (landscapeCount >= MaxLandscapeOwnersPerRebuild) continue;
-                landscapeCount++;
+                if (!singleTile)
+                {
+                    var cached = cachedScene(owner);
+                    if (cached is null)
+                    {
+                        if (landscapeRequestCount >= MaxLandscapeOwnersPerRebuild) continue;
+                        landscapeRequestCount++;
+                    }
+                }
             }
             else
             {

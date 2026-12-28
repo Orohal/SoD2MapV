@@ -24,6 +24,9 @@ public sealed class MapLoader : IDisposable
     private DefaultFileProvider? _provider;
     public DefaultFileProvider Provider => _provider ?? throw new InvalidOperationException("not initialized");
 
+    private readonly object _refreshLock = new();
+    private DateTime _pakMaxWriteUtc = DateTime.MinValue;
+
     public string GameDirectory = "";
     public readonly List<string> MapPaths = new();
 
@@ -65,6 +68,8 @@ public sealed class MapLoader : IDisposable
                 MapPaths.AddRange(MapPathCatalog.Collect(_provider.Files.Keys));
                 result.MapCount = MapPaths.Count;
 
+                _pakMaxWriteUtc = ComputePakMaxWriteUtc();
+
                 if (_provider is AbstractVfsFileProvider vfs && vfs.UnloadedVfs.Count > 0)
                 {
                     result.NeedsKey = true;
@@ -84,21 +89,97 @@ public sealed class MapLoader : IDisposable
     public void SubmitAesKey(string guid, string key)
         => Provider.SubmitKey(new FGuid(guid), new FAesKey(key));
 
+    private DateTime ComputePakMaxWriteUtc()
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(GameDirectory) || !Directory.Exists(GameDirectory))
+                return DateTime.MinValue;
+            return Directory.EnumerateFiles(GameDirectory, "*.pak", SearchOption.AllDirectories)
+                .Select(f => File.GetLastWriteTimeUtc(f))
+                .DefaultIfEmpty(DateTime.MinValue)
+                .Max();
+        }
+        catch
+        {
+            return DateTime.MinValue;
+        }
+    }
+
+    private bool IsStale()
+    {
+        if (_provider is null || string.IsNullOrEmpty(GameDirectory)) return false;
+        var current = ComputePakMaxWriteUtc();
+        return current > _pakMaxWriteUtc.AddSeconds(1);
+    }
+
+    private void RefreshIfStale()
+    {
+        if (!IsStale()) return;
+        lock (_refreshLock)
+        {
+            if (!IsStale()) return;
+            _provider?.Dispose();
+            _provider = null;
+            var progress = new Progress<string>(_ => { });
+            var result = InitializeAsync(GameDirectory, progress).GetAwaiter().GetResult();
+            if (result.Error != null)
+                throw new InvalidOperationException(result.Error);
+        }
+    }
+
     /// <summary>Full decoded bytes of a pak entry (.umap = uasset+uexp in one file for SoD2).</summary>
     /// <summary>
     /// C21: returns the whole decompressed image as one byte[] (Large Object Heap for
     /// large maps). This is an accepted trade-off: UmapPatcher does byte-level surgery
     /// with random access; a stream-based redesign would be needed to avoid it.
     /// </summary>
-    public byte[] ReadMapBytes(string mapPath) => ReadMapBytes(Provider, mapPath);
+    public byte[] ReadMapBytes(string mapPath)
+    {
+        RefreshIfStale();
+        return ReadMapBytes(Provider, mapPath);
+    }
 
     /// <summary>Static core of <see cref="ReadMapBytes"/>: also used by the header read in
     /// <see cref="ParseMap"/> when the package was loaded without a byte image.</summary>
+    /// <summary>Selects the highest-priority pak entry for <paramref name="mapPath"/> across all mounted
+    /// paks (patch <c>_P</c> over base). Falls back to the provider indexer when no mounted vfs
+    /// contains the path (e.g. loose files or baseline wrap providers).</summary>
+    public static FPakEntry? SelectPakEntry(DefaultFileProvider provider, string mapPath)
+    {
+        var candidates = new List<(FPakEntry entry, PakCandidate cand)>();
+        try
+        {
+            foreach (var v in provider.MountedVfs)
+            {
+                var files = v.GetType().GetProperty("Files")?.GetValue(v) as System.Collections.IDictionary;
+                if (files is null || !files.Contains(mapPath)) continue;
+                if (files[mapPath] is not FPakEntry fe) continue;
+                candidates.Add((fe, new PakCandidate(v.Name, Convert.ToInt32(v.ReadOrder))));
+            }
+        }
+        catch
+        {
+            // fall through to provider indexer
+        }
+        if (candidates.Count == 0)
+            return provider[mapPath] as FPakEntry;
+        var best = PakSelection.SelectBest(candidates.Select(c => c.cand));
+        if (best is null) return candidates[0].entry;
+        foreach (var (entry, cand) in candidates)
+        {
+            if (cand.Name == best.Value.Name && cand.ReadOrder == best.Value.ReadOrder)
+                return entry;
+        }
+        return candidates[0].entry;
+    }
+
     private static byte[] ReadMapBytes(DefaultFileProvider provider, string mapPath)
     {
-        if (provider[mapPath] is FPakEntry pe && Lz4Linked.NeedsLinkedDecode(pe))
+        var pe = SelectPakEntry(provider, mapPath);
+        if (pe != null && Lz4Linked.NeedsLinkedDecode(pe))
             return Lz4Linked.Decode(provider, pe);
-        var f = provider[mapPath];
+        var f = pe ?? provider[mapPath];
         using var ar = f.CreateReader();
         return ar.ReadBytes((int)f.Size);
     }
@@ -106,6 +187,7 @@ public sealed class MapLoader : IDisposable
     /// <summary>Parses a cooked map into a flat object list (positions of actors via root components).</summary>
     public async Task<MapModel> LoadMapAsync(string mapPath, CancellationToken ct = default)
     {
+        RefreshIfStale();
         return await Task.Run(() => ParseMap(Provider, mapPath, ct), ct).ConfigureAwait(false);
     }
 
@@ -123,7 +205,7 @@ public sealed class MapLoader : IDisposable
         {
             // SoD2's LZ4 entries use linked blocks (backrefs into the previous block's output),
             // which CUE4Parse cannot decode; decode ourselves and hand the bytes to a Package.
-            if (provider[mapPath] is FPakEntry pe && Lz4Linked.NeedsLinkedDecode(pe))
+            if (SelectPakEntry(provider, mapPath) is FPakEntry pe && Lz4Linked.NeedsLinkedDecode(pe))
             {
                 pkgData = Lz4Linked.Decode(provider, pe);
                 ct.ThrowIfCancellationRequested();
