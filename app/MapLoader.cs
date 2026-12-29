@@ -12,6 +12,7 @@ using CUE4Parse.UE4.Assets.Exports;
 using CUE4Parse.UE4.Objects.Core.Math;
 using CUE4Parse.UE4.Objects.Core.Misc;
 using CUE4Parse.UE4.Objects.UObject;
+using CUE4Parse.UE4.Pak;
 using CUE4Parse.UE4.Pak.Objects;
 using CUE4Parse.UE4.Readers;
 using CUE4Parse.UE4.Versions;
@@ -196,13 +197,33 @@ public sealed class MapLoader : IDisposable
             return provider[mapPath] as FPakEntry;
         var best = PakSelection.SelectBest(candidates.Select(c => c.cand));
         if (best is null) return candidates[0].entry;
-        foreach (var (entry, cand) in candidates)
+        var matching = candidates.Where(c =>
+            c.cand.Name == best.Value.Name && c.cand.ReadOrder == best.Value.ReadOrder
+            && c.cand.IsOverride == best.Value.IsOverride).ToList();
+        if (matching.Count <= 1) return matching.FirstOrDefault().entry ?? candidates[0].entry;
+        // Multiple paks with identical priority (e.g. a stale duplicate _P pak in a different
+        // folder): prefer the most recently written one, then the one under a "Paks" folder,
+        // then a stable path order. This keeps exports (which overwrite the _P pak in
+        // Content\\Paks) authoritative over stale copies.
+        return matching
+            .OrderByDescending(c => SafeLastWriteUtc(c.entry.Vfs is PakFileReader r ? r.Path : null))
+            .ThenByDescending(c => (c.entry.Vfs is PakFileReader r2 && r2.Path != null
+                && r2.Path.IndexOf("\\Paks\\", StringComparison.OrdinalIgnoreCase) >= 0))
+            .ThenBy(c => c.entry.Vfs is PakFileReader r3 ? r3.Path ?? "" : "", StringComparer.OrdinalIgnoreCase)
+            .First().entry;
+    }
+
+    private static DateTime SafeLastWriteUtc(string? path)
+    {
+        try
         {
-            if (cand.Name == best.Value.Name && cand.ReadOrder == best.Value.ReadOrder
-                && cand.IsOverride == best.Value.IsOverride)
-                return entry;
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return DateTime.MinValue;
+            return File.GetLastWriteTimeUtc(path);
         }
-        return candidates[0].entry;
+        catch
+        {
+            return DateTime.MinValue;
+        }
     }
 
     private static byte[] ReadMapBytes(DefaultFileProvider provider, string mapPath, string? overridePakPath = null)
@@ -236,7 +257,8 @@ public sealed class MapLoader : IDisposable
         {
             // SoD2's LZ4 entries use linked blocks (backrefs into the previous block's output),
             // which CUE4Parse cannot decode; decode ourselves and hand the bytes to a Package.
-            if (SelectPakEntry(provider, mapPath, overridePakPath) is FPakEntry pe && Lz4Linked.NeedsLinkedDecode(pe))
+            var selectedEntry = SelectPakEntry(provider, mapPath, overridePakPath);
+            if (selectedEntry is FPakEntry pe && Lz4Linked.NeedsLinkedDecode(pe))
             {
                 pkgData = Lz4Linked.Decode(provider, pe);
                 ct.ThrowIfCancellationRequested();
@@ -245,15 +267,27 @@ public sealed class MapLoader : IDisposable
             }
             else
             {
-                package = provider.LoadPackage(mapPath);
+                if (selectedEntry is FPakEntry selectedPakEntry)
+                    package = provider.LoadPackage(selectedPakEntry);
+                else
+                    package = provider.LoadPackage(mapPath);
                 ct.ThrowIfCancellationRequested();
-                // raw bytes needed below for the WorldTileInfo offset (package header)
-                if (package != null && provider.TrySavePackage(mapPath, out var saved))
+                // raw bytes needed below for the WorldTileInfo offset (package header).
+                // Read from the SAME pak entry that was parsed, so objects and bytes never
+                // diverge (e.g. base pak vs. _P patch pak).
+                if (package != null)
                 {
-                    foreach (var (p, d) in saved)
-                        if (string.Equals(p, mapPath, StringComparison.OrdinalIgnoreCase)
-                            || p.EndsWith(Path.GetFileName(mapPath), StringComparison.OrdinalIgnoreCase))
-                        { pkgData = d; break; }
+                    try { pkgData = ReadMapBytes(provider, mapPath, overridePakPath); }
+                    catch
+                    {
+                        if (provider.TrySavePackage(mapPath, out var saved))
+                        {
+                            foreach (var (p, d) in saved)
+                                if (string.Equals(p, mapPath, StringComparison.OrdinalIgnoreCase)
+                                    || p.EndsWith(Path.GetFileName(mapPath), StringComparison.OrdinalIgnoreCase))
+                                { pkgData = d; break; }
+                        }
+                    }
                 }
             }
             if (package == null)

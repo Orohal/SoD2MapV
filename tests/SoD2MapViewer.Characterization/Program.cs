@@ -805,6 +805,24 @@ internal static class Program
         };
         Check("override pak wins even with lower ReadOrder",
             PakSelection.SelectBest(overrideWins)?.Name == "mod_override.pak");
+
+        var twoPatches = new[]
+        {
+            new PakCandidate("pakchunk004200-WindowsNoEditor_P.pak", 103),
+            new PakCandidate("pakchunk004200-WindowsNoEditor_P.pak", 203),
+        };
+        Check("multiple _P paks: higher ReadOrder wins",
+            PakSelection.SelectBest(twoPatches)?.Name == "pakchunk004200-WindowsNoEditor_P.pak"
+            && PakSelection.SelectBest(twoPatches) is not null);
+
+        var patchOverBaseSameRo = new[]
+        {
+            new PakCandidate("pakchunk004200-WindowsNoEditor.pak", 7),
+            new PakCandidate("pakchunk004200-WindowsNoEditor_P.pak", 7),
+            new PakCandidate("pakchunk004200-WindowsNoEditor_P.pak", 7),
+        };
+        Check("multiple _P paks tie: _P selected (base not)",
+            PakSelection.SelectBest(patchOverBaseSameRo)?.Name == "pakchunk004200-WindowsNoEditor_P.pak");
     }
 
     private static void SessionLayoutChecks()
