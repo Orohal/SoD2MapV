@@ -253,6 +253,10 @@ public sealed partial class MainForm
         // --- row 1: game + filters ---
         var btnOpen = UiTheme.Button(L10n.T("toolbar.openFolder", "Spielordner wählen..."));
         btnOpen.Click += (s, e) => PickGameDir();
+        var btnOpenModPak = UiTheme.Button(L10n.T("toolbar.openModPak", "Mod-.pak öffnen..."));
+        btnOpenModPak.Click += (s, e) => OpenModPak();
+        var btnCloseModPak = UiTheme.Button(L10n.T("toolbar.closeModPak", "Mod-.pak schließen"));
+        btnCloseModPak.Click += (s, e) => CloseModPak();
         var labelMap = UiTheme.Label(L10n.T("toolbar.objectFilter", "Objektfilter:"));
         _search = UiTheme.Field(320, L10n.T("toolbar.objectFilterPlaceholder", "Name / Klasse / Mesh enthält..."));
         _search.TextChanged += (s, e) => ApplyFilter();
@@ -467,7 +471,7 @@ public sealed partial class MainForm
 
         rowMain.Controls.AddRange(new Control[]
         {
-            UiTheme.Label(L10n.T("toolbar.game", "Spiel"), bold: true), btnOpen,
+            UiTheme.Label(L10n.T("toolbar.game", "Spiel"), bold: true), btnOpen, btnOpenModPak, btnCloseModPak,
             UiTheme.Label(L10n.T("toolbar.filter", "Filter"), bold: true), labelMap, _search,
         });
         rowActions.Controls.AddRange(new Control[]
@@ -481,6 +485,8 @@ public sealed partial class MainForm
         });
         // C23: tooltips for every toolbar action.
         _tips.SetToolTip(btnOpen, "Spielordner mit den .pak-Dateien wählen");
+        _tips.SetToolTip(btnOpenModPak, "Mod-.pak oeffnen");
+        _tips.SetToolTip(btnCloseModPak, "Mod-.pak schliessen");
         _tips.SetToolTip(btnChar, "Spielerposition aus dem Save anzeigen (P)");
         _tips.SetToolTip(btnExport, "Änderungen als Mod-.pak exportieren");
         _tips.SetToolTip(btnAdjustZ, "Höhe (Z) der Auswahl anpassen");

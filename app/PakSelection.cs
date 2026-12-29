@@ -6,7 +6,7 @@ namespace SoD2MapViewer;
 /// <c>ReadOrder</c> wins (patch paks are mounted after base paks); on a tie a <c>_P</c> patch
 /// wins over a base pak, then the name for determinism. WinForms-free.
 /// </summary>
-public readonly record struct PakCandidate(string Name, int ReadOrder);
+public readonly record struct PakCandidate(string Name, int ReadOrder, bool IsOverride = false);
 
 public static class PakSelection
 {
@@ -24,6 +24,9 @@ public static class PakSelection
 
     public static bool IsHigherPriority(PakCandidate candidate, PakCandidate current)
     {
+        if (candidate.IsOverride != current.IsOverride)
+            return candidate.IsOverride;
+
         if (candidate.ReadOrder != current.ReadOrder)
             return candidate.ReadOrder > current.ReadOrder;
 

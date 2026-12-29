@@ -120,7 +120,7 @@ Checks):
 | CanvasSpatialIndex | 6 | Build/Query (3 Punkte + Rect), leeres Rect, Dedup gleicher Punkt/anderer Index, Clear leert Count+Query, cellSize<=0 defensiv kein Crash/korrekte Counts |
 | MeshTransformGuard | 6 | GuardScale (Clamp Extremwerte, NaN->1, Infinity->1, pass-through in-range), GuardQuaternion (Normalisierung, degeneriert->Identity, non-finite->Identity) |
 | MapDisplayTransform | 8 | Owner-Translation, Owner-Rotation 90°, Owner-Skalierung, fehlender Owner -> unverändert, Self-Owner-Guard, Owner-Zyklus-Guard, Ancestor-Kette, NaN-Owner -> Fallback ohne NaN |
-Summe dieser Baseline: 12 + 393 = **405**. Das Gate prüft `>= 401` als Minimum -
+Summe dieser Baseline: 12 + 393 + 1 (Override) = **412**. Das Gate prüft `>= 401` als Minimum -
 Der 3D-Nudge im Viewport (WASD/Z, nur bei fokussiertem 3D-Viewport, Weltachsen, Shift=10 cm / normal 100 cm, Shift+Z nach unten) ist damit golden-getestet.
 die Zahl ist bewusst kein Exact-Match, damit neue Checks den Gate nicht brechen.
 `PakExportPaths.Resolve` ist nicht direkt charakterisiert (benötigt echten

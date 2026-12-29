@@ -262,7 +262,7 @@ public partial class MainForm
             Objects: (IReadOnlyList<MapObject>?)_map?.Objects ?? Array.Empty<MapObject>(),
             Provider: _loader.Provider,
             ReadMapBytes: _loader.ReadMapBytes,
-            ResolveExportPath: p => PakExportPaths.Resolve(_loader.Provider, p),
+            ResolveExportPath: p => PakExportPaths.Resolve(_loader.Provider, p, overridePakPath: _loader.OverridePakPath),
             BuildTgcPatch: BuildTgcPatch,
             BuildSitesUmapPatches: async markers => (IReadOnlyList<(string Path, byte[] Data)>)await BuildSitesUmapPatches(markers.ToList()),
             BuildCookedTagsPatch: shifts => BuildCookedTagsPatch(shifts.ToList()),
@@ -275,7 +275,8 @@ public partial class MainForm
             ConfirmPatchFailures: (msg, title) => MessageBox.Show(this, msg, title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes,
             PickSavePath: spec =>
             {
-                using var dlg = new SaveFileDialog { Title = spec.Title, Filter = spec.Filter, FileName = spec.FileName };
+                var initial = _loader.OverridePakPath ?? spec.FileName;
+                using var dlg = new SaveFileDialog { Title = spec.Title, Filter = spec.Filter, FileName = initial };
                 return dlg.ShowDialog(this) == DialogResult.OK ? dlg.FileName : null;
             },
             SetStatus: s => SetStatus(s),

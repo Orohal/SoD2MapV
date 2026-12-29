@@ -37,7 +37,10 @@ public sealed partial class MainForm
             SetStatus("failed to mount paks.", StatusSeverity.Error);
             return;
         }
-        SetStatus($"mounted paks: {res.MountedPaks}, files: {res.TotalFiles:N0}, maps found: {res.MapCount}");
+        var status = $"mounted paks: {res.MountedPaks}, files: {res.TotalFiles:N0}, maps found: {res.MapCount}";
+        if (!string.IsNullOrWhiteSpace(_loader.OverridePakPath))
+            status += $" | Mod-.pak aktiv: {Path.GetFileName(_loader.OverridePakPath)}";
+        SetStatus(status);
         ApplyMapFilter();
         RestoreLastMapSelection();
         _ = RestoreLastPlayerTile();
@@ -274,6 +277,40 @@ public sealed partial class MainForm
             _loader.GameDirectory = dlg.SelectedPath;
             BeginInitGame();
         }
+    }
+
+    private void OpenModPak()
+    {
+        if (string.IsNullOrWhiteSpace(_loader.GameDirectory))
+        {
+            MessageBox.Show(this, "Bitte zuerst einen Spielordner waehlen.", "Mod-.pak oeffnen", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        using var dlg = new OpenFileDialog
+        {
+            Filter = "PAK archive (*.pak)|*.pak",
+            Title = L10n.T("toolbar.openModPak", "Mod-.pak \u00f6ffnen..."),
+            CheckFileExists = true,
+        };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        var gameDir = _loader.GameDirectory;
+        _loader.Dispose();
+        _loader = new MapLoader();
+        _loader.GameDirectory = gameDir;
+        _loader.OverridePakPath = dlg.FileName;
+        BeginInitGame();
+        SetStatus($"Mod-.pak aktiv: {Path.GetFileName(dlg.FileName)}", StatusSeverity.Info);
+    }
+
+    private void CloseModPak()
+    {
+        var gameDir = _loader.GameDirectory;
+        _loader.Dispose();
+        _loader = new MapLoader();
+        _loader.GameDirectory = gameDir;
+        _loader.OverridePakPath = null;
+        BeginInitGame();
+        SetStatus("Mod-.pak geschlossen - reiner Spielstand.", StatusSeverity.Info);
     }
 
     private void SelectSiteByIndex(int idx)

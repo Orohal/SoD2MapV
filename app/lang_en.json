@@ -139,6 +139,8 @@
   "toolbar.objectFilterPlaceholder": "Name / class / mesh contains...",
   "toolbar.redo": "Redo",
   "toolbar.openFolder": "Choose game folder...",
+  "toolbar.openModPak": "Open mod .pak...",
+  "toolbar.closeModPak": "Close mod .pak",
   "toolbar.rotate": "Rotate (R)",
   "toolbar.scale": "Scale (S)",
   "toolbar.selection": "Selection",

@@ -139,6 +139,8 @@
   "toolbar.objectFilterPlaceholder": "Name / Klasse / Mesh enthält...",
   "toolbar.redo": "Wiederholen",
   "toolbar.openFolder": "Spielordner wählen...",
+  "toolbar.openModPak": "Mod-.pak öffnen...",
+  "toolbar.closeModPak": "Mod-.pak schließen",
   "toolbar.rotate": "Drehen (R)",
   "toolbar.scale": "Skalieren (S)",
   "toolbar.selection": "Auswahl",

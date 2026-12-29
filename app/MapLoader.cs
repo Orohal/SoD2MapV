@@ -28,6 +28,7 @@ public sealed class MapLoader : IDisposable
     private DateTime _pakMaxWriteUtc = DateTime.MinValue;
 
     public string GameDirectory = "";
+    public string? OverridePakPath;
     public readonly List<string> MapPaths = new();
 
     /// <summary>C25: release mounted pak file handles when switching game dir / closing.</summary>
@@ -48,8 +49,12 @@ public sealed class MapLoader : IDisposable
     }
 
     public async Task<InitResult> InitializeAsync(string gameDir, IProgress<string> progress)
+        => await InitializeAsync(gameDir, OverridePakPath, progress).ConfigureAwait(false);
+
+    public async Task<InitResult> InitializeAsync(string gameDir, string? overridePakPath, IProgress<string> progress)
     {
         GameDirectory = gameDir;
+        OverridePakPath = overridePakPath;
         var result = new InitResult();
         return await Task.Run(() =>
         {
@@ -63,6 +68,21 @@ public sealed class MapLoader : IDisposable
                 progress.Report("Mounting paks (index only)...");
                 result.MountedPaks = _provider.Mount();
                 result.TotalFiles = _provider.Files.Count;
+
+                // Optional override layer: mount an explicitly opened mod .pak with highest priority.
+                if (!string.IsNullOrWhiteSpace(OverridePakPath) && File.Exists(OverridePakPath))
+                {
+                    try
+                    {
+                        _provider.RegisterVfs(OverridePakPath);
+                        result.MountedPaks += _provider.Mount();
+                        result.TotalFiles = _provider.Files.Count;
+                    }
+                    catch (Exception ex)
+                    {
+                        AppLog.Warn("MapLoader.Initialize override mount", ex);
+                    }
+                }
 
                 MapPaths.Clear();
                 MapPaths.AddRange(MapPathCatalog.Collect(_provider.Files.Keys));
@@ -93,12 +113,20 @@ public sealed class MapLoader : IDisposable
     {
         try
         {
-            if (string.IsNullOrEmpty(GameDirectory) || !Directory.Exists(GameDirectory))
-                return DateTime.MinValue;
-            return Directory.EnumerateFiles(GameDirectory, "*.pak", SearchOption.AllDirectories)
-                .Select(f => File.GetLastWriteTimeUtc(f))
-                .DefaultIfEmpty(DateTime.MinValue)
-                .Max();
+            var max = DateTime.MinValue;
+            if (!string.IsNullOrEmpty(GameDirectory) && Directory.Exists(GameDirectory))
+            {
+                max = Directory.EnumerateFiles(GameDirectory, "*.pak", SearchOption.AllDirectories)
+                    .Select(f => File.GetLastWriteTimeUtc(f))
+                    .DefaultIfEmpty(DateTime.MinValue)
+                    .Max();
+            }
+            if (!string.IsNullOrWhiteSpace(OverridePakPath) && File.Exists(OverridePakPath))
+            {
+                var o = File.GetLastWriteTimeUtc(OverridePakPath);
+                if (o > max) max = o;
+            }
+            return max;
         }
         catch
         {
@@ -137,7 +165,7 @@ public sealed class MapLoader : IDisposable
     public byte[] ReadMapBytes(string mapPath)
     {
         RefreshIfStale();
-        return ReadMapBytes(Provider, mapPath);
+        return ReadMapBytes(Provider, mapPath, OverridePakPath);
     }
 
     /// <summary>Static core of <see cref="ReadMapBytes"/>: also used by the header read in
@@ -145,7 +173,7 @@ public sealed class MapLoader : IDisposable
     /// <summary>Selects the highest-priority pak entry for <paramref name="mapPath"/> across all mounted
     /// paks (patch <c>_P</c> over base). Falls back to the provider indexer when no mounted vfs
     /// contains the path (e.g. loose files or baseline wrap providers).</summary>
-    public static FPakEntry? SelectPakEntry(DefaultFileProvider provider, string mapPath)
+    public static FPakEntry? SelectPakEntry(DefaultFileProvider provider, string mapPath, string? overridePakPath = null)
     {
         var candidates = new List<(FPakEntry entry, PakCandidate cand)>();
         try
@@ -155,7 +183,9 @@ public sealed class MapLoader : IDisposable
                 var files = v.GetType().GetProperty("Files")?.GetValue(v) as System.Collections.IDictionary;
                 if (files is null || !files.Contains(mapPath)) continue;
                 if (files[mapPath] is not FPakEntry fe) continue;
-                candidates.Add((fe, new PakCandidate(v.Name, Convert.ToInt32(v.ReadOrder))));
+                bool isOverride = !string.IsNullOrWhiteSpace(overridePakPath)
+                    && string.Equals(v.Path, overridePakPath, StringComparison.OrdinalIgnoreCase);
+                candidates.Add((fe, new PakCandidate(v.Name, Convert.ToInt32(v.ReadOrder), isOverride)));
             }
         }
         catch
@@ -168,15 +198,16 @@ public sealed class MapLoader : IDisposable
         if (best is null) return candidates[0].entry;
         foreach (var (entry, cand) in candidates)
         {
-            if (cand.Name == best.Value.Name && cand.ReadOrder == best.Value.ReadOrder)
+            if (cand.Name == best.Value.Name && cand.ReadOrder == best.Value.ReadOrder
+                && cand.IsOverride == best.Value.IsOverride)
                 return entry;
         }
         return candidates[0].entry;
     }
 
-    private static byte[] ReadMapBytes(DefaultFileProvider provider, string mapPath)
+    private static byte[] ReadMapBytes(DefaultFileProvider provider, string mapPath, string? overridePakPath = null)
     {
-        var pe = SelectPakEntry(provider, mapPath);
+        var pe = SelectPakEntry(provider, mapPath, overridePakPath);
         if (pe != null && Lz4Linked.NeedsLinkedDecode(pe))
             return Lz4Linked.Decode(provider, pe);
         var f = pe ?? provider[mapPath];
@@ -188,11 +219,11 @@ public sealed class MapLoader : IDisposable
     public async Task<MapModel> LoadMapAsync(string mapPath, CancellationToken ct = default)
     {
         RefreshIfStale();
-        return await Task.Run(() => ParseMap(Provider, mapPath, ct), ct).ConfigureAwait(false);
+        return await Task.Run(() => ParseMap(Provider, mapPath, ct, OverridePakPath), ct).ConfigureAwait(false);
     }
 
     /// <summary>Static parse core - works on any provider (game dir, baseline wrap pak, ...).</summary>
-    public static MapModel ParseMap(DefaultFileProvider provider, string mapPath, CancellationToken ct = default)
+    public static MapModel ParseMap(DefaultFileProvider provider, string mapPath, CancellationToken ct = default, string? overridePakPath = null)
     {
         var model = new MapModel { Path = mapPath };
         var sw = Stopwatch.StartNew();
@@ -205,7 +236,7 @@ public sealed class MapLoader : IDisposable
         {
             // SoD2's LZ4 entries use linked blocks (backrefs into the previous block's output),
             // which CUE4Parse cannot decode; decode ourselves and hand the bytes to a Package.
-            if (SelectPakEntry(provider, mapPath) is FPakEntry pe && Lz4Linked.NeedsLinkedDecode(pe))
+            if (SelectPakEntry(provider, mapPath, overridePakPath) is FPakEntry pe && Lz4Linked.NeedsLinkedDecode(pe))
             {
                 pkgData = Lz4Linked.Decode(provider, pe);
                 ct.ThrowIfCancellationRequested();
@@ -347,7 +378,7 @@ public sealed class MapLoader : IDisposable
 
             model.LoadMs = sw.ElapsedMilliseconds;
             ct.ThrowIfCancellationRequested();
-            ReadWorldTileOffset(provider, mapPath, pkgData, provider.Versions, model);
+            ReadWorldTileOffset(provider, mapPath, pkgData, provider.Versions, model, overridePakPath);
             return model;
     }
 
@@ -362,11 +393,11 @@ public sealed class MapLoader : IDisposable
     /// map and player marker are drawn in world coordinates.
     /// </summary>
     private static void ReadWorldTileOffset(
-        DefaultFileProvider provider, string name, byte[]? data, VersionContainer vc, MapModel model)
+        DefaultFileProvider provider, string name, byte[]? data, VersionContainer vc, MapModel model, string? overridePakPath = null)
     {
         if (data == null)
         {
-            try { data = ReadMapBytes(provider, name); }
+            try { data = ReadMapBytes(provider, name, overridePakPath); }
             catch { return; }
         }
         if (TryReadWorldTileOffset(name, data, vc, out var x, out var y))

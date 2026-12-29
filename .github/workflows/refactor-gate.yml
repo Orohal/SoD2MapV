@@ -84,10 +84,10 @@ jobs:
           if (-not $match.Success) { throw "SelfTest: keine Ergebnis-Zeile in selftest.log gefunden." }
           $passed = [int]$match.Groups[1].Value
           $failed = [int]$match.Groups[2].Value
-          if ($failed -ne 0 -or $passed -lt 49) {
+          if ($failed -ne 0 -or $passed -lt 61) {
             throw "SelfTest: $passed bestanden, $failed fehlgeschlagen (erwartet: >= 49 bestanden, 0 fehlgeschlagen)."
           }
-          Write-Host "SelfTest OK: $passed bestanden, 0 fehlgeschlagen (>= 49)."
+          Write-Host "SelfTest OK: $passed bestanden, 0 fehlgeschlagen (>= 61)."
 
       - name: Characterization (golden master)
         shell: pwsh
@@ -111,10 +111,10 @@ jobs:
           $passed = [int]$match.Groups[1].Value
           $failed = [int]$match.Groups[2].Value
           # Minimum, not an exact count: further characterization checks are being added.
-          if ($failed -ne 0 -or $passed -lt 405) {
+          if ($failed -ne 0 -or $passed -lt 412) {
             throw "Characterization: $passed bestanden, $failed fehlgeschlagen (erwartet: >= 405 bestanden, 0 fehlgeschlagen)."
           }
-          Write-Host "Characterization OK: $passed bestanden, 0 fehlgeschlagen (>= 405)."
+          Write-Host "Characterization OK: $passed bestanden, 0 fehlgeschlagen (>= 412)."
 
       - name: Assert extracted services are WinForms-free
         shell: pwsh

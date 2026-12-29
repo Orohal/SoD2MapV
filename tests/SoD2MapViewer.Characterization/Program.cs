@@ -797,6 +797,14 @@ internal static class Program
         };
         Check("higher ReadOrder wins even if base",
             PakSelection.SelectBest(higherRoBase)?.Name == "pakchunk004200-WindowsNoEditor.pak");
+
+        var overrideWins = new[]
+        {
+            new PakCandidate("pakchunk004200-WindowsNoEditor_P.pak", 103),
+            new PakCandidate("mod_override.pak", 3, true),
+        };
+        Check("override pak wins even with lower ReadOrder",
+            PakSelection.SelectBest(overrideWins)?.Name == "mod_override.pak");
     }
 
     private static void SessionLayoutChecks()
