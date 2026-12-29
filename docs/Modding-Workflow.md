@@ -55,6 +55,7 @@ The v0.6.3 fix detects attached children that move with their building and **lea
 
 - **Tile / site moves:** `<game>\StateOfDecay2\Content\Paks\` (chunk patch, e.g. `pakchunk004600-WindowsNoEditor_P.pak` for Faustite). **Not** `Saved\Paks`.
 - The `_P` suffix gives the mod priority over the base game.
+- **Repeated exports are cumulative:** each export reads the currently active `_P` patch (not the unmodified base pak) and writes the same canonical chunk filename, so earlier deletions/moves of other objects stay intact. Re-editing the same object replaces only that object's change. Keep **only one `_P` pak per chunk** in `Content\Paks\` — older differently named patch paks can shadow the current one.
 - Remove the file to revert.
 
 ## Reverting

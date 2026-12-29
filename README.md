@@ -147,6 +147,8 @@ dotnet app/bin/Release/net10.0-windows/SoD2MapViewer.dll
 
 **Export mod .pak…** schreibt alle Änderungen als **Chunk-Patch** (`pakchunk<chunkId>-…_P.pak`) nach `…\StateOfDecay2\Content\Paks\` (das `_P`-Suffix gibt dem Mod den Vorzug; Chunk-Patches gehören in `Content\Paks`, nicht `Saved\Paks`).
 
+Mehrfaches Bearbeiten und Exportieren **kumuliert** sich in derselben `_P`-Pak: Der Export baut auf der zuletzt geschriebenen `_P`-Pak auf, frühere Löschungen/Positionen anderer Objekte bleiben erhalten (nur dasselbe Objekt wird durch eine neue Änderung überschrieben). Im `Content\Paks`-Ordner sollte pro Chunk **nur eine** `_P`-Pak liegen — ältere, anders benannte Patch-Paks können die aktuelle verdecken. Zum Zurücksetzen die `_P`-Pak löschen und das Spiel neu starten.
+
 <details>
 <summary><b>Fahrzeug injizieren</b></summary>
 
