@@ -13,6 +13,7 @@ internal static class AppLog
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "SoD2MapViewer", "errors.log");
 
+    public static void Warn(string context) => Warn(context, new Exception(context));
     public static void Warn(string context, Exception ex)
     {
         try

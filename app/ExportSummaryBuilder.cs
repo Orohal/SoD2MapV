@@ -10,7 +10,8 @@ public sealed record ExportSummaryInput(
     int EditedCount,
     int FailureCount,
     IReadOnlyList<string> Failures,
-    int Carried);
+    int Carried,
+    ExportPakHistory? ExistingHistory = null);
 
 public sealed record ExportSummary(string Message, string Title, bool HasWarnings);
 
@@ -37,6 +38,10 @@ public static class ExportSummaryBuilder
             (input.SiteMaps.Count > 0 ? $"\nAuto multi-map: {input.SiteMaps.Count} region site map(s) patched (map markers follow):\n{string.Join("\n", input.SiteMaps.Select(m => Path.GetFileName(m.Path)))}\n" : "") +
             $"\nObjects modified: {input.EditedCount - input.FailureCount:N0} / {input.EditedCount:N0}\n" +
             (input.Carried > 0 ? $"\nAttached child actor(s) left to follow their building (doors/terminals/containers): {input.Carried}\n" : "") +
+            (input.ExistingHistory != null &&
+             (input.ExistingHistory.DeletedNames.Count > 0 || input.ExistingHistory.MovedNames.Count > 0)
+                ? $"\nBereits in dieser Pak verändert (vor diesem Export): {input.ExistingHistory.DeletedNames.Count} gelöscht, {input.ExistingHistory.MovedNames.Count} verschoben: {FormatHistoryNames(input.ExistingHistory)}\n"
+                : "") +
             (input.FailureCount > 0
                 ? "\nUn-patched (stayed at original position):\n" + string.Join("\n", input.Failures.Take(8)) + (input.FailureCount > 8 ? $"\n... and {input.FailureCount - 8} more" : "")
                 : "") +
@@ -46,5 +51,27 @@ public static class ExportSummaryBuilder
         var hasWarnings = input.FailureCount > 0;
         var title = hasWarnings ? "Export complete (with warnings)" : "Export complete";
         return new ExportSummary(message, title, hasWarnings);
+    }
+
+    private static string FormatHistoryNames(ExportPakHistory history)
+    {
+        var parts = new List<string>();
+        if (history.DeletedNames.Count > 0)
+        {
+            var shown = history.DeletedNames.Take(10).ToList();
+            var s = string.Join(", ", shown);
+            if (history.DeletedNames.Count > 10)
+                s += $", ... und {history.DeletedNames.Count - 10} weitere";
+            parts.Add(s);
+        }
+        if (history.MovedNames.Count > 0)
+        {
+            var shown = history.MovedNames.Take(10).ToList();
+            var s = string.Join(", ", shown);
+            if (history.MovedNames.Count > 10)
+                s += $", ... und {history.MovedNames.Count - 10} weitere";
+            parts.Add(s);
+        }
+        return string.Join(" | ", parts);
     }
 }

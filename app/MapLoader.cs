@@ -32,11 +32,22 @@ public sealed class MapLoader : IDisposable
     public string? OverridePakPath;
     public readonly List<string> MapPaths = new();
 
+    /// <summary>
+    /// Path of the pak from which the currently loaded map was read (result of
+    /// <see cref="SelectPakEntry"/>). ReadMapBytes prefers this pak so exports read
+    /// from the same archive the map was parsed from. Reset on re-init.
+    /// </summary>
+    public string? LoadedPakPath { get; private set; }
+
+    private readonly MapLoadCache _mapCache = new(8);
+
     /// <summary>C25: release mounted pak file handles when switching game dir / closing.</summary>
     public void Dispose()
     {
         _provider?.Dispose();
         _provider = null;
+        LoadedPakPath = null;
+        _mapCache.Clear();
     }
 
     public sealed class InitResult
@@ -56,6 +67,8 @@ public sealed class MapLoader : IDisposable
     {
         GameDirectory = gameDir;
         OverridePakPath = overridePakPath;
+        LoadedPakPath = null;
+        _mapCache.Clear();
         var result = new InitResult();
         return await Task.Run(() =>
         {
@@ -135,19 +148,59 @@ public sealed class MapLoader : IDisposable
         }
     }
 
-    private bool IsStale()
+    /// <summary>
+    /// Forces the next read/load to re-initialize the provider. Call after an export has
+    /// overwritten a mounted <c>_P</c> pak so the in-memory provider cannot keep stale
+    /// offsets (see RefreshIfStale). WinForms-free.
+    /// </summary>
+    /// <summary>
+    /// Pure decision: does the provider need a full re-init? Only when no pak is remembered
+    /// (otherwise re-init would discard the remembered path) AND a pak on disk is genuinely
+    /// newer than the stored max write time. WinForms-free; pinned by characterization.
+    /// </summary>
+    public static bool NeedsPakProviderReinit(DateTime currentMaxWriteUtc, DateTime storedMaxWriteUtc, bool loadedPakPathExists)
+        => !loadedPakPathExists && currentMaxWriteUtc > storedMaxWriteUtc;
+
+    /// <summary>
+    /// Forces the next read/load to re-evaluate provider staleness. Unlike the old
+    /// implementation this does NOT reset <c>_pakMaxWriteUtc</c> to <see cref="DateTime.MinValue"/>
+    /// (which made every subsequent read look stale and triggered expensive full re-inits
+    /// of all 892 paks); instead it records the current max pak mtime as "up to date" and
+    /// clears the session map cache so re-loads re-parse from the (possibly overwritten) paks.
+    /// Call after an export has overwritten a mounted <c>_P</c> pak. WinForms-free.
+    /// </summary>
+    public void InvalidatePakCache()
     {
-        if (_provider is null || string.IsNullOrEmpty(GameDirectory)) return false;
-        var current = ComputePakMaxWriteUtc();
-        return current > _pakMaxWriteUtc.AddSeconds(1);
+        lock (_refreshLock)
+        {
+            _mapCache.Clear();
+            _pakMaxWriteUtc = ComputePakMaxWriteUtc();
+        }
     }
 
     private void RefreshIfStale()
     {
-        if (!IsStale()) return;
+        bool loadedExists = !string.IsNullOrWhiteSpace(LoadedPakPath) && File.Exists(LoadedPakPath);
+        // If a loaded pak is remembered and still exists on disk, never re-init the provider
+        // (which would lose the remembered path). Only a non-binding mtime check is logged.
+        if (loadedExists)
+        {
+            try
+            {
+                var current = ComputePakMaxWriteUtc();
+                if (current > _pakMaxWriteUtc)
+                    AppLog.Warn($"MapLoader.RefreshIfStale: newer pak mtime ({current:O}) than init ({_pakMaxWriteUtc:O}); keeping LoadedPakPath={LoadedPakPath}");
+            }
+            catch { }
+            return;
+        }
+        if (!NeedsPakProviderReinit(ComputePakMaxWriteUtc(), _pakMaxWriteUtc, loadedExists)) return;
         lock (_refreshLock)
         {
-            if (!IsStale()) return;
+            if (!string.IsNullOrWhiteSpace(LoadedPakPath) && File.Exists(LoadedPakPath)) return;
+            if (!NeedsPakProviderReinit(ComputePakMaxWriteUtc(), _pakMaxWriteUtc, false)) return;
+            LoadedPakPath = null;
+            _mapCache.Clear();
             _provider?.Dispose();
             _provider = null;
             var progress = new Progress<string>(_ => { });
@@ -165,8 +218,21 @@ public sealed class MapLoader : IDisposable
     /// </summary>
     public byte[] ReadMapBytes(string mapPath)
     {
-        RefreshIfStale();
-        return ReadMapBytes(Provider, mapPath, OverridePakPath);
+        if (string.IsNullOrWhiteSpace(LoadedPakPath) || !File.Exists(LoadedPakPath))
+        {
+            RefreshIfStale();
+        }
+        else
+        {
+            try
+            {
+                var current = ComputePakMaxWriteUtc();
+                if (current > _pakMaxWriteUtc)
+                    AppLog.Warn($"MapLoader.ReadMapBytes: newer pak mtime ({current:O}) than init ({_pakMaxWriteUtc:O}); using LoadedPakPath={LoadedPakPath}");
+            }
+            catch { }
+        }
+        return ReadMapBytes(Provider, mapPath, OverridePakPath, LoadedPakPath);
     }
 
     /// <summary>Static core of <see cref="ReadMapBytes"/>: also used by the header read in
@@ -174,8 +240,24 @@ public sealed class MapLoader : IDisposable
     /// <summary>Selects the highest-priority pak entry for <paramref name="mapPath"/> across all mounted
     /// paks (patch <c>_P</c> over base). Falls back to the provider indexer when no mounted vfs
     /// contains the path (e.g. loose files or baseline wrap providers).</summary>
-    public static FPakEntry? SelectPakEntry(DefaultFileProvider provider, string mapPath, string? overridePakPath = null)
+    public static FPakEntry? SelectPakEntry(DefaultFileProvider provider, string mapPath, string? overridePakPath = null, string? preferredPakPath = null)
     {
+        // Preferred (remembered) pak wins outright when it still contains the entry.
+        if (!string.IsNullOrWhiteSpace(preferredPakPath))
+        {
+            try
+            {
+                foreach (var v in provider.MountedVfs)
+                {
+                    if (!string.Equals(v.Path, preferredPakPath, StringComparison.OrdinalIgnoreCase)) continue;
+                    var files = v.GetType().GetProperty("Files")?.GetValue(v) as System.Collections.IDictionary;
+                    if (files is null || !files.Contains(mapPath)) continue;
+                    if (files[mapPath] is FPakEntry fe) return fe;
+                }
+            }
+            catch { }
+        }
+
         var candidates = new List<(FPakEntry entry, PakCandidate cand)>();
         try
         {
@@ -226,9 +308,67 @@ public sealed class MapLoader : IDisposable
         }
     }
 
-    private static byte[] ReadMapBytes(DefaultFileProvider provider, string mapPath, string? overridePakPath = null)
+    private static DateTime NewestPatchPakMtimeOnDisk(DefaultFileProvider provider, string? overridePakPath)
     {
-        var pe = SelectPakEntry(provider, mapPath, overridePakPath);
+        var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(overridePakPath))
+        {
+            var d = Path.GetDirectoryName(overridePakPath);
+            if (!string.IsNullOrWhiteSpace(d)) dirs.Add(d!);
+        }
+        try
+        {
+            foreach (var v in provider.MountedVfs)
+            {
+                if (v is PakFileReader r && !string.IsNullOrWhiteSpace(r.Path))
+                {
+                    var d = Path.GetDirectoryName(r.Path);
+                    if (!string.IsNullOrWhiteSpace(d)) dirs.Add(d!);
+                }
+            }
+        }
+        catch { }
+        var newest = DateTime.MinValue;
+        foreach (var d in dirs)
+        {
+            try
+            {
+                if (!Directory.Exists(d)) continue;
+                foreach (var p in Directory.EnumerateFiles(d, "*_P.pak", SearchOption.AllDirectories))
+                {
+                    var m = SafeLastWriteUtc(p);
+                    if (m > newest) newest = m;
+                }
+            }
+            catch { }
+        }
+        return newest;
+    }
+
+    private static byte[] ReadMapBytes(DefaultFileProvider provider, string mapPath, string? overridePakPath = null, string? preferredPakPath = null)
+    {
+        var pe = SelectPakEntry(provider, mapPath, overridePakPath, preferredPakPath);
+
+        // Robustness: if SelectPakEntry did not resolve a patch (_P) pak (e.g. because the
+        // provider is stale or the _P pak is not mounted), fall back to the file system and
+        // read the map entry directly from the most recent _P pak in the same folder(s).
+        // Also fall back when the provider's selected _P pak is older than the newest _P pak
+        // on disk (e.g. after an export overwrote the _P pak while the in-memory provider
+        // kept stale offsets) so an export never silently builds on a stale stand and drops
+        // edits baked into a previous _P pak.
+        bool tryDisk = pe is null || !IsPatchPakEntry(pe);
+        if (!tryDisk && pe is FPakEntry selectedPe)
+        {
+            var selMtime = SafeLastWriteUtc(selectedPe.Vfs is PakFileReader r ? r.Path : null);
+            var diskMtime = NewestPatchPakMtimeOnDisk(provider, overridePakPath);
+            if (diskMtime > selMtime) tryDisk = true;
+        }
+        if (tryDisk)
+        {
+            var fromDisk = TryReadMapBytesFromPatchPakOnDisk(provider, mapPath, overridePakPath);
+            if (fromDisk != null) return fromDisk;
+        }
+
         if (pe != null && Lz4Linked.NeedsLinkedDecode(pe))
             return Lz4Linked.Decode(provider, pe);
         var f = pe ?? provider[mapPath];
@@ -236,15 +376,130 @@ public sealed class MapLoader : IDisposable
         return ar.ReadBytes((int)f.Size);
     }
 
+    private static bool IsPatchPakEntry(FPakEntry? pe)
+    {
+        if (pe?.Vfs is not PakFileReader r || string.IsNullOrWhiteSpace(r.Path))
+            return false;
+        return Path.GetFileName(r.Path).EndsWith("_P.pak", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static byte[]? TryReadMapBytesFromPatchPakOnDisk(
+        DefaultFileProvider provider, string mapPath, string? overridePakPath)
+    {
+        var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(overridePakPath))
+        {
+            var d = Path.GetDirectoryName(overridePakPath);
+            if (!string.IsNullOrWhiteSpace(d)) dirs.Add(d!);
+        }
+        try
+        {
+            foreach (var v in provider.MountedVfs)
+            {
+                if (v is PakFileReader r && !string.IsNullOrWhiteSpace(r.Path))
+                {
+                    var d = Path.GetDirectoryName(r.Path);
+                    if (!string.IsNullOrWhiteSpace(d)) dirs.Add(d!);
+                }
+            }
+        }
+        catch { }
+
+        var candidates = new List<string>();
+        foreach (var d in dirs)
+        {
+            try
+            {
+                if (!Directory.Exists(d)) continue;
+                candidates.AddRange(Directory.EnumerateFiles(d, "*_P.pak", SearchOption.AllDirectories));
+            }
+            catch { }
+        }
+        candidates = candidates.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        candidates = candidates
+            .OrderByDescending(p => SafeLastWriteUtc(p))
+            .ThenBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        foreach (var pakPath in candidates)
+        {
+            var bytes = TryExtractMapEntryFromPakFile(pakPath, mapPath, provider.Versions);
+            if (bytes != null) return bytes;
+        }
+        return null;
+    }
+
+    private static byte[]? TryExtractMapEntryFromPakFile(string pakPath, string mapPath, VersionContainer versions)
+    {
+        string? tempDir = null;
+        try
+        {
+            tempDir = Path.Combine(Path.GetTempPath(), "sod2-readmap-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            var tempProvider = new DefaultFileProvider(tempDir, SearchOption.AllDirectories, versions, StringComparer.OrdinalIgnoreCase);
+            tempProvider.Initialize();
+            tempProvider.RegisterVfs(pakPath);
+            tempProvider.Mount();
+            if (!tempProvider.Files.TryGetValue(mapPath, out var gf) || gf is not FPakEntry pe)
+                return null;
+            if (Lz4Linked.NeedsLinkedDecode(pe))
+                return Lz4Linked.Decode(tempProvider, pe);
+            using var ar = pe.CreateReader();
+            return ar.ReadBytes((int)pe.Size);
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (tempDir != null)
+                try { Directory.Delete(tempDir, true); } catch { }
+        }
+    }
+
     /// <summary>Parses a cooked map into a flat object list (positions of actors via root components).</summary>
     public async Task<MapModel> LoadMapAsync(string mapPath, CancellationToken ct = default)
     {
-        RefreshIfStale();
-        return await Task.Run(() => ParseMap(Provider, mapPath, ct, OverridePakPath), ct).ConfigureAwait(false);
+        // Refresh policy (no re-init when a loaded pak is remembered).
+        if (string.IsNullOrWhiteSpace(LoadedPakPath) || !File.Exists(LoadedPakPath))
+        {
+            RefreshIfStale();
+        }
+        else
+        {
+            try
+            {
+                var current = ComputePakMaxWriteUtc();
+                if (current > _pakMaxWriteUtc)
+                    AppLog.Warn($"MapLoader.LoadMapAsync: newer pak mtime ({current:O}) than init ({_pakMaxWriteUtc:O}); keeping LoadedPakPath={LoadedPakPath}");
+            }
+            catch { }
+        }
+
+        // Session cache: reuse the (possibly edited) model instead of re-parsing.
+        if (_mapCache.TryGet(mapPath, out var cached) && cached is not null)
+        {
+            return cached;
+        }
+
+        var model = await Task.Run(() => ParseMap(Provider, mapPath, ct, OverridePakPath, LoadedPakPath), ct).ConfigureAwait(false);
+
+        // Remember the pak the map was read from.
+        try
+        {
+            var selected = SelectPakEntry(Provider, mapPath, OverridePakPath, LoadedPakPath);
+            if (selected is FPakEntry fe && fe.Vfs is PakFileReader r && !string.IsNullOrWhiteSpace(r.Path))
+                LoadedPakPath = r.Path;
+        }
+        catch { }
+
+        _mapCache.Put(mapPath, model);
+        return model;
     }
 
     /// <summary>Static parse core - works on any provider (game dir, baseline wrap pak, ...).</summary>
-    public static MapModel ParseMap(DefaultFileProvider provider, string mapPath, CancellationToken ct = default, string? overridePakPath = null)
+    public static MapModel ParseMap(DefaultFileProvider provider, string mapPath, CancellationToken ct = default, string? overridePakPath = null, string? loadedPakPath = null)
     {
         var model = new MapModel { Path = mapPath };
         var sw = Stopwatch.StartNew();
@@ -257,7 +512,7 @@ public sealed class MapLoader : IDisposable
         {
             // SoD2's LZ4 entries use linked blocks (backrefs into the previous block's output),
             // which CUE4Parse cannot decode; decode ourselves and hand the bytes to a Package.
-            var selectedEntry = SelectPakEntry(provider, mapPath, overridePakPath);
+            var selectedEntry = SelectPakEntry(provider, mapPath, overridePakPath, loadedPakPath);
             if (selectedEntry is FPakEntry pe && Lz4Linked.NeedsLinkedDecode(pe))
             {
                 pkgData = Lz4Linked.Decode(provider, pe);
@@ -277,7 +532,7 @@ public sealed class MapLoader : IDisposable
                 // diverge (e.g. base pak vs. _P patch pak).
                 if (package != null)
                 {
-                    try { pkgData = ReadMapBytes(provider, mapPath, overridePakPath); }
+                    try { pkgData = ReadMapBytes(provider, mapPath, overridePakPath, loadedPakPath); }
                     catch
                     {
                         if (provider.TrySavePackage(mapPath, out var saved))
@@ -397,6 +652,11 @@ public sealed class MapLoader : IDisposable
                     {
                         model.FailedExports++;
                     }
+                    // A cooked object stored far away (Z == DeleteFarAwayCm) is a previously
+                    // deleted object baked into a _P pak: mark it deleted so it is hidden in
+                    // the app and not re-exported as a live object after a restart.
+                    if (obj.HasTransform && MathF.Abs(obj.Z - UmapPatcher.DeleteFarAwayCm) < 1f)
+                        obj.Deleted = true;
                     model.Objects.Add(obj);
                 }
                 catch (OperationCanceledException)
@@ -412,7 +672,7 @@ public sealed class MapLoader : IDisposable
 
             model.LoadMs = sw.ElapsedMilliseconds;
             ct.ThrowIfCancellationRequested();
-            ReadWorldTileOffset(provider, mapPath, pkgData, provider.Versions, model, overridePakPath);
+            ReadWorldTileOffset(provider, mapPath, pkgData, provider.Versions, model, overridePakPath, loadedPakPath);
             return model;
     }
 
@@ -427,11 +687,11 @@ public sealed class MapLoader : IDisposable
     /// map and player marker are drawn in world coordinates.
     /// </summary>
     private static void ReadWorldTileOffset(
-        DefaultFileProvider provider, string name, byte[]? data, VersionContainer vc, MapModel model, string? overridePakPath = null)
+        DefaultFileProvider provider, string name, byte[]? data, VersionContainer vc, MapModel model, string? overridePakPath = null, string? loadedPakPath = null)
     {
         if (data == null)
         {
-            try { data = ReadMapBytes(provider, name, overridePakPath); }
+            try { data = ReadMapBytes(provider, name, overridePakPath, loadedPakPath); }
             catch { return; }
         }
         if (TryReadWorldTileOffset(name, data, vc, out var x, out var y))

@@ -262,7 +262,7 @@ public partial class MainForm
             Objects: (IReadOnlyList<MapObject>?)_map?.Objects ?? Array.Empty<MapObject>(),
             Provider: _loader.Provider,
             ReadMapBytes: _loader.ReadMapBytes,
-            ResolveExportPath: p => PakExportPaths.Resolve(_loader.Provider, p, overridePakPath: _loader.OverridePakPath),
+            ResolveExportPath: p => PakExportPaths.Resolve(_loader.Provider, p, overridePakPath: _loader.OverridePakPath, loadedPakPath: _loader.LoadedPakPath),
             BuildTgcPatch: BuildTgcPatch,
             BuildSitesUmapPatches: async markers => (IReadOnlyList<(string Path, byte[] Data)>)await BuildSitesUmapPatches(markers.ToList()),
             BuildCookedTagsPatch: shifts => BuildCookedTagsPatch(shifts.ToList()),
@@ -284,5 +284,8 @@ public partial class MainForm
             ShowSummary: (msg, title, warn) => MessageBox.Show(this, msg, title, MessageBoxButtons.OK, warn ? MessageBoxIcon.Warning : MessageBoxIcon.Information));
 
         await ExportOrchestrator.RunAsync(request, ui);
+        // An export may have overwritten a mounted _P pak; invalidate the cached provider
+        // offsets so the next read/load re-initializes instead of silently reusing stale data.
+        _loader.InvalidatePakCache();
     }
 }

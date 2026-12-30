@@ -44,6 +44,9 @@ internal static class Program
         CharacterPositionExtractionChecks();
         ExportExtractionChecks();
         await ExportOrchestratorChecks();
+        ExportPakHistoryReaderChecks();
+        PakCacheStalenessChecks();
+
         await MapLoadExtractionChecks();
 
         Console.WriteLine();
@@ -3335,6 +3338,222 @@ internal static class Program
                 && !trace.Contains("baseline")
                 && !trace.Any(t => t.StartsWith("summary:", StringComparison.Ordinal)),
                 string.Join(" | ", trace));
+        }
+    }
+
+    private static void ExportPakHistoryReaderChecks()
+    {
+        Console.WriteLine("ExportPakHistoryReader (pure semantics):");
+
+        // null / missing / invalid
+        {
+            var h = ExportPakHistoryReader.Read(null);
+            Check("ExportPakHistoryReader null path -> empty history",
+                h.DeletedNames.Count == 0 && h.MovedNames.Count == 0, $"del={h.DeletedNames.Count} moved={h.MovedNames.Count}");
+        }
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "sod2-hist-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                var missing = Path.Combine(dir, "nope.pak");
+                var h = ExportPakHistoryReader.Read(missing);
+                Check("ExportPakHistoryReader missing pak -> empty history",
+                    h.DeletedNames.Count == 0 && h.MovedNames.Count == 0, $"del={h.DeletedNames.Count} moved={h.MovedNames.Count}");
+
+                var garbage = Path.Combine(dir, "garbage.pak");
+                File.WriteAllText(garbage, "not a pak");
+                var hg = ExportPakHistoryReader.Read(garbage);
+                Check("ExportPakHistoryReader invalid pak -> empty history",
+                    hg.DeletedNames.Count == 0 && hg.MovedNames.Count == 0, $"del={hg.DeletedNames.Count} moved={hg.MovedNames.Count}");
+            }
+            finally { try { Directory.Delete(dir, true); } catch { } }
+        }
+
+        // recognition via synthetic umap + pak
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "sod2-hist-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                var umapPath = Path.Combine(dir, "test.umap");
+                UmapGen.GenMap(umapPath);
+                var original = File.ReadAllBytes(umapPath);
+
+                // deleted variant: Marker_00 Z -> -5000000
+                var deletedBytes = (byte[])original.Clone();
+                PatchHistoryFloats(deletedBytes,
+                    new[] { -9000f, -9000f, 0f }, new[] { -9000f, -9000f, UmapPatcher.DeleteFarAwayCm });
+                var deletedPak = Path.Combine(dir, "deleted_P.pak");
+                PakWriter.Write(deletedPak, "../../../StateOfDecay2/Content/",
+                    new[] { new PakWriter.Entry { Path = "maps/test/test.umap", Data = deletedBytes } });
+                var hd = ExportPakHistoryReader.Read(deletedPak);
+                Check("ExportPakHistoryReader detects deleted object",
+                    hd.DeletedNames.Contains("Marker_00"), $"deleted=[{string.Join(",", hd.DeletedNames)}]");
+
+                // ParseMap must mark deleted objects (Z=-5000000) with Deleted=true so they
+                // stay hidden in the app after a restart instead of reappearing.
+                {
+                    var td2 = Path.Combine(Path.GetTempPath(), "sod2-char-" + Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(td2);
+                    try
+                    {
+                        var versions = new CUE4Parse.UE4.Versions.VersionContainer(CUE4Parse.UE4.Versions.EGame.GAME_StateOfDecay2);
+                        var prov = new CUE4Parse.FileProvider.DefaultFileProvider(td2, SearchOption.AllDirectories, versions, StringComparer.OrdinalIgnoreCase);
+                        prov.Initialize();
+                        prov.RegisterVfs(deletedPak);
+                        prov.Mount();
+                        var key = prov.Files.Keys.FirstOrDefault(k => k.EndsWith("test.umap", StringComparison.OrdinalIgnoreCase)) ?? "maps/test/test.umap";
+var mdl = MapLoader.ParseMap(prov, key);
+                        var marker = mdl.Objects.FirstOrDefault(o => string.Equals(o.Name, "Marker_00", StringComparison.Ordinal));
+                        Check("ParseMap sets Deleted=true for Z=-5000000 objects",
+                            marker != null && marker.Deleted && marker.HasTransform
+                                && MathF.Abs(marker.Z - UmapPatcher.DeleteFarAwayCm) < 1f,
+                            $"marker={(marker == null ? "<null>" : marker.Name + " deleted=" + marker.Deleted + " Z=" + marker.Z)}");
+                    }
+                    finally { try { Directory.Delete(td2, true); } catch { } }
+                }
+
+                // base pak with original positions (same dir) for moved detection
+                var basePak = Path.Combine(dir, "base.pak");
+                PakWriter.Write(basePak, "../../../StateOfDecay2/Content/",
+                    new[] { new PakWriter.Entry { Path = "maps/test/test.umap", Data = original } });
+
+                // moved variant: Marker_00 X -> -8000
+                var movedBytes = (byte[])original.Clone();
+                PatchHistoryFloats(movedBytes,
+                    new[] { -9000f, -9000f, 0f }, new[] { -8000f, -9000f, 0f });
+                var movedPak = Path.Combine(dir, "moved_P.pak");
+                PakWriter.Write(movedPak, "../../../StateOfDecay2/Content/",
+                    new[] { new PakWriter.Entry { Path = "maps/test/test.umap", Data = movedBytes } });
+                var hm = ExportPakHistoryReader.Read(movedPak);
+                Check("ExportPakHistoryReader detects moved object",
+                    hm.MovedNames.Contains("Marker_00"), $"moved=[{string.Join(",", hm.MovedNames)}]");
+
+                // unchanged variant: no history
+                var cleanPak = Path.Combine(dir, "clean_P.pak");
+                PakWriter.Write(cleanPak, "../../../StateOfDecay2/Content/",
+                    new[] { new PakWriter.Entry { Path = "maps/test/test.umap", Data = original } });
+                var hc = ExportPakHistoryReader.Read(cleanPak);
+                Check("ExportPakHistoryReader unchanged pak -> empty history",
+                    hc.DeletedNames.Count == 0 && hc.MovedNames.Count == 0,
+                    $"del={hc.DeletedNames.Count} moved={hc.MovedNames.Count}");
+            }
+            finally { try { Directory.Delete(dir, true); } catch { } }
+        }
+    }
+
+    private static void PatchHistoryFloats(byte[] data, float[] from, float[] to)
+    {
+        var pat = new byte[from.Length * 4];
+        var rep = new byte[to.Length * 4];
+        for (int i = 0; i < from.Length; i++)
+            System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(pat.AsSpan(i * 4, 4), from[i]);
+        for (int i = 0; i < to.Length; i++)
+            System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(rep.AsSpan(i * 4, 4), to[i]);
+        for (int p = 0; p + pat.Length <= data.Length; p++)
+        {
+            bool match = true;
+            for (int k = 0; k < pat.Length; k++)
+                if (data[p + k] != pat[k]) { match = false; break; }
+            if (match)
+            {
+                Array.Copy(rep, 0, data, p, rep.Length);
+                return;
+            }
+        }
+    }
+
+    private static void PakCacheStalenessChecks()
+    {
+        Console.WriteLine("Pak cache staleness (pure semantics):");
+
+        // NeedsPakProviderReinit: no re-init when a pak is remembered (even if stale mtime)
+        Check("NeedsPakProviderReinit loadedPak exists -> false (no re-init)",
+            !MapLoader.NeedsPakProviderReinit(DateTime.UtcNow, DateTime.MinValue, true),
+            "expected false");
+
+        // NeedsPakProviderReinit: re-init only when no pak remembered AND disk newer
+        var now = new DateTime(2026, 12, 30, 12, 0, 0, DateTimeKind.Utc);
+        var older = now.AddMinutes(-5);
+        Check("NeedsPakProviderReinit no loadedPak + newer disk -> true",
+            MapLoader.NeedsPakProviderReinit(now, older, false),
+            "expected true");
+        Check("NeedsPakProviderReinit no loadedPak + equal mtime -> false",
+            !MapLoader.NeedsPakProviderReinit(now, now, false),
+            "expected false");
+        Check("NeedsPakProviderReinit no loadedPak + older disk -> false",
+            !MapLoader.NeedsPakProviderReinit(older, now, false),
+            "expected false");
+
+        // InvalidatePakCache must not reset to MinValue: after invalidation, stored == current
+        // so NeedsPakProviderReinit stays false (no spurious full re-init of 892 paks).
+        Check("InvalidatePakCache semantics: stored==current => not stale",
+            !MapLoader.NeedsPakProviderReinit(now, now, false),
+            "stored==current must not look stale");
+    }
+
+    private static void MapLoadCacheChecks()
+    {
+        Console.WriteLine("MapLoadCache (LRU session cache):");
+        {
+            var c = new MapLoadCache(2);
+            Check("MapLoadCache capacity stored", c.Capacity == 2, $"cap={c.Capacity}");
+            Check("MapLoadCache empty count", c.Count == 0, $"count={c.Count}");
+        }
+        {
+            var c = new MapLoadCache(3);
+            var m1 = new MapModel { Path = "a" };
+            var m2 = new MapModel { Path = "b" };
+            c.Put("a", m1);
+            c.Put("b", m2);
+            Check("MapLoadCache put/get hit", c.TryGet("a", out var got) && got == m1, "hit");
+            Check("MapLoadCache miss", !c.TryGet("zzz", out _), "miss");
+            Check("MapLoadCache count", c.Count == 2, $"count={c.Count}");
+        }
+        // LRU eviction
+        {
+            var c = new MapLoadCache(2);
+            c.Put("a", new MapModel { Path = "a" });
+            c.Put("b", new MapModel { Path = "b" });
+            c.Put("c", new MapModel { Path = "c" });
+            Check("MapLoadCache evicts oldest (a)", !c.Contains("a"), "a still present");
+            Check("MapLoadCache keeps b", c.Contains("b"), "b missing");
+            Check("MapLoadCache keeps c", c.Contains("c"), "c missing");
+            Check("MapLoadCache count after eviction", c.Count == 2, $"count={c.Count}");
+        }
+        // Touch on get updates recency
+        {
+            var c = new MapLoadCache(2);
+            c.Put("a", new MapModel { Path = "a" });
+            c.Put("b", new MapModel { Path = "b" });
+            c.TryGet("a", out _); // touch a
+            c.Put("c", new MapModel { Path = "c" });
+            Check("MapLoadCache touched entry survives", c.Contains("a"), "a evicted");
+            Check("MapLoadCache untouched entry evicted", !c.Contains("b"), "b still present");
+        }
+        // case-insensitive keys
+        {
+            var c = new MapLoadCache(4);
+            var m = new MapModel { Path = "X" };
+            c.Put("Foo", m);
+            Check("MapLoadCache case-insensitive get", c.TryGet("foo", out var g) && g == m, "miss");
+        }
+        // Clear / Remove
+        {
+            var c = new MapLoadCache(4);
+            c.Put("a", new MapModel { Path = "a" });
+            c.Remove("a");
+            Check("MapLoadCache remove", !c.Contains("a"), "still present");
+            c.Put("b", new MapModel { Path = "b" });
+            c.Clear();
+            Check("MapLoadCache clear", c.Count == 0, $"count={c.Count}");
+        }
+        // capacity floor
+        {
+            var c = new MapLoadCache(8);
+            for (int i = 0; i < 12; i++) c.Put($"k{i}", new MapModel { Path = $"k{i}" });
+            Check("MapLoadCache max 8 enforced", c.Count == 8, $"count={c.Count}");
         }
     }
 

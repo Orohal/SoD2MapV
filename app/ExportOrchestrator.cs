@@ -58,7 +58,12 @@ public static class ExportOrchestrator
             return new ExportOutcome(ExportOutcomeKind.NoMap);
         }
 
-        var edited = request.Objects.Where(o => o.Edited || o.EditedRotation || o.EditedScale || o.Deleted).ToList();
+        // Already-deleted objects (loaded from a _P pak with Z=-5000000) are already baked
+        // into the map data; re-patching them is unnecessary and would only risk failures.
+        // Only objects deleted THIS session (OrigZ != DeleteFarAwayCm) need patching.
+        var edited = request.Objects.Where(o =>
+            o.Edited || o.EditedRotation || o.EditedScale ||
+            (o.Deleted && !(MathF.Abs(o.OrigZ - UmapPatcher.DeleteFarAwayCm) < 1f))).ToList();
         if (edited.Count == 0)
         {
             ui.ShowInfo(
@@ -126,6 +131,13 @@ public static class ExportOrchestrator
                 ui.SetStatus(msg);
             entries.AddRange(sitePakEntries.Entries);
 
+            ExportPakHistory? existingHistory = null;
+            if (File.Exists(savePath))
+            {
+                try { existingHistory = ExportPakHistoryReader.Read(savePath); }
+                catch { existingHistory = null; }
+            }
+
             request.WritePak(savePath, mountPoint, entries);
 
             string? tgcPakPath = null;
@@ -155,7 +167,7 @@ public static class ExportOrchestrator
                 savePath, edited.Count, failures.Count, tgcPakPath, cookedPatched, cookedMissing, siteMaps.Count)));
             var summary = ExportSummaryBuilder.Build(new ExportSummaryInput(
                 savePath, isChunkPatch, tgcPakPath, cookedPatched, cookedMissing,
-                siteMaps, edited.Count, failures.Count, failures, carried));
+                siteMaps, edited.Count, failures.Count, failures, carried, existingHistory));
             ui.ShowSummary(summary.Message, summary.Title, summary.HasWarnings);
             return new ExportOutcome(ExportOutcomeKind.Success);
         }
