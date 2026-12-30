@@ -262,7 +262,7 @@ public partial class MainForm
             Objects: (IReadOnlyList<MapObject>?)_map?.Objects ?? Array.Empty<MapObject>(),
             Provider: _loader.Provider,
             ReadMapBytes: _loader.ReadMapBytes,
-            ResolveExportPath: p => PakExportPaths.Resolve(_loader.Provider, p, overridePakPath: _loader.OverridePakPath, loadedPakPath: _loader.LoadedPakPath),
+            ResolveExportPath: p => PakExportPaths.Resolve(_loader.Provider, p, overridePakPath: _loader.OverridePakPath, loadedPakPath: _loader.LoadedPakPath, preferredPakPath: _loader.LoadedPakPath),
             BuildTgcPatch: BuildTgcPatch,
             BuildSitesUmapPatches: async markers => (IReadOnlyList<(string Path, byte[] Data)>)await BuildSitesUmapPatches(markers.ToList()),
             BuildCookedTagsPatch: shifts => BuildCookedTagsPatch(shifts.ToList()),

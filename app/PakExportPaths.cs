@@ -14,9 +14,11 @@ public static class PakExportPaths
         DefaultFileProvider? provider,
         string gamePath,
         string notInsideMessage = "map is not inside a pak",
-        string? overridePakPath = null)
+        string? overridePakPath = null,
+        string? loadedPakPath = null,
+        string? preferredPakPath = null)
     {
-        var pe = (provider is null ? null : MapLoader.SelectPakEntry(provider, gamePath, overridePakPath))
+        var pe = (provider is null ? null : MapLoader.SelectPakEntry(provider, gamePath, overridePakPath, preferredPakPath ?? loadedPakPath))
             ?? throw new InvalidOperationException(notInsideMessage);
         var mp = ((PakFileReader)pe.Vfs).MountPoint;
         var mountPoint = mp.StartsWith("../") ? mp : "../../../" + mp;
