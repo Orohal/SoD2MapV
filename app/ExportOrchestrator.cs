@@ -161,6 +161,32 @@ public static class ExportOrchestrator
             }
 
             // establish a new export baseline; dirty state is derived from this point onward
+            // Keep the in-memory Orig* in sync with the now-exported pak bytes so a later
+            // export in the same session (without a reload) does not try to re-patch objects
+            // that are already baked into the _P pak (which would fail with "pattern not found").
+            var failedNames = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var fn in failures)
+            {
+                var ci = fn.IndexOf(':');
+                failedNames.Add(ci >= 0 ? fn.Substring(0, ci).Trim() : fn.Trim());
+            }
+            foreach (var o in edited)
+            {
+                if (failedNames.Contains(o.Name)) continue;
+                if (o.Deleted)
+                {
+                    o.OrigZ = UmapPatcher.DeleteFarAwayCm;
+                }
+                else
+                {
+                    if (o.Edited) { o.OrigX = o.X; o.OrigY = o.Y; o.OrigZ = o.Z; }
+                    if (o.EditedRotation) { o.OrigQX = o.QX; o.OrigQY = o.QY; o.OrigQZ = o.QZ; o.OrigQW = o.QW; }
+                    if (o.EditedScale) { o.OrigSX = o.SX; o.OrigSY = o.SY; o.OrigSZ = o.SZ; }
+                }
+                o.Edited = false;
+                o.EditedRotation = false;
+                o.EditedScale = false;
+            }
             ui.SetExportBaseline();
 
             ui.SetStatus(ExportStatusBuilder.Build(new ExportStatusInput(
