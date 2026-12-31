@@ -56,6 +56,14 @@ public sealed class MapObject
     public bool EditedScale;              // scale changed since load (export candidate)
     public bool Deleted;                  // object marked for deletion (hidden far away on export)
 
+    // Rotation storage format in the cooked component data: SoD2 stores most actors'
+    // RelativeRotation as an FRotator (pitch/yaw/roll degrees), not as a quaternion.
+    // When true, the patcher converts the edited quaternion to a rotator before patching.
+    public bool RotationStoredAsRotator;
+    public float OrigPitch;               // original rotator (degrees), only meaningful when RotationStoredAsRotator
+    public float OrigYaw;
+    public float OrigRoll;
+
     public override string ToString() => $"{Name} ({ClassName})";
 }
 

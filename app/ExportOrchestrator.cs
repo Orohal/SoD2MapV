@@ -180,7 +180,12 @@ public static class ExportOrchestrator
                 else
                 {
                     if (o.Edited) { o.OrigX = o.X; o.OrigY = o.Y; o.OrigZ = o.Z; }
-                    if (o.EditedRotation) { o.OrigQX = o.QX; o.OrigQY = o.QY; o.OrigQZ = o.QZ; o.OrigQW = o.QW; }
+                    if (o.EditedRotation) { o.OrigQX = o.QX; o.OrigQY = o.QY; o.OrigQZ = o.QZ; o.OrigQW = o.QW;
+                        if (o.RotationStoredAsRotator) {
+                            var (p, y, r) = UmapPatcher.QuatToRotator(o.QX, o.QY, o.QZ, o.QW);
+                            o.OrigPitch = p; o.OrigYaw = y; o.OrigRoll = r;
+                        }
+                    }
                     if (o.EditedScale) { o.OrigSX = o.SX; o.OrigSY = o.SY; o.OrigSZ = o.SZ; }
                 }
                 o.Edited = false;

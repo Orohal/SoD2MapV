@@ -631,6 +631,24 @@ public sealed class MapLoader : IDisposable
                         obj.QX = obj.OrigQX = tf.Rotation.X; obj.QY = obj.OrigQY = tf.Rotation.Y; obj.QZ = obj.OrigQZ = tf.Rotation.Z; obj.QW = obj.OrigQW = tf.Rotation.W;
                         obj.SX = obj.OrigSX = tf.Scale3D.X; obj.SY = obj.OrigSY = tf.Scale3D.Y; obj.SZ = obj.OrigSZ = tf.Scale3D.Z;
 
+                        // Remember how the rotation is serialized in the component data so the
+                        // patcher can rewrite the right bytes (FQuat vs. FRotator degrees).
+                        if (comp.TryGet<FTransform>("Transform", out _))
+                        {
+                            obj.RotationStoredAsRotator = false;
+                        }
+                        else if (comp.TryGet<FRotator>("RelativeRotation", out var rr))
+                        {
+                            obj.RotationStoredAsRotator = true;
+                            obj.OrigPitch = rr.Pitch;
+                            obj.OrigYaw = rr.Yaw;
+                            obj.OrigRoll = rr.Roll;
+                        }
+                        else
+                        {
+                            obj.RotationStoredAsRotator = false;
+                        }
+
                         if (comp.TryGet<FPackageIndex>("StaticMesh", out var meshIdx)
                             && meshIdx != null && !meshIdx.IsNull)
                             obj.MeshPath = meshIdx.Name;
