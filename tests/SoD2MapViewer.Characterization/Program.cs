@@ -697,6 +697,7 @@ internal static class Program
         MapTreeGroupingChecks();
         MapPathCatalogChecks();
         PakSelectionChecks();
+        PakEntryPreserverChecks();
         SessionMapperChecks();
         SessionLayoutChecks();
         SelectionNameCollectorChecks();
@@ -826,6 +827,33 @@ internal static class Program
         };
         Check("multiple _P paks tie: _P selected (base not)",
             PakSelection.SelectBest(patchOverBaseSameRo)?.Name == "pakchunk004200-WindowsNoEditor_P.pak");
+    }
+
+    private static void PakEntryPreserverChecks()
+    {
+        Console.WriteLine("PakEntryPreserver:");
+        static PakWriter.Entry E(string path) => new() { Path = path, Data = new byte[] { 1 } };
+        var existing = new[] { E("maps/a.umap"), E("maps/b.umap"), E("maps/c.umap") };
+        var incoming = new[] { E("maps/C.UMAP"), E("maps/d.umap") };
+        var merged = PakEntryPreserver.Merge(existing, incoming);
+        Check("PakEntryPreserver.Merge keeps untouched tiles and replaces edited ones case-insensitively",
+            merged.Count == 4
+            && merged.Select(e => e.Path).Contains("maps/a.umap")
+            && merged.Select(e => e.Path).Contains("maps/b.umap")
+            && merged.Select(e => e.Path).Contains("maps/C.UMAP")
+            && merged.Select(e => e.Path).Contains("maps/d.umap")
+            && !merged.Any(e => e.Path == "maps/c.umap"),
+            $"paths={string.Join(",", merged.Select(e => e.Path))}");
+
+        Check("PakEntryPreserver.Merge with empty existing returns incoming",
+            PakEntryPreserver.Merge(Array.Empty<PakWriter.Entry>(), incoming).Count == 2,
+            "expected 2");
+        Check("PakEntryPreserver.Merge with null existing returns incoming",
+            PakEntryPreserver.Merge(null, incoming).Count == 2,
+            "expected 2");
+        Check("PakEntryPreserver.Merge with empty incoming preserves all existing",
+            PakEntryPreserver.Merge(existing, Array.Empty<PakWriter.Entry>()).Count == 3,
+            "expected 3");
     }
 
     private static void SessionLayoutChecks()

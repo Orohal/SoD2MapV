@@ -24,7 +24,7 @@ ihrem DTO.
 |---|---|---|
 | **Domäne / Kartenlogik** (7) | `PlayerMapLocator`, `ObjectFilterQuery`, `FavoritesService`, `MapTreeGrouping`, `UmapEditPatchService`, `EditHistoryService`, `SelectionNameCollector` | Spieler→Kachel-Zuordnung, Filter/Favoriten, Baum-Gruppierung, Edit-Patch, History, Auswahlnamen |
 | **Session** (4) | `SessionCapture`, `SessionCaptureMapper`, `SessionRestore` (+ `SessionRestoreMapper`), `SessionRestorePlan` (+ `SessionRestorePlanner`) | Persistenz-Abbildung und Start-Restore als DTOs statt Control-Zugriff |
-| **Export / Patch** (10) | `CookedTagsPatchService`, `TgcPatchService`, `SitesUmapPatchService`, `SitePakEntryBuilder`, `PakExportPaths`, `ExportSummaryBuilder`, `ExportIssueReporter`, `ExportSaveSpec`, `ExportStatusBuilder`, `ExportOrchestrator` | Cooked-Tags/tgc/Sites-Patches, PAK-Einträge/-Pfade, Export-Status/Summary/Spec, Orchestrierung mit injizierten Ports |
+| **Export / Patch** (13) | `CookedTagsPatchService`, `TgcPatchService`, `SitesUmapPatchService`, `SitePakEntryBuilder`, `PakExportPaths`, `ExportSummaryBuilder`, `ExportIssueReporter`, `ExportSaveSpec`, `ExportStatusBuilder`, `ExportOrchestrator`, `ExportPakHistoryReader`, `PakEntryPreserver`, `PakSelection` | Cooked-Tags/tgc/Sites-Patches, PAK-Einträge/-Pfade/-Auswahl, History & Erhalt bestehender Einträge beim Re-Export, Export-Status/Summary/Spec, Orchestrierung mit injizierten Ports |
 | **Lade-Steuerung** (3) | `MapLoadCoordinator`, `MapLoadSafetyPlanner`, `MapPathCatalog` | CTS/Sequenz-Guard, Stale/Cancel/Exception/Disposed, UI-Re-Enable; defensive RootComponent-/Index-Guards für den Map-Parse; deduplizierter, sortierter `.umap`-Katalog aus Provider-Keys |
 | **SetMap-View** (7) | `SiteEntryBuilder`, `RegionSitesPlanner`, `SetMapSitesPlanner`, `SetMapViewPlanner`, `MapStatusBuilder`, `LegendBuilder`, `MapDisplayHelpers` | Site-/Regions-Einträge, Region-/SetMap-Sites-Plan, Background/Status/Pending-Plan, Statuszeile, Legende, Kompass/Tile/Site-Labels |
 | **UI-State** (10) | `EventLogBuffer`, `SelectionRestoreResolver`, `HeightEditPlanner`, `SelectionIndexMapper`, `EditStatusFormatter`, `NudgeMapper`, `CameraMoveMapper`, `ShortcutResolver`, `StatusSeverityPlanner`, `TreeViewExpansionPlanner` | Status-Ringpuffer, Auswahl-Restore-Matches, Höhen-Änderungsplan, Auswahl-Indizes/Primary, Edit-Aktions-Statuszeilen, 3D-Nudge-Tasten (WASD/Z) -> Weltachsen-Delta, 3D-Kamera-Tasten (Alt+WASD/Z/Y) -> Kamera-Delta (rein), Shortcut-Scope-Matrix (Text-Input/3D-Viewport/Modifier) -> Aktions-DTO (rein), Severity->Farbe für Statuslabel (Info/Warn/Error, rein) |
@@ -39,7 +39,7 @@ Jede Service-Klasse hat eine eigene Datei `app/<Name>.cs`. Die rein
 internen Mapper/Planner (`SessionCaptureMapper`, `SessionRestoreMapper`,
 `SessionRestorePlanner`) sind weitere Einheiten in denselben Dateien.
 
-## Golden-Test-Mapping - 426 Characterization-Checks
+## Golden-Test-Mapping - 430 Characterization-Checks
 
 `tests/SoD2MapViewer.Characterization` prüft die **12 bestehenden Goldens** und
 die extrahierten Service-Semantiken (inkl. der 9 neuen `SelectionIndexMapper`-
@@ -120,7 +120,7 @@ Checks):
 | CanvasSpatialIndex | 6 | Build/Query (3 Punkte + Rect), leeres Rect, Dedup gleicher Punkt/anderer Index, Clear leert Count+Query, cellSize<=0 defensiv kein Crash/korrekte Counts |
 | MeshTransformGuard | 6 | GuardScale (Clamp Extremwerte, NaN->1, Infinity->1, pass-through in-range), GuardQuaternion (Normalisierung, degeneriert->Identity, non-finite->Identity) |
 | MapDisplayTransform | 8 | Owner-Translation, Owner-Rotation 90°, Owner-Skalierung, fehlender Owner -> unverändert, Self-Owner-Guard, Owner-Zyklus-Guard, Ancestor-Kette, NaN-Owner -> Fallback ohne NaN |
-Summe dieser Baseline: 12 + 393 + 1 (Override) = **414**. Das Gate prüft `>= 401` als Minimum -
+Summe dieser Baseline: 12 + 418 = **430**. Das Gate prüft `>= 430` als Minimum -
 Der 3D-Nudge im Viewport (WASD/Z, nur bei fokussiertem 3D-Viewport, Weltachsen, Shift=10 cm / normal 100 cm, Shift+Z nach unten) ist damit golden-getestet.
 die Zahl ist bewusst kein Exact-Match, damit neue Checks den Gate nicht brechen.
 `PakExportPaths.Resolve` ist nicht direkt charakterisiert (benötigt echten
@@ -137,7 +137,7 @@ damit die Assertions **immer** laufen und verständliche Fehlermeldungen liefern
 | Assertion | Bedingung | Zweck |
 |---|---|---|
 | SelfTest | Ergebnis-Zeile vorhanden, Exit 0, `>= 49 bestanden, 0 fehlgeschlagen` | Bestehendes Verhalten bleibt intakt |
-| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 394 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
+| Characterization | Ergebnis-Zeile vorhanden, Exit 0, `>= 430 bestanden, 0 fehlgeschlagen` | Goldens und Service-Semantiken halten |
 | WinForms-Freiheit | 68 explizit gelistete Service-Dateien ohne `System.Windows.Forms` / `Control` | Kein Rückfall in UI-abhängige Services |
 | MainForm-Größe | `(Get-Content app/MainForm.cs).Count -le 1962` | Wächter gegen erneutes Aufblähen (Baseline nach PR #1) |
 

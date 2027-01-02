@@ -132,10 +132,15 @@ public static class ExportOrchestrator
             entries.AddRange(sitePakEntries.Entries);
 
             ExportPakHistory? existingHistory = null;
+            List<PakWriter.Entry> preservedEntries = new();
             if (File.Exists(savePath))
             {
                 try { existingHistory = ExportPakHistoryReader.Read(savePath); }
                 catch { existingHistory = null; }
+                // Keep every .umap already exported into this chunk patch; only the
+                // currently edited maps (entries) are replaced.
+                preservedEntries = PakEntryPreserver.ReadExisting(savePath);
+                entries = PakEntryPreserver.Merge(preservedEntries, entries);
             }
 
             request.WritePak(savePath, mountPoint, entries);
