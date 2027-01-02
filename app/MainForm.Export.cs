@@ -267,7 +267,8 @@ public partial class MainForm
             BuildSitesUmapPatches: async markers => (IReadOnlyList<(string Path, byte[] Data)>)await BuildSitesUmapPatches(markers.ToList()),
             BuildCookedTagsPatch: shifts => BuildCookedTagsPatch(shifts.ToList()),
             WritePak: (path, mount, entries) => { PakWriter.Write(path, mount, entries); },
-            WriteTgcPak: WriteTgcPakFor);
+            WriteTgcPak: WriteTgcPakFor,
+            RecordEdits: entries => EditJournal.Append(EditJournal.DefaultPath(), entries));
 
         var ui = new ExportUiPorts(
             ShowInfo: (msg, title) => MessageBox.Show(this, msg, title, MessageBoxButtons.OK, MessageBoxIcon.Information),

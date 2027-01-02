@@ -18,8 +18,8 @@ public sealed record ExportRequest(
     Func<IReadOnlyList<TgcPatcher.MarkerMove>, Task<IReadOnlyList<(string Path, byte[] Data)>>> BuildSitesUmapPatches,
     Func<IReadOnlyList<TgcPatcher.PositionShift>, (string Path, byte[] Data, int Patched, int Missing)?> BuildCookedTagsPatch,
     Action<string, string, IEnumerable<PakWriter.Entry>> WritePak,
-    Action<string, IReadOnlyList<(string Path, byte[] Data)>, string> WriteTgcPak);
-
+    Action<string, IReadOnlyList<(string Path, byte[] Data)>, string> WriteTgcPak,
+    Action<IReadOnlyList<EditJournalEntry>>? RecordEdits = null);
 public sealed record ExportUiPorts(
     Action<string, string> ShowInfo,
     Action<string, string> ShowError,
@@ -165,16 +165,127 @@ public static class ExportOrchestrator
                 request.WriteTgcPak(dir, tgcEntries, mountPoint);
             }
 
+            // Persist successful edits into the edit journal (port; no direct file access here).
+            // Only kinds that actually patched are recorded; failures are excluded.
+            var failedNames = new HashSet<string>(StringComparer.Ordinal);
+            var failedKinds = new HashSet<(string Name, string Kind)>();
+            foreach (var fn in failures)
+            {
+                var ci = fn.IndexOf(':');
+                var name = ci >= 0 ? fn.Substring(0, ci).Trim() : fn.Trim();
+                failedNames.Add(name);
+                var rest = ci >= 0 ? fn.Substring(ci + 1).Trim() : string.Empty;
+                var kind = rest.StartsWith("delete", StringComparison.OrdinalIgnoreCase) ? "delete"
+                    : rest.StartsWith("move", StringComparison.OrdinalIgnoreCase) ? "move"
+                    : rest.StartsWith("rotate", StringComparison.OrdinalIgnoreCase) ? "rotate"
+                    : rest.StartsWith("scale", StringComparison.OrdinalIgnoreCase) ? "scale"
+                    : rest;
+                failedKinds.Add((name, kind));
+            }
+            var journalEntries = new List<EditJournalEntry>();
+            foreach (var o in edited)
+            {
+                if (failedNames.Contains(o.Name)) continue;
+                if (o.Deleted)
+                {
+                    if (failedKinds.Contains((o.Name, "delete"))) continue;
+                    journalEntries.Add(new EditJournalEntry
+                    {
+                        MapPath = request.MapPath!,
+                        ObjectName = o.Name,
+                        Kind = "delete",
+                        Original = new EditJournalTransform
+                        {
+                            X = o.OrigX, Y = o.OrigY, Z = o.OrigZ,
+                            QX = o.OrigQX, QY = o.OrigQY, QZ = o.OrigQZ, QW = o.OrigQW,
+                            SX = o.OrigSX, SY = o.OrigSY, SZ = o.OrigSZ,
+                        },
+                        Target = new EditJournalTransform
+                        {
+                            X = o.X, Y = o.Y, Z = UmapPatcher.DeleteFarAwayCm,
+                            QX = o.QX, QY = o.QY, QZ = o.QZ, QW = o.QW,
+                            SX = o.SX, SY = o.SY, SZ = o.SZ,
+                        },
+                        TimestampUtc = DateTime.UtcNow,
+                    });
+                }
+                else
+                {
+                    if (o.Edited && !failedKinds.Contains((o.Name, "move")))
+                    {
+                        journalEntries.Add(new EditJournalEntry
+                        {
+                            MapPath = request.MapPath!,
+                            ObjectName = o.Name,
+                            Kind = "move",
+                            Original = new EditJournalTransform
+                            {
+                                X = o.OrigX, Y = o.OrigY, Z = o.OrigZ,
+                                QX = o.OrigQX, QY = o.OrigQY, QZ = o.OrigQZ, QW = o.OrigQW,
+                                SX = o.OrigSX, SY = o.OrigSY, SZ = o.OrigSZ,
+                            },
+                            Target = new EditJournalTransform
+                            {
+                                X = o.X, Y = o.Y, Z = o.Z,
+                                QX = o.QX, QY = o.QY, QZ = o.QZ, QW = o.QW,
+                                SX = o.SX, SY = o.SY, SZ = o.SZ,
+                            },
+                            TimestampUtc = DateTime.UtcNow,
+                        });
+                    }
+                    if (o.EditedRotation && !failedKinds.Contains((o.Name, "rotate")))
+                    {
+                        journalEntries.Add(new EditJournalEntry
+                        {
+                            MapPath = request.MapPath!,
+                            ObjectName = o.Name,
+                            Kind = "rotate",
+                            Original = new EditJournalTransform
+                            {
+                                X = o.OrigX, Y = o.OrigY, Z = o.OrigZ,
+                                QX = o.OrigQX, QY = o.OrigQY, QZ = o.OrigQZ, QW = o.OrigQW,
+                                SX = o.OrigSX, SY = o.OrigSY, SZ = o.OrigSZ,
+                            },
+                            Target = new EditJournalTransform
+                            {
+                                X = o.X, Y = o.Y, Z = o.Z,
+                                QX = o.QX, QY = o.QY, QZ = o.QZ, QW = o.QW,
+                                SX = o.SX, SY = o.SY, SZ = o.SZ,
+                            },
+                            TimestampUtc = DateTime.UtcNow,
+                        });
+                    }
+                    if (o.EditedScale && !failedKinds.Contains((o.Name, "scale")))
+                    {
+                        journalEntries.Add(new EditJournalEntry
+                        {
+                            MapPath = request.MapPath!,
+                            ObjectName = o.Name,
+                            Kind = "scale",
+                            Original = new EditJournalTransform
+                            {
+                                X = o.OrigX, Y = o.OrigY, Z = o.OrigZ,
+                                QX = o.OrigQX, QY = o.OrigQY, QZ = o.OrigQZ, QW = o.OrigQW,
+                                SX = o.OrigSX, SY = o.OrigSY, SZ = o.OrigSZ,
+                            },
+                            Target = new EditJournalTransform
+                            {
+                                X = o.X, Y = o.Y, Z = o.Z,
+                                QX = o.QX, QY = o.QY, QZ = o.QZ, QW = o.QW,
+                                SX = o.SX, SY = o.SY, SZ = o.SZ,
+                            },
+                            TimestampUtc = DateTime.UtcNow,
+                        });
+                    }
+                }
+            }
+            if (journalEntries.Count > 0)
+                request.RecordEdits?.Invoke(journalEntries);
+
             // establish a new export baseline; dirty state is derived from this point onward
             // Keep the in-memory Orig* in sync with the now-exported pak bytes so a later
             // export in the same session (without a reload) does not try to re-patch objects
             // that are already baked into the _P pak (which would fail with "pattern not found").
-            var failedNames = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var fn in failures)
-            {
-                var ci = fn.IndexOf(':');
-                failedNames.Add(ci >= 0 ? fn.Substring(0, ci).Trim() : fn.Trim());
-            }
             foreach (var o in edited)
             {
                 if (failedNames.Contains(o.Name)) continue;

@@ -2,6 +2,42 @@ namespace SoD2MapViewer;
 
 public sealed partial class MainForm
 {
+    private void ApplyEditJournalToCurrentMap()
+    {
+        if (_map == null)
+        {
+            MessageBox.Show(this, "Load a map first.", "Edit-Journal", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        var result = EditJournal.Apply(_map, EditJournal.EntriesFor(_map.Path));
+        if (result.Applied > 0) MarkCurrentMapModified();
+        ApplyFilter();
+        _canvas.Invalidate();
+        _viewport.Invalidate();
+        SetStatus($"Edit-Journal: {result.Applied} angewendet, {result.Skipped} übersprungen.");
+    }
+
+    private void OnEditUndone(string kind, IReadOnlyList<MapObject> objects)
+    {
+        if (_map == null || objects.Count == 0) return;
+        var journalKind = kind switch
+        {
+            "rotate" => "rotate",
+            "scale" => "scale",
+            "delete" => "delete",
+            _ => "move",
+        };
+        if (kind is "add" or "remove") return;
+        var path = _map.Path;
+        var journal = EditJournal.Load(EditJournal.DefaultPath());
+        var before = journal.Entries.Count;
+        journal.Entries.RemoveAll(e =>
+            string.Equals(e.MapPath, path, StringComparison.OrdinalIgnoreCase)
+            && e.Kind == journalKind
+            && objects.Any(o => string.Equals(o.Name, e.ObjectName, StringComparison.Ordinal)));
+        if (journal.Entries.Count != before)
+            EditJournal.Save(EditJournal.DefaultPath(), journal);
+    }
     private void CanvasObjectMoved(int idx, float oldX, float oldY)
     {
         if (!IsVisibleIndex(idx)) return;

@@ -706,6 +706,7 @@ internal static class Program
         PatchServiceNoOpChecks();
         SitesUmapPatchServiceChecks();
         SitePakEntryBuilderChecks();
+        EditJournalChecks();
     }
 
     private static void MapTreeGroupingChecks()
@@ -5205,6 +5206,70 @@ var mdl = MapLoader.ParseMap(prov, key);
         Check("ToSet([a,b,a]) -> {a,b}",
             set.Count == 2 && set.Contains("a") && set.Contains("b"),
             $"count={set.Count} a={set.Contains("a")} b={set.Contains("b")}");
+    }
+    private static void EditJournalChecks()
+    {
+        Console.WriteLine("EditJournal (pure semantics):");
+        var dir = Path.Combine(Path.GetTempPath(), "sod2-char-journal-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, "edits.json");
+        try
+        {
+            // missing -> empty
+            var missing = EditJournal.Load(Path.Combine(dir, "nope.json"));
+            Check("EditJournal.Load missing -> empty", missing.Entries.Count == 0, $"count={missing.Entries.Count}");
+
+            // corrupt -> empty
+            File.WriteAllText(path, "{ not json");
+            var corrupt = EditJournal.Load(path);
+            Check("EditJournal.Load corrupt -> empty", corrupt.Entries.Count == 0, $"count={corrupt.Entries.Count}");
+
+            // roundtrip
+            File.Delete(path);
+            var now = new DateTime(2026, 12, 1, 13, 5, 7, DateTimeKind.Utc);
+            var e = new EditJournalEntry
+            {
+                MapPath = "m.umap", ObjectName = "Obj", Kind = "move",
+                Original = new EditJournalTransform { X = 1, Y = 2, Z = 3, QX = 0, QY = 0, QZ = 0, QW = 1, SX = 1, SY = 1, SZ = 1 },
+                Target = new EditJournalTransform { X = 10, Y = 20, Z = 30, QX = 0, QY = 0, QZ = 0, QW = 1, SX = 2, SY = 2, SZ = 2 },
+                TimestampUtc = now,
+            };
+            EditJournal.Save(path, new EditJournal { Entries = new List<EditJournalEntry> { e } });
+            var loaded = EditJournal.Load(path);
+            Check("EditJournal Save/Load roundtrip",
+                loaded.Entries.Count == 1
+                && loaded.Entries[0].ObjectName == "Obj"
+                && loaded.Entries[0].Target.X == 10f && loaded.Entries[0].Original.Z == 3f,
+                $"count={loaded.Entries.Count}");
+
+            // EntriesFor filters by MapPath
+            var e2 = new EditJournalEntry { MapPath = "other.umap", ObjectName = "X", Kind = "delete", TimestampUtc = now };
+            EditJournal.Append(path, new[] { e2 });
+            var forMap = EditJournal.EntriesFor(loaded.Entries.Concat(new[] { e2 }).ToList(), "m.umap");
+            Check("EditJournal.EntriesFor filters by MapPath",
+                forMap.Count == 1 && forMap[0].MapPath == "m.umap",
+                $"count={forMap.Count}");
+
+            // MergeEntries dedupe: newer wins
+            var oldEntry = new EditJournalEntry { MapPath = "m.umap", ObjectName = "Obj", Kind = "move", Target = new EditJournalTransform { X = 5 }, TimestampUtc = now };
+            var newEntry = new EditJournalEntry { MapPath = "m.umap", ObjectName = "Obj", Kind = "move", Target = new EditJournalTransform { X = 9 }, TimestampUtc = now.AddMinutes(1) };
+            var merged = EditJournal.MergeEntries(new[] { oldEntry }, new[] { newEntry });
+            Check("EditJournal.MergeEntries dedup newer wins",
+                merged.Count == 1 && merged[0].Target.X == 9f,
+                $"count={merged.Count} x={merged[0].Target.X}");
+
+            // corrupt on disk -> empty after Append? Append loads empty and saves merged
+            File.WriteAllText(path, "{ bad");
+            EditJournal.Append(path, new[] { e });
+            var after = EditJournal.Load(path);
+            Check("EditJournal.Append recovers from corrupt file",
+                after.Entries.Count == 1,
+                $"count={after.Entries.Count}");
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
     }
 }
 

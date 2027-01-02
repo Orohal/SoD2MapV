@@ -208,5 +208,6 @@
   "keys.editCheck3d": "3D checkbox",
   "region.loading": "Loading region …",
   "region.progress": "Region: {0}/{1} tiles loaded",
-  "export.pak.history": "Already modified in this pak (before this export): {0} deleted, {1} moved: {2}"
+  "export.pak.history": "Already modified in this pak (before this export): {0} deleted, {1} moved: {2}",
+  "toolbar.applyJournal": "Apply edit journal"
 }

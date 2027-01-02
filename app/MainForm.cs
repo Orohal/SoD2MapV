@@ -89,5 +89,6 @@ public sealed partial class MainForm : Form
     public MainForm()
     {
         InitUi();
+        _controller.Undone += OnEditUndone;
     }
 }

@@ -42,6 +42,9 @@ public sealed partial class MainForm
         AddClickMenuItem(_btnMenuActions, L10n.T("toolbar.autoFitBg", "Auto-Fit Hintergrund"), _btnAutoFitBg,
             () => AutoFitBackgroundClicked(_btnAutoFitBg, EventArgs.Empty));
         AddClickMenuItem(_btnMenuActions, L10n.T("toolbar.help", "? Hilfe"), _btnHelp, ShowShortcutHelp);
+        var applyJournalItem = new ToolStripMenuItem(L10n.T("toolbar.applyJournal", "Edit-Journal anwenden"));
+        applyJournalItem.Click += (_, _) => ApplyEditJournalToCurrentMap();
+        _btnMenuActions.DropDownItems.Add(applyJournalItem);
 
         _btnMenu3D.Enabled = _chkView3D.Checked;
         _chkView3D.CheckedChanged += (_, _) => _btnMenu3D.Enabled = _chkView3D.Checked;

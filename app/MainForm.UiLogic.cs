@@ -418,6 +418,9 @@ public sealed partial class MainForm
         ClearRegionDisplayState();
         _map = model;
         _controller.SetModel(model);
+        // Re-apply edits persisted in the edit journal (strict guard) so they survive
+        // a lost/overwritten _P pak. Baseline already captured above stays pristine.
+        var _journalResult = EditJournal.Apply(model, EditJournal.EntriesFor(model.Path));
         _viewport.ResetForMap(_loader.Provider);
         // tiled maps store local object coords; background is anchored automatically to the tile/world offset
         _canvas.MapWorldOffsetX = model.HasWorldTileOffset ? model.WorldTileOffsetX : 0;
@@ -459,7 +462,10 @@ public sealed partial class MainForm
             _pendingSiteIndex = -1;
             SelectSiteByIndex(idx);
         }
+        if (_journalResult.Applied > 0) MarkCurrentMapModified();
         SetStatus(viewPlan.Status);
+        if (_journalResult.Applied > 0 || _journalResult.Skipped > 0)
+            SetStatus($"Edit-Journal: {_journalResult.Applied} angewendet, {_journalResult.Skipped} übersprungen.");
         ApplyFilter();
         RenderLegend();
         RestorePendingSelection();

@@ -14,7 +14,7 @@
 
 ## Architektur / Guardrails
 - `app/MainForm.cs` ist bewusst nur ein dünner Shell/Partial-Rumpf; Verhalten liegt in `MainForm.*.cs`-Partials und in WinForms-freien Services unter `app/*.cs` (flach, kein `app/Services/`). Neue Logik in Services/Partials auslagern, nicht in UI-Event-Handler.
-- Extrahierte Services müssen WinForms-frei bleiben. `.github/workflows/refactor-gate.yml` prüft das (explizite Service-Liste), erzwingt `MainForm.cs <= 1962` Zeilen und assertet Mindest-Floors: SelfTest `>= 49`, Characterization `>= 430` (Characterization ist eine Mindestzahl, kein exakter Sollwert).
+- Extrahierte Services müssen WinForms-frei bleiben. `.github/workflows/refactor-gate.yml` prüft das (explizite Service-Liste), erzwingt `MainForm.cs <= 1962` Zeilen und assertet Mindest-Floors: SelfTest `>= 49`, Characterization `>= 436` (Characterization ist eine Mindestzahl, kein exakter Sollwert).
 - Nach einer Service-Extraktion die Call-Sites wirklich umverdrahten (Dead-Seam-Regression, siehe `docs/Architecture-Refactor.md`, „Lesson Learned: `881ad81`“).
 - Session-/Laufzeitdaten liegen unter `%LOCALAPPDATA%\SoD2MapViewer\` (z. B. `session.json`), nicht im Repo.
 

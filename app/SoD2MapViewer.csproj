@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.8.13</Version>
+    <Version>0.8.14</Version>
   </PropertyGroup>
 
   <ItemGroup>

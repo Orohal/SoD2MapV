@@ -145,6 +145,8 @@ public sealed class MapEditController
     public event Action<string, string>? History;
     public event Action? StateChanged;
     public event Action? UndoRedoChanged;
+    public event Action<string, IReadOnlyList<MapObject>>? Undone;
+    public event Action<string, IReadOnlyList<MapObject>>? Redone;
 
     public void SetModel(MapModel? model)
     {
@@ -403,12 +405,14 @@ public sealed class MapEditController
     {
         if (_undo.Count == 0) return null;
         var cmd = _undo.Pop();
+        var objects = CommandObjects(cmd);
         cmd.ApplyBefore(this);
         _redo.Push(cmd);
         RefreshFlags();
         History?.Invoke("undo", cmd.Detail);
         RaiseState();
         RaiseUndoRedo();
+        Undone?.Invoke(cmd.Kind, objects);
         return new EditResult { Kind = "undo", Detail = cmd.Detail, Count = cmd.Count };
     }
 
@@ -416,13 +420,24 @@ public sealed class MapEditController
     {
         if (_redo.Count == 0) return null;
         var cmd = _redo.Pop();
+        var objects = CommandObjects(cmd);
         cmd.ApplyAfter(this);
         _undo.Push(cmd);
         RefreshFlags();
         History?.Invoke("redo", cmd.Detail);
         RaiseState();
         RaiseUndoRedo();
+        Redone?.Invoke(cmd.Kind, objects);
         return new EditResult { Kind = "redo", Detail = cmd.Detail, Count = cmd.Count };
+    }
+
+    private static IReadOnlyList<MapObject> CommandObjects(IEditCommand cmd)
+    {
+        if (cmd is TransformEditCommand t)
+            return t.Items.Select(i => i.Before.Object).Distinct().ToList();
+        if (cmd is ObjectLifecycleEditCommand l)
+            return l.Objects.ToList();
+        return Array.Empty<MapObject>();
     }
 
     /// <summary>
