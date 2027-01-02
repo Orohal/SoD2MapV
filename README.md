@@ -102,6 +102,7 @@ auch manuell prüfen und die Release-Seite im Browser öffnen.
 1. **Feinschliff / Polish:** Viele kleine Verfeinerungen, Bugfixes und UX-Polish; Fokus auf Stabilität, Konsistenz und Detailarbeit im Editor, Export und UI.
 2. **Hintergrund-Ausrichtung der übrigen Regionen** — Faustite/Trumbull ist kalibriert (per Drag + Auto-Fit); für Cascade Hills, Drucker County, Meagher Valley, Providence Ridge und die Trumbull-Variante stehen Scale/Offset noch aus (Auto-Fit: `--bgfit`, Feinjustierung per Drag)
 3. **3D-Spiele-Meshes weiter polieren** — die 3D-Ansicht zeigt jetzt standardmäßig gefilterte, solide Static Meshes inkl. Terrain als Bezugspunkt. Offen sind Feinschliff bei Materialfarben, Ausreißern durch extremes Mesh-Scaling und Performance auf großen Karten.
+4. **`.pak`-Export wird aktuell gehärtet** — laufende Arbeit an der Robustheit des Mod-Pak-Exports (Pak-Priorität, Erhalt bestehender Einträge, Edit-Journal, Fehler-/Abbruchfälle und automatisierte Regressionstests).
 
 ## Dokumentation
 
